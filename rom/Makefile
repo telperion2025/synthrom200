@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: synthrom200 original clean-room ROM generator; see NOTICE.
 # synthrom200 synthetic ROM - Makefile.
 #
 #   make        build mksynthrom and generate ../roms/synthrom200 (512 KB)

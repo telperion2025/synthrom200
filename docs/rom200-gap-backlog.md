@@ -177,8 +177,8 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
-| R200-J01 | Provenance headers for ROOL-derived 26-bit ports | Open | P0 | S | Every derived file names the ROOL component/commit and retains Apache-2.0 notices. |
-| R200-J02 | Third-party licence inventory | Partial | P0 | S | `third-party-licences.md` covers every bundled component; no GPL/LGPL in the image. |
+| R200-J01 | Provenance headers for ROOL-derived 26-bit ports | Done (synthrom200) | P0 | S | No file in this repo is ROOL-derived (clean-room boundary), so the requirement is met as: SPDX `Apache-2.0` + provenance line on every authored file (`Makefile`, `rom/Makefile`, `rom/acceptance.sh`, `.github/workflows/ci.yml`, `emu/tools/romboot.c`, `rom/mksynthrom.c` header) naming the SOPHIE origin/commit where vendored; top-level `LICENSE` + `NOTICE` retain the Apache-2.0 notices. |
+| R200-J02 | Third-party licence inventory | Done (synthrom200) | P0 | S | `docs/third-party-licences.md` inventories every bundled component (rom/, emu/ vendored from SOPHIE, docs) as Apache-2.0 original code, lists referenced-but-not-bundled items (Acorn ROMs, ROOL sources, PRMs, RPCEmu GPL, Arculator closed-source, MAME drivers, ARM ARM) and records the no-GPL/LGPL-in-image check. |
 
 ---
 
@@ -322,3 +322,4 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | 2026-12-05 | **`*Compact` CLI verified + test output cleanup**. `*Compact` CLI handler (`cli_compact_pc`) was reachable after the dispatch rewiring but the compaction probe called `adfs_map_compact` directly. The probe now invokes `*Compact` via `OS_CLI` (new `"COMPACT"` string); `synthrom-r200-adfs-compact` (free-total preserved, largest-fragment restored) passes unchanged. Also removed a pre-existing `fprintf(stderr,"DBG …")` block from `emu/tests/synthrom_test.c`. `synthrom` **432 passed, 0 failed**; deterministic 2. EXPECTED_PC/R300_IDLE_PC -> `0x03810ff0`. |
 
 | 2026-12-05 | synthrom200: B04/B05/C03 boot-probe markers verified in `romboot --markers` and wired into `rom/acceptance.sh` (13/13 checks): escape set/read/clear `00000101`, `OS_ReadUnsigned` 1234 -> `0x4d2` with bad bases clamped, `OS_ReadSysInfo 9` -> ROM string pointer (r1 sub-reason must be < 8) and reason 0 -> 0, `OS_Byte 160` palette roundtrip -> 9. |
+| 2026-12-05 | synthrom200: R200-J01/J02 done — `docs/third-party-licences.md` inventory (all bundled code Apache-2.0 original, no GPL/LGPL, no Acorn ROM); SPDX + provenance headers on all authored files; LICENSE/NOTICE retained. |

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: synthrom200 original (vendored from SOPHIE, telperion2025/SOPHIE); see NOTICE.
 # SOPHIE - top-level Makefile.
 # Host build (spec section 10): plain make, C11, no heavier build system.
 #

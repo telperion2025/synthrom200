@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: synthrom200 original clean-room ROM generator; see NOTICE.
 #!/bin/sh
 # Boot acceptance test for the synthetic ROM (README "Acceptance criteria").
 # Run from the repo root:  sh rom/acceptance.sh   (or: make acceptance)

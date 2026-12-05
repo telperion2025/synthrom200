@@ -6,7 +6,8 @@
  * Run: ./tools/romboot [rom-image] [instructions] [--cmos file] [--disc N=path] [--ro]
  *   (default roms/ROM300, 2M; --cmos loads/saves the battery-backed CMOS RAM;
  *    --disc N=path attaches a disc image to floppy drive N (0-3), --ro write-protects)
- * Licence: Apache-2.0 (see LICENSE).
+ * SPDX-License-Identifier: Apache-2.0
+ * Provenance: vendored from SOPHIE (telperion2025/SOPHIE) and extended in synthrom200; see NOTICE.
  */
 #define _POSIX_C_SOURCE 200809L
 #include <stdio.h>

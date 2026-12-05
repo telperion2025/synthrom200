@@ -16,7 +16,7 @@ tracked as [SOPHIE issue #3](https://github.com/telperion2025/SOPHIE/issues/3).
 A synthetic ROM sidesteps both problems: it is freely distributable, and its
 boot path can be made correct by construction. The issue #3 investigation is
 preserved here as the behavioral reference in
-[docs/rom200-boot-analysis.md](docs/rom200-boot-analysis.md).
+[docs/rom200-boot-analysis.md](docs/rom200-boot-analysis.md); licensing: [NOTICE](NOTICE), [docs/third-party-licences.md](docs/third-party-licences.md).
 
 ## Repository layout
 
