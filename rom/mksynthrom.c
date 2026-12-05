@@ -692,6 +692,7 @@ static void check_layout(void)
         { "VDU variables",   0x780u, 0x40u },
         { "RTC clock",       0xC00u, 0x08u },
         { "CMOS RAM",        0xD00u, 0x100u },
+        { "palette colours", 0x1B00u, 0x40u },
         { "palette map",     0x1B80u, 0x10u },
         { "CLI free map",    0x1B90u, 0x160u },
         { "rename results",  0x1E20u, 0x80u },
@@ -1498,9 +1499,37 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SWI(6);                pc += 4;   /* write palette */
     *c++ = A_MOV_IMM(0, 160);       pc += 4;
     *c++ = A_MOV_IMM(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(2, 0);         pc += 4;   /* r2=0: read, not write */
     *c++ = A_MOV_IMM(12, 6);        pc += 4;
     *c++ = A_SWI(6);                pc += 4;   /* read palette */
     *c++ = A_STR(2, 4, 28);         pc += 4;   /* marker[0x11C] */
+    /* C03 tail: palette forms 161/162/163, CMOS moved to 164/165. */
+    *c++ = A_MOV_IMM(0, 161);       pc += 4;
+    *c++ = A_MOV_IMM(1, 9);         pc += 4;
+    *c++ = A_MOV_IMM(2, 0xF00);     pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* write palette entry 9 */
+    *c++ = A_STR(2, 4, 0x3C);       pc += 4;   /* marker[0x13C] = old value */
+    *c++ = A_MOV_IMM(0, 162);       pc += 4;
+    *c++ = A_MOV_IMM(1, 9);         pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* read palette entry 9 */
+    *c++ = A_STR(2, 4, 0x40);       pc += 4;   /* marker[0x140] */
+    *c++ = A_MOV_IMM(0, 163);       pc += 4;
+    *c++ = A_MOV_IMM(1, 5);         pc += 4;   /* logical 5 -> physical 9 */
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* read via logical map */
+    *c++ = A_STR(2, 4, 0x44);       pc += 4;   /* marker[0x144] */
+    *c++ = A_MOV_IMM(0, 165);       pc += 4;
+    *c++ = A_MOV_IMM(1, 0x10);      pc += 4;
+    *c++ = A_MOV_IMM(2, 0x55);      pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* CMOS write at new code 165 */
+    *c++ = A_MOV_IMM(0, 164);       pc += 4;
+    *c++ = A_MOV_IMM(1, 0x10);      pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* CMOS read at new code 164 */
+    *c++ = A_STR(2, 4, 0x48);       pc += 4;   /* marker[0x148] */
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -1531,6 +1560,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t sup_loop = pc;
     *c++ = A_MOV_IMM(12, 4);        pc += 4;
     *c++ = A_SWI(4);                pc += 4;   /* OS_ReadC (blocking) -> r0 */
+    *c++ = A_CMP_IMM(0, 27);        pc += 4;
+    int i_sup_esc = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;   /* ESC aborts the line */
     *c++ = A_STRB_REG(0, 5, 6);     pc += 4;   /* buf[r6] = char */
     *c++ = A_ADD_IMM(6, 6, 1);      pc += 4;
     *c++ = A_CMP_IMM(0, 13);        pc += 4;
@@ -1554,7 +1585,26 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;   /* echo char */
     *c++ = A_B(pc, sup_loop);       pc += 4;
+    /* E04: ESC aborts the current line - set the escape-pending flag,
+     * drop the buffered line, newline and reprint the prompt. */
+    uint32_t sup_esc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x16);      pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xC0);   pc += 4;   /* escape flag 0x16C0 */
+    *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    *c++ = A_STRB(0, 3, 0);         pc += 4;   /* pending = 1 */
+    *c++ = A_MOV_IMM(6, 0);         pc += 4;   /* drop line buffer */
+    *c++ = A_MOV_IMM(12, 3);        pc += 4;
+    *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
+    *c++ = A_MOV_IMM(0, '*');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, ' ');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_B(pc, sup_loop);       pc += 4;
     rom[i_sup_cr] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sup_cr * 4, sup_echo);
+    rom[i_sup_esc] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_sup_esc * 4, sup_esc_pc);
 
     /* R200-A02: the zero-page KERN marker/vectors (0x300/0x304/0x308)
      * and the KERN workspace block at 0x1F10 are published by the
@@ -11058,8 +11108,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_CMP_IMM(0, 21);         pc += 4;
     int i_osb_fl2 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 161);        pc += 4;
-    int i_osb_cr = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    int i_osb_pw = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 162);        pc += 4;
+    int i_osb_pr = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 163);        pc += 4;
+    int i_osb_pl = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 164);        pc += 4;
+    int i_osb_cr = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 165);        pc += 4;
     int i_osb_cw = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 160);        pc += 4;
     int i_osb_pal = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
@@ -11170,7 +11226,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(0, 3, 4);          pc += 4;   /* tail */
     *c++ = A_MOV_IMM(2, 0);          pc += 4;
     int i_osb_flush_done2 = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
-    /* OS_Byte 161/162: read/write the CMOS RAM file at 0xD00. */
+    /* OS_Byte 164/165: read/write the CMOS RAM file at 0xD00 (moved off
+     * 161/162, which are now palette forms). */
     uint32_t osb_cr_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(3, 0xD0);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;   /* 0xD00 */
@@ -11198,6 +11255,54 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t osb_pal_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_REG(2, 4);          pc += 4;
     int i_osb_pal_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* OS_Byte 161: write physical palette entry.  R1 = index 0-15,
+     * R2 = 12-bit BGR colour; stored at 0x1B00+4*idx, programmed into the
+     * VIDC palette register, old value returned in R2. */
+    uint32_t osb_pw_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_CMP_IMM(1, 16);         pc += 4;
+    int i_osb_pw_bad = (int)(c - rom); *c++ = A_BGE(pc, 0); pc += 4;
+    *c++ = A_MOV_IMM(3, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;   /* 0x1B00 */
+    *c++ = A_MOV_LSL(4, 1, 2);       pc += 4;
+    *c++ = A_ADD_REG(3, 3, 4);       pc += 4;
+    *c++ = A_LDR(5, 3, 0);           pc += 4;   /* old */
+    *c++ = A_STR(2, 3, 0);           pc += 4;   /* store new */
+    /* Program the VIDC palette register: the register index travels in the
+     * top byte of the written value, so write (4*idx)<<24 | colour. */
+    *c++ = A_MOV_LSL(4, 1, 2);       pc += 4;   /* reg = 4*idx */
+    *c++ = A_MOV_LSL(6, 4, 24);      pc += 4;   /* reg << 24 */
+    *c++ = A_ORR_REG(6, 6, 2);       pc += 4;   /* | colour */
+    *c++ = A_MOV_IMM(3, 0x34);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 20);      pc += 4;   /* 0x03400000 VIDC */
+    *c++ = A_STR(6, 3, 0);           pc += 4;   /* program VIDC palette reg */
+    *c++ = A_MOV_REG(2, 5);          pc += 4;   /* return old */
+    int i_osb_pw_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* OS_Byte 162: read physical palette entry.  R1 = index -> R2 = colour. */
+    uint32_t osb_pr_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_CMP_IMM(1, 16);         pc += 4;
+    int i_osb_pr_bad = (int)(c - rom); *c++ = A_BGE(pc, 0); pc += 4;
+    *c++ = A_MOV_IMM(3, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;   /* 0x1B00 */
+    *c++ = A_MOV_LSL(4, 1, 2);       pc += 4;
+    *c++ = A_ADD_REG(3, 3, 4);       pc += 4;
+    *c++ = A_LDR(2, 3, 0);           pc += 4;
+    int i_osb_pr_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* OS_Byte 163: read palette entry via the logical map.  R1 = logical
+     * index -> R2 = colour of the mapped physical entry. */
+    uint32_t osb_pl_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_CMP_IMM(1, 16);         pc += 4;
+    int i_osb_pl_bad = (int)(c - rom); *c++ = A_BGE(pc, 0); pc += 4;
+    *c++ = A_MOV_IMM(3, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x80);    pc += 4;   /* 0x1B80 logical map */
+    *c++ = A_ADD_REG(3, 3, 1);       pc += 4;
+    *c++ = A_LDRB(4, 3, 0);          pc += 4;   /* physical */
+    *c++ = A_MOV_IMM(3, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;   /* 0x1B00 */
+    *c++ = A_MOV_LSL(4, 4, 2);       pc += 4;
+    *c++ = A_ADD_REG(3, 3, 4);       pc += 4;
+    *c++ = A_LDR(2, 3, 0);           pc += 4;
+    int i_osb_pl_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     uint32_t osb_pal_bad_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(2, 0);          pc += 4;
     rom[i_osb_pal_bad] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_osb_pal_bad * 4, osb_pal_bad_pc);
@@ -11320,6 +11425,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_osb_cr] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osb_cr * 4, osb_cr_pc);
     rom[i_osb_pal] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osb_pal * 4, osb_pal_pc);
     rom[i_osb_cw] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osb_cw * 4, osb_cw_pc);
+    rom[i_osb_pw] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osb_pw * 4, osb_pw_pc);
+    rom[i_osb_pr] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osb_pr * 4, osb_pr_pc);
+    rom[i_osb_pl] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osb_pl * 4, osb_pl_pc);
+    rom[i_osb_pw_bad] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_osb_pw_bad * 4, osb_done_pc);
+    rom[i_osb_pr_bad] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_osb_pr_bad * 4, osb_done_pc);
+    rom[i_osb_pl_bad] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_osb_pl_bad * 4, osb_done_pc);
+    rom[i_osb_pw_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osb_pw_done * 4, osb_done_pc);
+    rom[i_osb_pr_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osb_pr_done * 4, osb_done_pc);
+    rom[i_osb_pl_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osb_pl_done * 4, osb_done_pc);
     rom[i_osb_cr_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osb_cr_done * 4, osb_done_pc);
     rom[i_osb_cw_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osb_cw_done * 4, osb_done_pc);
     rom[i_osb_key_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osb_key_done * 4, osb_done_pc);
