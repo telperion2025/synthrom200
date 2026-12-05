@@ -86,9 +86,11 @@ check "B05 ReadUnsigned 1234"          sh -c "printf '%s\n' \"$markers\" | grep 
 check "B05 bad bases clamped"          sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[10c\]=000004d2' && printf '%s\n' \"$markers\" | grep -q 'marker\[110\]=000004d2'"
 check "B05 ReadSysInfo 9 + reason 0"   sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[114\]=0387' && printf '%s\n' \"$markers\" | grep -q 'marker\[118\]=00000000'"
 check "C03 palette byte 160 roundtrip" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[11c\]=00000009'"
+check "B04 tail ReadEscapeState + carry mirror" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[120\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[124\]=00000001'"
+check "B04 tail IntOff/IntOn mask" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[128\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[12c\]=00000000'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 13 passed, 0 failed"
+    echo "boot-acceptance: 15 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi

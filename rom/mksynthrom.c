@@ -1398,6 +1398,31 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 6);        pc += 4;
     *c++ = A_SWI(6);                pc += 4;
     *c++ = A_STRB(1, 4, 2);         pc += 4;   /* marker[0x102] */
+    /* B04 tail: ReadEscapeState carry mirror at 0x16C4, IntOff/IntOn mask
+     * at 0x16C8 (SWI 43/45). */
+    *c++ = A_MOV_IMM(0, 125);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* set escape */
+    *c++ = A_MOV_IMM(12, 44);       pc += 4;
+    *c++ = A_SWI(44);               pc += 4;   /* OS_ReadEscapeState -> r0 */
+    *c++ = A_STRB(0, 4, 0x20);      pc += 4;   /* marker[0x120] = pending */
+    *c++ = A_MOV_IMM(6, 0x16);      pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0xC4);   pc += 4;   /* r6 = 0x16C4 */
+    *c++ = A_LDRB(0, 6, 0);         pc += 4;
+    *c++ = A_STRB(0, 4, 0x24);      pc += 4;   /* marker[0x124] = carry mirror */
+    *c++ = A_MOV_IMM(12, 43);       pc += 4;
+    *c++ = A_SWI(43);               pc += 4;   /* OS_IntOff */
+    *c++ = A_ADD_IMM(6, 6, 4);      pc += 4;   /* r6 = 0x16C8 */
+    *c++ = A_LDRB(0, 6, 0);         pc += 4;
+    *c++ = A_STRB(0, 4, 0x28);      pc += 4;   /* marker[0x128] = mask after IntOff */
+    *c++ = A_MOV_IMM(12, 45);       pc += 4;
+    *c++ = A_SWI(45);               pc += 4;   /* OS_IntOn */
+    *c++ = A_LDRB(0, 6, 0);         pc += 4;
+    *c++ = A_STRB(0, 4, 0x2C);      pc += 4;   /* marker[0x12C] = mask after IntOn */
+    *c++ = A_MOV_IMM(0, 124);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* clear escape */
 
     /* B05: OS_ReadUnsigned (SWI 21) on "1234" base 10, plus bad bases. */
     *c++ = A_MOV_IMM(0, '1');       pc += 4;
@@ -5054,6 +5079,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_swi_readc = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(12, 44);        pc += 4;
     int i_swi_readesc = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(12, 43);        pc += 4;
+    int i_swi_intoff = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(12, 45);        pc += 4;
+    int i_swi_inton = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, R2_SWI_TABLE_OFF & 0xFF0000u); pc += 4;
@@ -7893,14 +7922,34 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_kf_entry_312] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kf_entry_312 * 4, key_feed_pc);
     rom[i_ks_loop_316] = A_B(ROM_BASE_ADDR + (uint32_t)i_ks_loop_316 * 4, ks_loop);
 
-    /* OS_ReadEscapeState (SWI 44): R0 = pending escape (0/1). */
+    /* OS_ReadEscapeState (SWI 44): R0 = pending escape (0/1).  The carry
+     * mirror at 0x16C4 records the would-be carry (set when pending): the
+     * dispatcher's MOVS pc,lr return restores the caller's SPSR, so a real
+     * carry cannot survive the SWI return on ARM26. */
     uint32_t readesc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(3, 0x16); pc += 4;
     *c++ = A_MOV_LSL(3, 3, 8); pc += 4;
     *c++ = A_ADD_IMM(3, 3, 0xC0); pc += 4;
     *c++ = A_LDRB(0, 3, 0); pc += 4;
     *c++ = A_AND_IMM(0, 0, 1); pc += 4;
+    *c++ = A_STRB(0, 3, 4); pc += 4;   /* carry mirror at 0x16C4 */
     int i_readesc_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* OS_IntOff (SWI 43): set the IRQ-disable mask byte at 0x16C8. */
+    uint32_t intoff_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x16); pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xC8); pc += 4;
+    *c++ = A_MOV_IMM(0, 1); pc += 4;
+    *c++ = A_STRB(0, 3, 0); pc += 4;
+    int i_intoff_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* OS_IntOn (SWI 45): clear the IRQ-disable mask byte at 0x16C8. */
+    uint32_t inton_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x16); pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xC8); pc += 4;
+    *c++ = A_MOV_IMM(0, 0); pc += 4;
+    *c++ = A_STRB(0, 3, 0); pc += 4;
+    int i_inton_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     /* OS_ReadC (SWI 4): non-blocking keyboard read; 0xFF when empty. */
     uint32_t readc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_BL(pc, key_scan_pc); pc += 4;
@@ -11427,7 +11476,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_rsi_ret2] = A_B(ROM_BASE_ADDR + (uint32_t)i_rsi_ret2 * 4, done_pc);
     rom[i_swi_readc] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_readc * 4, readc_pc);
     rom[i_swi_readesc] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_readesc * 4, readesc_pc);
+    rom[i_swi_intoff] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_intoff * 4, intoff_pc);
+    rom[i_swi_inton] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_inton * 4, inton_pc);
     rom[i_readesc_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_readesc_done * 4, done_pc);
+    rom[i_intoff_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_intoff_done * 4, done_pc);
+    rom[i_inton_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_inton_done * 4, done_pc);
     rom[i_kb_feed_0] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_0 * 4, key_feed_pc);
     rom[i_kb_feed_1] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_1 * 4, key_feed_pc);
     rom[i_kb_feed_2] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_2 * 4, key_feed_pc);
@@ -11694,6 +11747,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     check_rom_handler("adfs_file", adfs_file_pc);
     check_rom_handler("adfs_gbpb", adfs_gbpb_pc);
     check_rom_handler("adfs_bget", adfs_bget_pc);
+    check_rom_handler("readesc", readesc_pc);
+    check_rom_handler("intoff", intoff_pc);
+    check_rom_handler("inton", inton_pc);
     for (int i = 0; i < n_bl_fix; i++)
         rom[bl_fix_idx[i]] = A_BL(ROM_BASE_ADDR + (uint32_t)bl_fix_idx[i] * 4,
                                   *bl_fix_target[i]);
