@@ -143,9 +143,9 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | --- | --- | --- | --- | --- | --- |
 | R200-G01 | Full system variables and expansion | Partial | P0 | M | `File$Path`, `Run$Path`, `File$Dir`, `Boot$*`, macro expansion, `OS_ReadVarVal`/`SetVarVal`. |
 | R200-G02 | Core command set | Open | P0 | L | `*DIR`, `*LIB`, `*RUN`, `*LOAD`, `*SAVE`, `*EXEC`, `*OPT`, `*CDir`, `*Remove`, `*Rename`, `*Info`, `*Ex`. |
-| R200-G03 | `*FX`, `*KEY`, `*ALIAS`, `*SET` | Open | P0 | M | Behaviour and persistence across the shell. |
-| R200-G04 | `*IF`/`*ELSE`/`*ENDIF`/`*ERROR` | Open | P1 | M | Conditional execution and error control. |
-| R200-G05 | Command abbreviation and parsing | Open | P1 | M | Standard abbreviation rules, quoting, redirection and libraries. |
+| R200-G03 | `*FX`, `*KEY`, `*ALIAS`, `*SET` | Partial (synthrom200: *SET/*ERROR done) | P0 | M | synthrom200: `*SET name value` parses args, converts via `OS_ReadUnsigned`, stores via `OS_SetVarVal` (verified: marker `0x154`=42 after `*SET GTest 42`); `*ALIAS`/`*KEY` accepted no-ops; `*FX` parsing from D02. Persistence and real *KEY expansion remain. |
+| R200-G04 | `*IF`/`*ELSE`/`*ENDIF`/`*ERROR` | Partial (synthrom200: *ERROR done) | P1 | M | synthrom200: `*ERROR` raises through the shared error path (raise count 0x1A08 increments, verified markers `0x15C`/`0x160`). `*IF`/`*ELSE`/`*ENDIF` remain. |
+| R200-G05 | Command abbreviation and parsing | Partial (synthrom200: prefix abbreviation implemented) | P1 | M | synthrom200: module-command compare loop accepts a typed word end (NUL/space) as a prefix match (disassembly-verified); positive end-to-end verification is blocked because the module-list head `0x564` is 0 in this build (pre-existing A02 gap). Quoting/redirection remain. |
 | R200-G06 | `*BASIC`, `*DESKTOP`, `*SHUT` | Open | P1 | M | Depends on the relevant modules (RDF). |
 
 ## H. Modules and desktop (RDF)
@@ -327,3 +327,4 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | 2026-12-05 | synthrom200: R200-B05 tail done — `OS_ReadUnsigned` exit R0 now sets bit 31 on range error (digit >= base) and bit 30 when no digits consumed (terminator flag), alongside R1 terminator pointer and R2 value; amp path routed through the digit-counter init; acceptance 16/16. |
 | 2026-12-05 | synthrom200: R200-C03 tail done — `OS_Byte` 161/162/163 palette forms (RAM store `0x1B00` + VIDC palette register write with the register index in the top byte of the value), CMOS file moved to 164/165, 160 probe fixed to pass r2=0 on read; R200-E04 tail done — ESC aborts the supervisor prompt line (flag `0x16C0`, buffer drop, prompt reprint). Acceptance 19/19, `make test` green. |
 | 2026-12-05 | synthrom200: minimal RDF slice (R200-H07 partial) — `*DESKTOP` desktop shell stub with flag `0x16D0` + banner + `Desk> ` prompt; H01-H06 recorded as documented stubs (ROOL 5.3 desktop is 32-bit-only, barred from the 26-bit image); CLI skips leading `*`; note: VDU 12 screen clear aliases low RAM and wipes the 0x100 marker region, so the handler avoids it. Acceptance 20/20. |
+| 2026-12-05 | synthrom200: R200-G increment — `*SET`/`*ALIAS`/`*KEY`/`*ERROR` CLI commands (G03/G04 partial), prefix abbreviation in the module command compare loop (G05, blocked on 0x564 init for end-to-end proof); acceptance 22/22, `make test` green. |

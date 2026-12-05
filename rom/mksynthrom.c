@@ -450,6 +450,7 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
 #define R2_CMPC_OFF         0x71350u
 #define R2_DESKTOP_CMD_OFF  0x71360u       /* "DESKTOP" (*DESKTOP command) */
 #define R2_DESKTOP_BANNER_OFF 0x71380u     /* desktop shell banner, CR-terminated */
+#define R2_ERRSTR2_OFF      0x713A8u       /* *ERROR stub message */
 
 /* RISC OS low-level key numbers -> unshifted/shifted ASCII.
  * Key numbers are the documented INKEY codes (0-127); see
@@ -675,6 +676,7 @@ static void check_layout(void)
         { "compact cmd",     0x71358u, 0x08u },
         { "desktop cmd",     0x71360u, 0x08u },
         { "desktop banner",  0x71380u, 0x28u },
+        { "error stub str",  0x713A8u, 0x10u },
         { "keymap",          0x72000u, 0x100u },
         { "rename buffers",  0x1D00u, 0xC0u },
         { "rename attrs",    0x1DE0u, 0x10u },
@@ -1553,6 +1555,46 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(6, 6, 0xD0);   pc += 4;
     *c++ = A_LDRB(0, 6, 0);         pc += 4;
     *c++ = A_STR(0, 4, 0x50);       pc += 4;   /* marker[0x150] = desktop flag */
+    /* G03: *SET GTest 42, then read the variable back via OS_ReadVarVal. */
+    {
+        static const char sc[] = "SET GTest 42";
+        for (unsigned k = 0; k < sizeof sc; k++) {
+            *c++ = A_MOV_IMM(0, (uint8_t)sc[k]); pc += 4;
+            *c++ = A_STRB(0, 5, (int)(0x40 + k)); pc += 4;
+        }
+        static const char gn[] = "GTest";
+        for (unsigned k = 0; k < sizeof gn; k++) {
+            *c++ = A_MOV_IMM(0, (uint8_t)gn[k]); pc += 4;
+            *c++ = A_STRB(0, 5, (int)(0x60 + k)); pc += 4;
+        }
+        static const char er[] = "ERROR";
+        for (unsigned k = 0; k < sizeof er; k++) {
+            *c++ = A_MOV_IMM(0, (uint8_t)er[k]); pc += 4;
+            *c++ = A_STRB(0, 5, (int)(0x58 + k)); pc += 4;
+        }
+    }
+    *c++ = A_ADD_IMM(0, 5, 0x40);   pc += 4;
+    *c++ = A_MOV_IMM(12, 5);        pc += 4;
+    *c++ = A_SWI(5);                pc += 4;   /* OS_CLI "SET GTest 42" */
+    *c++ = A_ADD_IMM(0, 5, 0x60);   pc += 4;   /* name "GTest" */
+    *c++ = A_ADD_IMM(1, 5, 0x70);   pc += 4;   /* value buffer */
+    *c++ = A_MOV_IMM(12, 22);       pc += 4;
+    *c++ = A_SWI(22);               pc += 4;   /* OS_ReadVarVal */
+    *c++ = A_ADD_IMM(6, 5, 0x70);   pc += 4;
+    *c++ = A_LDR(0, 6, 0);          pc += 4;   /* value */
+    *c++ = A_STR(0, 4, 0x54);       pc += 4;   /* marker[0x154] = 42 */
+    /* G04: *ERROR must raise through the error path (count at 0x1A08). */
+    *c++ = A_MOV_IMM(6, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);      pc += 4;
+    *c++ = A_LDR(0, 6, 8);          pc += 4;
+    *c++ = A_STR(0, 4, 0x5C);       pc += 4;   /* marker[0x15C] = before */
+    *c++ = A_ADD_IMM(0, 5, 0x58);   pc += 4;
+    *c++ = A_MOV_IMM(12, 5);        pc += 4;
+    *c++ = A_SWI(5);                pc += 4;   /* OS_CLI "ERROR" */
+    *c++ = A_MOV_IMM(6, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);      pc += 4;
+    *c++ = A_LDR(0, 6, 8);          pc += 4;
+    *c++ = A_STR(0, 4, 0x60);       pc += 4;   /* marker[0x160] = after */
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -5168,6 +5210,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_cli_desk_done;              /* handler exit branch */
     uint32_t cli_free_start;
     uint32_t cli_matcher_start;
+    uint32_t cli_g_start;            /* *SET/*ALIAS/*KEY/*ERROR chain start */
+    uint32_t g_next[4];               /* fall-through after each G matcher */
+    int i_g_skip[4][9] = {{0}};       /* per-char BNE + final B */
+    int i_g_hit[4][2];                /* word-end BEQ branches to handlers */
+    uint32_t cli_set_pc, cli_noop_pc, cli_error_pc;   /* forward handlers */
+    int i_noop_done, i_err_done, i_set_jmp;           /* handler exit patches */
     /* *DESKTOP handler (R200-H07 stub): set the desktop-mode flag at 0x16D0,
      * clear the screen (VDU 12) and print the desktop shell banner.  The
      * supervisor prompt loop then reprints its prompt as "Desk> ". */
@@ -5208,6 +5256,71 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(3, 2, 24);          pc += 4;   /* raising SWI (diagnostic) */
     *c++ = A_MOV_REG(0, 2);          pc += 4;   /* return error pointer */
     *c++ = A_MOV_REG(15, 14);        pc += 4;
+    /* *ALIAS / *KEY (R200-G03): accepted no-ops for now. */
+    cli_noop_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    i_noop_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+
+    /* *ERROR (R200-G04): raise a stub error through the shared path. */
+    cli_error_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;   /* errno */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFFu);     pc += 4;
+    *c++ = A_BL(pc, raise_err_pc);  pc += 4;
+    i_err_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+
+    /* *SET name value (R200-G03): parse the args, convert the value with
+     * OS_ReadUnsigned, then tail-jump into the OS_SetVarVal handler. */
+    cli_set_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_ADD_IMM(4, 4, 3);       pc += 4;   /* skip "set" */
+    uint32_t cs_sps1 = pc;
+    *c++ = A_LDRB(0, 4, 0);          pc += 4;
+    *c++ = A_CMP_IMM(0, 0x20);       pc += 4;
+    int i_cs_sp1 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_B(pc, 0);               pc += 4;   /* not space: name starts here */
+    uint32_t cs_name_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_ADD_IMM(4, 4, 1);       pc += 4;
+    *c++ = A_B(pc, cs_sps1);         pc += 4;
+    uint32_t cs_name_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_REG(8, 4);          pc += 4;   /* r8 = name */
+    uint32_t cs_scan = pc;
+    *c++ = A_LDRB(0, 4, 0);          pc += 4;
+    *c++ = A_CMP_IMM(0, 0x20);       pc += 4;
+    int i_cs_spc = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    int i_cs_nend = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 1);       pc += 4;
+    *c++ = A_B(pc, cs_scan);         pc += 4;
+    uint32_t cs_term_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_STRB(0, 4, 0);          pc += 4;   /* NUL-terminate name */
+    *c++ = A_ADD_IMM(4, 4, 1);       pc += 4;
+    uint32_t cs_sps2 = pc;
+    *c++ = A_LDRB(0, 4, 0);          pc += 4;
+    *c++ = A_CMP_IMM(0, 0x20);       pc += 4;
+    int i_cs_sp2 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_B(pc, 0);               pc += 4;
+    uint32_t cs_val_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_ADD_IMM(4, 4, 1);       pc += 4;
+    *c++ = A_B(pc, cs_sps2);         pc += 4;
+    uint32_t cs_val_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_REG(9, 4);          pc += 4;   /* r9 = value string */
+    *c++ = A_MOV_IMM(0, 10);         pc += 4;   /* base 10 */
+    *c++ = A_MOV_REG(1, 9);          pc += 4;
+    *c++ = A_MOV_IMM(12, 21);        pc += 4;
+    *c++ = A_SWI(21);                pc += 4;   /* OS_ReadUnsigned -> r2 */
+    *c++ = A_MOV_REG(0, 8);          pc += 4;   /* name */
+    *c++ = A_MOV_REG(1, 2);          pc += 4;   /* value */
+    i_set_jmp = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;   /* -> setvar_pc */
+    rom[i_cs_sp1] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cs_sp1 * 4, cs_name_pc);
+    rom[i_cs_sp1 + 1] = A_B(ROM_BASE_ADDR + (uint32_t)(i_cs_sp1 + 1) * 4, cs_name_start);
+    rom[i_cs_spc] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cs_spc * 4, cs_term_pc);
+    rom[i_cs_nend] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cs_nend * 4, cs_term_pc);
+    rom[i_cs_sp2] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cs_sp2 * 4, cs_val_pc);
+    rom[i_cs_sp2 + 1] = A_B(ROM_BASE_ADDR + (uint32_t)(i_cs_sp2 + 1) * 4, cs_val_start);
+
     uint32_t swi_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x47F0u);    pc += 4;   /* save r4-r10, lr */
     *c++ = A_MOV_IMM(4, 0x58);      pc += 4;
@@ -5994,6 +6107,29 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         *c++ = A_CMP_IMM(0, 0x20); pc += 4;
         i_cli_dend2 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
         i_cli_dskip[7] = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+        cli_g_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    }
+    /* *SET/*ALIAS/*KEY/*ERROR (R200-G03/G04) matchers: two-char prefix +
+     * word end, fall through to the *FREE matcher on mismatch. */
+    {
+        static const char *kws[4] = { "set", "alias", "key", "error" };
+        for (int g = 0; g < 4; g++) {
+            unsigned kl = 0;
+            while (kws[g][kl]) kl++;
+            for (unsigned k = 0; k < kl; k++) {
+                *c++ = A_LDRB(0, 4, (int)k); pc += 4;
+                *c++ = A_ORR_IMM(0, 0, 0x20); pc += 4;
+                *c++ = A_CMP_IMM(0, (uint8_t)kws[g][k] | 0x20); pc += 4;
+                i_g_skip[g][k] = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+            }
+            *c++ = A_LDRB(0, 4, (int)kl); pc += 4;
+            *c++ = A_CMP_IMM(0, 0); pc += 4;
+            i_g_hit[g][0] = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+            *c++ = A_CMP_IMM(0, 0x20); pc += 4;
+            i_g_hit[g][1] = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+            i_g_skip[g][8] = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+            g_next[g] = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+        }
         cli_free_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     }
     /* *FREE and *MAP: report the on-disc free map directly. */
@@ -7051,6 +7187,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t cli_cmp_loop = pc;
     *c++ = A_LDRB_POST(10, 8, 1);   pc += 4;
     *c++ = A_LDRB_POST(0, 9, 1);    pc += 4;
+    /* G05: a word end in the typed command accepts any prefix (abbreviation). */
+    *c++ = A_CMP_IMM(10, 0);        pc += 4;
+    int i_cli_ab1 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(10, 0x20);     pc += 4;
+    int i_cli_ab2 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 0);         pc += 4;
     int i_cli_name_end = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_R(10, 0);          pc += 4;
@@ -7090,6 +7231,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_cli_no_module] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_no_module * 4, cli_not_found_pc);
     rom[i_cli_no_table] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_no_table * 4, cli_next_module_pc);
     rom[i_cli_no_cmd] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_no_cmd * 4, cli_next_module_pc);
+    rom[i_cli_ab1] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_ab1 * 4, cli_match_pc);
+    rom[i_cli_ab2] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_ab2 * 4, cli_match_pc);
     rom[i_cli_name_end] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_name_end * 4, cli_name_end_pc);
     rom[i_cli_cmp_fail] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_cmp_fail * 4, cli_cmd_next_pc);
     rom[i_cli_zero] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_zero * 4, cli_match_pc);
@@ -7755,6 +7898,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_sv_next1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sv_next1 * 4, sv_next_pc);
     rom[i_sv_next2] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sv_next2 * 4, sv_next_pc);
     rom[i_sv_endcmp] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_sv_endcmp * 4, sv_endcmp_pc);
+    rom[i_set_jmp] = A_B(ROM_BASE_ADDR + (uint32_t)i_set_jmp * 4, setvar_pc);
 
     /* OS_ReadMonotonicTime: return the IRQ-maintained tick count. */
     uint32_t tick_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -11772,11 +11916,24 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_cli_t12] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_t12 * 4, cli_map_pc);
     rom[i_cli_t13] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_t13 * 4, cli_map_pc);
     rom[i_cli_t14] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_t14 * 4, cli_no_special_pc);
-    for (int k = 0; k < 8; k++)
-        rom[i_cli_dskip[k]] = (k == 7 ? A_B : A_BNE)(ROM_BASE_ADDR + (uint32_t)i_cli_dskip[k] * 4, cli_free_start);
     rom[i_cli_dend1] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_dend1 * 4, cli_desktop_pc);
     rom[i_cli_dend2] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_dend2 * 4, cli_desktop_pc);
     rom[i_cli_desk_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_desk_done * 4, done_pc);
+    {
+        uint32_t hits[4] = { cli_set_pc, cli_noop_pc, cli_noop_pc, cli_error_pc };
+        for (int g = 0; g < 4; g++) {
+            uint32_t nxt = (g == 3) ? cli_free_start : g_next[g];
+            for (int k = 0; k < 9; k++)
+                if (i_g_skip[g][k])
+                    rom[i_g_skip[g][k]] = (k == 8 ? A_B : A_BNE)(ROM_BASE_ADDR + (uint32_t)i_g_skip[g][k] * 4, nxt);
+            rom[i_g_hit[g][0]] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_g_hit[g][0] * 4, hits[g]);
+            rom[i_g_hit[g][1]] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_g_hit[g][1] * 4, hits[g]);
+        }
+        for (int k = 0; k < 8; k++)
+            rom[i_cli_dskip[k]] = (k == 7 ? A_B : A_BNE)(ROM_BASE_ADDR + (uint32_t)i_cli_dskip[k] * 4, cli_g_start);
+    }
+    rom[i_noop_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_noop_done * 4, done_pc);
+    rom[i_err_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_err_done * 4, done_pc);
     rom[i_cli_star] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_star * 4, cli_after_star);
     rom[i_cli_star + 1] = A_B(ROM_BASE_ADDR + (uint32_t)(i_cli_star + 1) * 4, cli_matcher_start);
     rom[i_cli_t15] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_t15 * 4, done_pc);
@@ -12001,6 +12158,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     check_rom_handler("tick", tick_pc);
     check_rom_handler("readnum", readnum_pc);
     check_rom_handler("cli_desktop", cli_desktop_pc);
+    check_rom_handler("cli_set", cli_set_pc);
+    check_rom_handler("cli_noop", cli_noop_pc);
+    check_rom_handler("cli_error", cli_error_pc);
     check_rom_handler("writen", writen_pc);
     check_rom_handler("bput", bput_pc);
     check_rom_handler("generr", generr_pc);
@@ -12158,6 +12318,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char dc[] = "CDIR TSTDIR"; for (unsigned i = 0; i < sizeof dc; i++) rb[R2_CDIRCMD_OFF + i] = (uint8_t)dc[i]; }
         { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
         { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
+        { static const char es[] = "StubError"; for (unsigned i = 0; i < sizeof es; i++) rb[R2_ERRSTR2_OFF + i] = (uint8_t)es[i]; }
         { static const char mc[] = "REMOVE TSTDIR"; for (unsigned i = 0; i < sizeof mc; i++) rb[R2_RMVCMD_OFF + i] = (uint8_t)mc[i]; }
         { static const char ao[] = "!"; for (unsigned i = 0; i < sizeof ao; i++) rb[R2_ROOTDIR_OFF + i] = (uint8_t)ao[i]; }
         { static const char fx1[] = "FX 15"; for (unsigned i = 0; i < sizeof fx1; i++) rb[R2_FXCMD_OFF + i] = (uint8_t)fx1[i]; }
