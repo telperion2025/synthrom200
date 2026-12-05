@@ -448,19 +448,59 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
  * Key numbers are the documented INKEY codes (0-127); see
  * docs/reference-manual.md and the ROOL keyboard scan-code table. */
 static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
-    { 98,' ',' '},
-    { 48,'1','!'},{ 49,'2','"'},{ 17,'3','#'},{ 18,'4','$'},{ 19,'5','%'},
-    { 52,'6','^'},{ 36,'7','&'},{ 21,'8','*'},{ 38,'9','('},{ 39,'0',')'},
-    { 23,'-','_'},{ 93,'=','+'},{102,',','<'},{103,'.','>'},{104,'/','?'},
-    { 87,';',':'},{ 79,'\'','"'},{ 56,'[','{'},{120,'\\','|'},{ 88,']','}'},
-    { 45,'`','~'},
-    { 65,'a','A'},{100,'b','B'},{ 82,'c','C'},{ 50,'d','D'},{ 34,'e','E'},
-    { 67,'f','F'},{ 83,'g','G'},{ 84,'h','H'},{ 37,'i','I'},{ 69,'j','J'},
-    { 70,'k','K'},{ 86,'l','L'},{101,'m','M'},{ 85,'n','N'},{ 54,'o','O'},
-    { 55,'p','P'},{ 16,'q','Q'},{ 51,'r','R'},{ 81,'s','S'},{ 35,'t','T'},
-    { 53,'u','U'},{ 99,'v','V'},{ 33,'w','W'},{ 66,'x','X'},{ 68,'y','Y'},
-    { 97,'z','Z'},
-    { 73,13,13},{112,27,27},{ 47,127,127},{ 89,127,127},{ 96,9,9},
+    { 48,' ',' '},
+    { 21,'1','!'},
+    { 38,'2','@'},
+    { 54,'3','#'},
+    { 68,'4','$'},
+    { 69,'5','%'},
+    { 85,'6','^'},
+    { 84,'7','&'},
+    { 100,'8','*'},
+    { 164,'9','('},
+    { 195,'0',')'},
+    { 180,'-','_'},
+    { 149,'=','+'},
+    { 97,',','<'},
+    { 161,'.','>'},
+    { 160,'/','?'},
+    { 192,';',':'},
+    { 162,'\'','"'},
+    { 194,'[','{'},
+    { 148,'\\','|'},
+    { 167,']','}'},
+    { 17,'`','~'},
+    { 23,'a','A'},
+    { 64,'b','B'},
+    { 49,'c','C'},
+    { 50,'d','D'},
+    { 55,'e','E'},
+    { 67,'f','F'},
+    { 66,'g','G'},
+    { 82,'h','H'},
+    { 102,'i','I'},
+    { 83,'j','J'},
+    { 98,'k','K'},
+    { 163,'l','L'},
+    { 81,'m','M'},
+    { 80,'n','N'},
+    { 166,'o','O'},
+    { 193,'p','P'},
+    { 22,'q','Q'},
+    { 70,'r','R'},
+    { 34,'s','S'},
+    { 71,'t','T'},
+    { 86,'u','U'},
+    { 65,'v','V'},
+    { 39,'w','W'},
+    { 33,'x','X'},
+    { 87,'y','Y'},
+    { 18,'z','Z'},
+    { 103,13,13},
+    { 16,27,27},
+    { 150,127,127},
+    { 132,127,127},
+    { 19,9,9},
 };
 #define R2_KEYMAP_OFF       0x72000u
 #define R2_ATDIR_OFF        0x71170u       /* @. name (fixture 1) */
@@ -1346,35 +1386,38 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, ' ');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
-    *c++ = A_MOV_IMM(2, 0x40);      pc += 4;
-    *c++ = A_MOV_LSL(2, 2, 8);      pc += 4;   /* r2 = line buffer 0x4000 */
-    *c++ = A_MOV_IMM(1, 0);         pc += 4;   /* r1 = length */
+    /* r5 = line buffer 0x4000, r6 = length; r5/r6 survive SWI calls (the
+     * dispatcher preserves r4-r10/lr but not r0-r3). */
+    *c++ = A_MOV_IMM(5, 0x40);      pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 8);      pc += 4;   /* r5 = line buffer 0x4000 */
+    *c++ = A_MOV_IMM(6, 0);         pc += 4;   /* r6 = length */
     uint32_t sup_loop = pc;
     *c++ = A_MOV_IMM(12, 4);        pc += 4;
     *c++ = A_SWI(4);                pc += 4;   /* OS_ReadC (blocking) -> r0 */
-    *c++ = A_MOV_IMM(12, 0);        pc += 4;
-    *c++ = A_SWI(0);                pc += 4;   /* echo */
-    *c++ = A_STRB_REG(0, 2, 1);     pc += 4;   /* buf[r1] = char */
-    *c++ = A_ADD_IMM(1, 1, 1);      pc += 4;
+    *c++ = A_STRB_REG(0, 5, 6);     pc += 4;   /* buf[r6] = char */
+    *c++ = A_ADD_IMM(6, 6, 1);      pc += 4;
     *c++ = A_CMP_IMM(0, 13);        pc += 4;
     int i_sup_cr = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
-    *c++ = A_STRB_REG(0, 2, 1);     pc += 4;   /* NUL-terminate */
+    *c++ = A_STRB_REG(0, 5, 6);     pc += 4;   /* NUL-terminate */
     *c++ = A_MOV_IMM(12, 3);        pc += 4;
     *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
-    *c++ = A_MOV_REG(0, 2);         pc += 4;
+    *c++ = A_MOV_REG(0, 5);         pc += 4;
     *c++ = A_MOV_IMM(12, 5);        pc += 4;
     *c++ = A_SWI(5);                pc += 4;   /* OS_CLI */
-    *c++ = A_MOV_IMM(1, 0);         pc += 4;
+    *c++ = A_MOV_IMM(6, 0);         pc += 4;
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
     *c++ = A_MOV_IMM(0, ' ');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
-    uint32_t sup_next = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_B(pc, sup_loop);       pc += 4;
-    rom[i_sup_cr] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sup_cr * 4, sup_next);
+    uint32_t sup_echo = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;   /* echo char */
+    *c++ = A_B(pc, sup_loop);       pc += 4;
+    rom[i_sup_cr] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sup_cr * 4, sup_echo);
 
     /* R200-A02: the zero-page KERN marker/vectors (0x300/0x304/0x308)
      * and the KERN workspace block at 0x1F10 are published by the
