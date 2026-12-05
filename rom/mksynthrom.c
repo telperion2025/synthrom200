@@ -1637,6 +1637,67 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDRB(0, 6, 13);         pc += 4;
     *c++ = A_STR(0, 4, 0x84);       pc += 4;   /* marker[0x184] = chain count */
 
+    /* B02: OS_Word 1 (write VDU var) + 11/12 (palette read/write).
+     * Parameter block scratch at 0x1E00. */
+    *c++ = A_MOV_IMM(6, 0x1E);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;   /* 0x1E00 */
+    *c++ = A_MOV_IMM(0, 2);          pc += 4;
+    *c++ = A_STRB(0, 6, 0);          pc += 4;   /* logical = 2 */
+    *c++ = A_MOV_IMM(0, 5);          pc += 4;
+    *c++ = A_STRB(0, 6, 1);          pc += 4;   /* physical = 5 */
+    *c++ = A_MOV_IMM(0, 0xA);        pc += 4;
+    *c++ = A_STRB(0, 6, 2);          pc += 4;   /* red = 0xA */
+    *c++ = A_MOV_IMM(0, 0xB);        pc += 4;
+    *c++ = A_STRB(0, 6, 3);          pc += 4;   /* green = 0xB */
+    *c++ = A_MOV_IMM(0, 0xC);        pc += 4;
+    *c++ = A_STRB(0, 6, 4);          pc += 4;   /* blue = 0xC */
+    *c++ = A_MOV_IMM(0, 12);         pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                pc += 4;   /* OS_Word 12 write palette */
+    *c++ = A_MOV_IMM(0, 2);          pc += 4;
+    *c++ = A_STRB(0, 6, 0);          pc += 4;   /* logical = 2 */
+    *c++ = A_MOV_IMM(0, 11);         pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                pc += 4;   /* OS_Word 11 read palette */
+    *c++ = A_LDRB(0, 6, 1);          pc += 4;   /* physical */
+    *c++ = A_LDRB(2, 6, 2);          pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 8);       pc += 4;
+    *c++ = A_ORR_REG(0, 0, 2);       pc += 4;   /* | red << 8 */
+    *c++ = A_LDRB(2, 6, 3);          pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 16);      pc += 4;
+    *c++ = A_ORR_REG(0, 0, 2);       pc += 4;   /* | green << 16 */
+    *c++ = A_LDRB(2, 6, 4);          pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 24);      pc += 4;
+    *c++ = A_ORR_REG(0, 0, 2);       pc += 4;   /* | blue << 24 */
+    *c++ = A_STR(0, 4, 0x8C);       pc += 4;   /* marker[0x18C] = 0c0b0a05 */
+    *c++ = A_MOV_IMM(6, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x14);    pc += 4;   /* 0x1B14 = palette[5] */
+    *c++ = A_LDR(0, 6, 0);           pc += 4;
+    *c++ = A_STR(0, 4, 0x90);       pc += 4;   /* marker[0x190] = 00000cba */
+    /* OS_Word 1: write VDU variable 25 = 0x400, then read back with OS_Word 0. */
+    *c++ = A_MOV_IMM(6, 0x1E);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;   /* 0x1E00 */
+    *c++ = A_MOV_IMM(0, 25);         pc += 4;
+    *c++ = A_STR(0, 6, 0);          pc += 4;   /* var = 25 */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 10);      pc += 4;   /* 0x400 */
+    *c++ = A_STR(0, 6, 4);          pc += 4;   /* value */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                pc += 4;   /* OS_Word 1 write VDU var */
+    *c++ = A_MOV_IMM(0, 25);         pc += 4;
+    *c++ = A_STR(0, 6, 0);          pc += 4;
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                pc += 4;   /* OS_Word 0 read VDU var */
+    *c++ = A_LDR(0, 6, 4);           pc += 4;
+    *c++ = A_STR(0, 4, 0x88);       pc += 4;   /* marker[0x188] = 00000400 */
+
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
@@ -12000,6 +12061,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t osword_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_CMP_IMM(0, 0);          pc += 4;
     int i_osw_zero = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 1);          pc += 4;
+    int i_osw_wv = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 11);         pc += 4;
+    int i_osw_rp = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 12);         pc += 4;
+    int i_osw_wp = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 14);         pc += 4;
     int i_osw_rt = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 15);         pc += 4;
@@ -12034,12 +12101,76 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDRB(2, 1, 4);          pc += 4;
     *c++ = A_STRB(2, 3, 4);          pc += 4;
     int i_osw_wt_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* OS_Word 1: write VDU variable.  Block: +0 = variable, +4 = value. */
+    uint32_t osw_wv_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(2, 1, 0);           pc += 4;   /* variable number */
+    *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;   /* 0x780 VDU block */
+    *c++ = A_MOV_LSL(4, 2, 2);       pc += 4;
+    *c++ = A_ADD_REG(3, 3, 4);       pc += 4;
+    *c++ = A_LDR(4, 1, 4);           pc += 4;   /* value */
+    *c++ = A_STR(4, 3, 0);           pc += 4;
+    int i_osw_wv_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* OS_Word 11: read palette.  Block: +0 = logical colour; out +1 =
+     * physical colour, +2 = red, +3 = green, +4 = blue (nibbles). */
+    uint32_t osw_rp_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDRB(2, 1, 0);          pc += 4;   /* logical */
+    *c++ = A_MOV_IMM(3, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x80);    pc += 4;   /* 0x1B80 logical map */
+    *c++ = A_ADD_REG(3, 3, 2);       pc += 4;
+    *c++ = A_LDRB(4, 3, 0);          pc += 4;   /* physical */
+    *c++ = A_STRB(4, 1, 1);          pc += 4;
+    *c++ = A_MOV_LSL(3, 4, 2);       pc += 4;
+    *c++ = A_MOV_IMM(5, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 8);       pc += 4;   /* 0x1B00 palette */
+    *c++ = A_ADD_REG(3, 5, 3);       pc += 4;
+    *c++ = A_LDR(3, 3, 0);           pc += 4;   /* colour word */
+    *c++ = A_AND_IMM(4, 3, 0xF);     pc += 4;
+    *c++ = A_STRB(4, 1, 2);          pc += 4;   /* red */
+    *c++ = A_LSR_IMM(4, 3, 4);       pc += 4;
+    *c++ = A_AND_IMM(4, 4, 0xF);     pc += 4;
+    *c++ = A_STRB(4, 1, 3);          pc += 4;   /* green */
+    *c++ = A_LSR_IMM(4, 3, 8);       pc += 4;
+    *c++ = A_AND_IMM(4, 4, 0xF);     pc += 4;
+    *c++ = A_STRB(4, 1, 4);          pc += 4;   /* blue */
+    int i_osw_rp_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* OS_Word 12: write palette.  Block: +0 = logical colour, +1 = physical
+     * colour, +2 = red, +3 = green, +4 = blue (nibbles).  Stores the 12-bit
+     * colour word at 0x1B00+4*physical and map[logical] = physical. */
+    uint32_t osw_wp_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDRB(2, 1, 0);          pc += 4;   /* logical */
+    *c++ = A_LDRB(3, 1, 1);          pc += 4;   /* physical */
+    *c++ = A_LDRB(4, 1, 2);          pc += 4;   /* red */
+    *c++ = A_LDRB(5, 1, 3);          pc += 4;   /* green */
+    *c++ = A_MOV_LSL(5, 5, 4);       pc += 4;
+    *c++ = A_ORR_REG(4, 4, 5);       pc += 4;
+    *c++ = A_LDRB(5, 1, 4);          pc += 4;   /* blue */
+    *c++ = A_MOV_LSL(5, 5, 8);       pc += 4;
+    *c++ = A_ORR_REG(4, 4, 5);       pc += 4;   /* colour word */
+    *c++ = A_MOV_LSL(5, 3, 2);       pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;   /* 0x1B00 palette */
+    *c++ = A_ADD_REG(5, 6, 5);       pc += 4;
+    *c++ = A_STR(4, 5, 0);           pc += 4;   /* palette[physical] = colour */
+    *c++ = A_MOV_IMM(5, 0x1B);       pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 8);       pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 0x80);    pc += 4;   /* 0x1B80 logical map */
+    *c++ = A_ADD_REG(5, 5, 2);       pc += 4;
+    *c++ = A_STRB(3, 5, 0);          pc += 4;   /* map[logical] = physical */
+    int i_osw_wp_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     uint32_t osw_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     int i_osw_exit = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     rom[i_osw_zero] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osw_zero * 4, osw_zero_pc);
+    rom[i_osw_wv] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osw_wv * 4, osw_wv_pc);
+    rom[i_osw_rp] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osw_rp * 4, osw_rp_pc);
+    rom[i_osw_wp] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osw_wp * 4, osw_wp_pc);
     rom[i_osw_rt] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osw_rt * 4, osw_rt_pc);
     rom[i_osw_wt] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osw_wt * 4, osw_wt_pc);
     rom[i_osw_zero_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osw_zero_done * 4, osw_done_pc);
+    rom[i_osw_wv_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osw_wv_done * 4, osw_done_pc);
+    rom[i_osw_rp_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osw_rp_done * 4, osw_done_pc);
+    rom[i_osw_wp_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osw_wp_done * 4, osw_done_pc);
     rom[i_osw_rt_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osw_rt_done * 4, osw_done_pc);
     rom[i_osw_wt_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_osw_wt_done * 4, osw_done_pc);
     rom[i_osw_done0] = A_B(ROM_BASE_ADDR + (uint32_t)i_osw_done0 * 4, osw_done_pc);

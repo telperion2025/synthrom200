@@ -104,13 +104,21 @@ check "A05 OS_Release succeeds"          sh -c "printf '%s\n' \"$markers\" | gre
 check "A05 release restores original word" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[180\]=00000000'"
 check "A05 OS_AddToVector bumps chain count" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[184\]=00000001'"
 
+# Backlog probe B02 (OS_Word 1 write VDU var, 11 read palette, 12 write
+# palette; scratch block at 0x1E00):
+#   marker[188]=VDU var 25 roundtrip via OS_Word 1 + OS_Word 0,
+#   [18c]=OS_Word 11 packed physical/red/green/blue, [190]=palette[5] word.
+check "B02 OS_Word 1 write + OS_Word 0 readback VDU var" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[188\]=00000400'"
+check "B02 OS_Word 11 read palette entry" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[18c\]=0c0b0a05'"
+check "B02 OS_Word 12 write palette entry" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[190\]=00000cba'"
+
 # E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
 # be in the stable SVC idle loop inside the ROM (no derail, no halt).
 outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at 800)
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 27 passed, 0 failed"
+    echo "boot-acceptance: 30 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi
