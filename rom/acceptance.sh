@@ -68,8 +68,13 @@ EOF
 )
 check "supervisor prompt on second line" test "$prompt" -ge 2
 
+# Keyboard echo: typing a char at the prompt must change the frame.
+outkeys=$(./emu/tools/sophie "$rom" 1500 --ppm "$tmpdir/keys.ppm" --keys 'a\n' --keys-at 800)
+nb_keys=$(printf '%s\n' "$outkeys" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
+check "keyboard echo changes screen" test -n "$nb_keys" -a -n "$nonblack" -a "$nb_keys" -gt "$nonblack"
+
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 7 passed, 0 failed"
+    echo "boot-acceptance: 8 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi

@@ -318,6 +318,11 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
     uint32_t pc = *pcp;
 
     *c++ = A_SUB_IMM(1, 0, 0x20);   pc += 4;
+    /* The console font covers 0x20-0x5F; fold lowercase to uppercase:
+     * if 0x41 <= r1 <= 0x5A then r1 -= 0x20 (single conditional SUBLS). */
+    *c++ = A_SUB_IMM(2, 1, 0x41);   pc += 4;
+    *c++ = A_CMP_IMM(2, 0x19);      pc += 4;
+    *c++ = 0x92400000u | (1u << 16) | (1u << 12) | A_IMM12(0x20); pc += 4; /* SUBLS r1,r1,#0x20 */
     *c++ = A_MOV_LSL(2, 1, 3);      pc += 4;
     *c++ = A_MOV_IMM(12, 0x94);     pc += 4;
     *c++ = A_MOV_LSL(12, 12, 8);    pc += 4;   /* 0x9400 RAM font */
