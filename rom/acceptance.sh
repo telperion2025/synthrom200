@@ -112,13 +112,19 @@ check "B02 OS_Word 1 write + OS_Word 0 readback VDU var" sh -c "printf '%s\n' \"
 check "B02 OS_Word 11 read palette entry" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[18c\]=0c0b0a05'"
 check "B02 OS_Word 12 write palette entry" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[190\]=00000cba'"
 
+# Backlog probe A06 (OS_ChangeEnvironment, SWI &40; env table at 0x17A0):
+#   marker[194]=error handler readback after set, [198]=old handler returned
+#   on set, [19c]=memory limit after set+read (reason 0).
+check "A06 OS_ChangeEnvironment sets error handler" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[194\]=03871000' && printf '%s\n' \"$markers\" | grep -q 'marker\[198\]=00000000'"
+check "A06 OS_ChangeEnvironment memory limit reason 0" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[19c\]=00200000'"
+
 # E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
 # be in the stable SVC idle loop inside the ROM (no derail, no halt).
 outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at 800)
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 30 passed, 0 failed"
+    echo "boot-acceptance: 32 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi

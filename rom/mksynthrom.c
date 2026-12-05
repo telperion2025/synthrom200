@@ -1698,6 +1698,44 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDR(0, 6, 4);           pc += 4;
     *c++ = A_STR(0, 4, 0x88);       pc += 4;   /* marker[0x188] = 00000400 */
 
+    /* A06: OS_ChangeEnvironment (SWI &40).  Init the memory-limit default
+     * (env slot 0 at 0x17A0) to 0x400000, then set/read the error handler
+     * (reason 5) and the memory limit (reason 0). */
+    *c++ = A_MOV_IMM(3, 4);          pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 20);      pc += 4;   /* 0x00400000 */
+    *c++ = A_MOV_IMM(6, 0x17);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0xA0);    pc += 4;   /* 0x17A0 */
+    *c++ = A_STR(3, 6, 0);           pc += 4;   /* default memory limit */
+    *c++ = A_MOV_IMM(0, 5);          pc += 4;   /* reason 5: error handler */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x71000); pc += 4;   /* 0x03871000 */
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(3, 0x1A);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;   /* 0x1A00 error buffer */
+    *c++ = A_MOV_IMM(12, 40);        pc += 4;
+    *c++ = A_SWI(40);               pc += 4;   /* set error handler */
+    *c++ = A_STR(1, 4, 0x98);       pc += 4;   /* marker[0x198] = old handler */
+    *c++ = A_MOV_IMM(0, 5);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0);          pc += 4;
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(3, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 40);        pc += 4;
+    *c++ = A_SWI(40);               pc += 4;   /* read error handler */
+    *c++ = A_STR(1, 4, 0x94);       pc += 4;   /* marker[0x194] = 03871000 */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;   /* reason 0: memory limit */
+    *c++ = A_MOV_IMM(1, 2);          pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;   /* 0x00200000 */
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(3, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 40);        pc += 4;
+    *c++ = A_SWI(40);               pc += 4;   /* set memory limit */
+    *c++ = A_MOV_IMM(1, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 40);        pc += 4;
+    *c++ = A_SWI(40);               pc += 4;   /* read memory limit */
+    *c++ = A_STR(1, 4, 0x9C);       pc += 4;   /* marker[0x19C] = 00200000 */
+
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
@@ -5497,6 +5535,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_swi_release = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(12, 71);        pc += 4;   /* OS_AddToVector &47 */
     int i_swi_addvec = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(12, 40);        pc += 4;   /* OS_ChangeEnvironment &40 */
+    int i_swi_cenv = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, R2_SWI_TABLE_OFF & 0xFF0000u); pc += 4;
@@ -8513,6 +8553,50 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t av_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(0, 0);          pc += 4;
     int i_av_fail_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* R200-A06: OS_ChangeEnvironment (SWI &40).  Environment table at
+     * 0x17A0, 13 slots (reason 0 memory limit, 1-12 handlers) x 12 bytes:
+     * +0 handler/limit, +4 workspace, +8 buffer/save block.  R1-R3 = 0
+     * means read-only; non-zero replaces and the old value is returned
+     * in the same register. */
+    uint32_t changeenv_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_CMP_IMM(0, 13);         pc += 4;
+    int i_ce_bad = (int)(c - rom); *c++ = A_BGE(pc, 0); pc += 4;
+    *c++ = A_MOV_LSL(4, 0, 2);       pc += 4;   /* reason * 4 */
+    *c++ = A_MOV_LSL(5, 0, 3);       pc += 4;   /* reason * 8 */
+    *c++ = A_ADD_REG(5, 5, 4);       pc += 4;   /* reason * 12 */
+    *c++ = A_MOV_IMM(6, 0x17);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0xA0);    pc += 4;   /* 0x17A0 */
+    *c++ = A_ADD_REG(6, 6, 5);       pc += 4;   /* slot base */
+    *c++ = A_CMP_IMM(1, 0);          pc += 4;
+    int i_ce_r1r = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LDR(7, 6, 0);           pc += 4;
+    *c++ = A_STR(1, 6, 0);           pc += 4;
+    *c++ = A_MOV_REG(1, 7);          pc += 4;   /* old value -> R1 */
+    int i_ce_r2 = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    uint32_t ce_r1_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(1, 6, 0);           pc += 4;
+    uint32_t ce_r2_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_CMP_IMM(2, 0);          pc += 4;
+    int i_ce_r2r = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LDR(7, 6, 4);           pc += 4;
+    *c++ = A_STR(2, 6, 4);           pc += 4;
+    *c++ = A_MOV_REG(2, 7);          pc += 4;
+    int i_ce_r3 = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    uint32_t ce_r2_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(2, 6, 4);           pc += 4;
+    uint32_t ce_r3_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_CMP_IMM(3, 0);          pc += 4;
+    int i_ce_r3r = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LDR(7, 6, 8);           pc += 4;
+    *c++ = A_STR(3, 6, 8);           pc += 4;
+    *c++ = A_MOV_REG(3, 7);          pc += 4;
+    int i_ce_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    uint32_t ce_r3_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(3, 6, 8);           pc += 4;
+    int i_ce_done2 = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    uint32_t ce_bad_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    int i_ce_exit = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     /* OS_ReadC (SWI 4): non-blocking keyboard read; 0xFF when empty. */
     uint32_t readc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_BL(pc, key_scan_pc); pc += 4;
@@ -12314,6 +12398,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_swi_claim] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_claim * 4, claim_pc);
     rom[i_swi_release] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_release * 4, release_pc);
     rom[i_swi_addvec] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_addvec * 4, addvec_pc);
+    rom[i_swi_cenv] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_cenv * 4, changeenv_pc);
     rom[i_readesc_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_readesc_done * 4, done_pc);
     rom[i_intoff_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_intoff_done * 4, done_pc);
     rom[i_inton_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_inton_done * 4, done_pc);
@@ -12329,6 +12414,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_av_bad] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_av_bad * 4, av_fail_pc);
     rom[i_av_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_av_done * 4, done_pc);
     rom[i_av_fail_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_av_fail_done * 4, done_pc);
+    rom[i_ce_bad] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_ce_bad * 4, ce_bad_pc);
+    rom[i_ce_r1r] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ce_r1r * 4, ce_r1_read_pc);
+    rom[i_ce_r2] = A_B(ROM_BASE_ADDR + (uint32_t)i_ce_r2 * 4, ce_r2_pc);
+    rom[i_ce_r2r] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ce_r2r * 4, ce_r2_read_pc);
+    rom[i_ce_r3] = A_B(ROM_BASE_ADDR + (uint32_t)i_ce_r3 * 4, ce_r3_pc);
+    rom[i_ce_r3r] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ce_r3r * 4, ce_r3_read_pc);
+    rom[i_ce_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_ce_done * 4, done_pc);
+    rom[i_ce_done2] = A_B(ROM_BASE_ADDR + (uint32_t)i_ce_done2 * 4, done_pc);
+    rom[i_ce_exit] = A_B(ROM_BASE_ADDR + (uint32_t)i_ce_exit * 4, done_pc);
     rom[i_kb_feed_0] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_0 * 4, key_feed_pc);
     rom[i_kb_feed_1] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_1 * 4, key_feed_pc);
     rom[i_kb_feed_2] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_2 * 4, key_feed_pc);
