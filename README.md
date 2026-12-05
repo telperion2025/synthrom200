@@ -26,7 +26,10 @@ emu/          26-bit Archimedes emulator tier, vendored from SOPHIE@main
               tests, tools, JS reference) - the testbed the synthetic ROM boots on
 rom/          synthetic ROM source (to be written; see rom/README.md)
 docs/         reference-manual.md, user-manual.md (vendored from SOPHIE) +
-              rom200-boot-analysis.md (issue #3 behavioral spec)
+              rom200-boot-analysis.md (issue #3 behavioral spec) +
+              rom200-gap-backlog.md / rom-reconstruction-roadmap.md /
+              reconstruction-rules.md (milestone tracker for the synthetic
+              ROM, adopted from SOPHIE)
 .github/      CI: build + full test suite on push/PR
 LICENSE       Apache-2.0 (original code)
 NOTICE        licensing and clean-room boundaries
