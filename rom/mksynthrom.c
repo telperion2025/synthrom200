@@ -1708,9 +1708,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(6, 6, 0xA0);    pc += 4;   /* 0x17A0 */
     *c++ = A_STR(3, 6, 0);           pc += 4;   /* default memory limit */
     *c++ = A_MOV_IMM(0, 5);          pc += 4;   /* reason 5: error handler */
+    int i_a06_hdlr = (int)(c - rom); *c++ = 0; pc += 4;   /* DCD err_handler_pc */
     *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x71000); pc += 4;   /* 0x03871000 */
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;   /* ROM base 0x03800000 */
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_a06_hdlr * 4) & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_a06_hdlr * 4) & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_a06_hdlr * 4) & 0xFFu);     pc += 4;
+    *c++ = A_LDR(1, 1, 0);           pc += 4;   /* r1 = err_handler_pc */
     *c++ = A_MOV_IMM(2, 0);          pc += 4;
     *c++ = A_MOV_IMM(3, 0x1A);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;   /* 0x1A00 error buffer */
@@ -1723,7 +1727,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, 0);          pc += 4;
     *c++ = A_MOV_IMM(12, 40);        pc += 4;
     *c++ = A_SWI(40);               pc += 4;   /* read error handler */
-    *c++ = A_STR(1, 4, 0x94);       pc += 4;   /* marker[0x194] = 03871000 */
+    *c++ = A_STR(1, 4, 0x94);       pc += 4;   /* marker[0x194] = handler */
     *c++ = A_MOV_IMM(0, 0);          pc += 4;   /* reason 0: memory limit */
     *c++ = A_MOV_IMM(1, 2);          pc += 4;
     *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;   /* 0x00200000 */
@@ -1735,6 +1739,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 40);        pc += 4;
     *c++ = A_SWI(40);               pc += 4;   /* read memory limit */
     *c++ = A_STR(1, 4, 0x9C);       pc += 4;   /* marker[0x19C] = 00200000 */
+    /* A06 tail: raise an error through the shared path; the installed
+     * handler (stub) must be called - count at marker 0x158, error block
+     * ptr at marker 0x16C. */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;   /* errno 1 */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFFu);     pc += 4;
+    int i_a06_raise = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> raise_err_pc */
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -5435,7 +5449,38 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, 0x58);       pc += 4;
     *c++ = A_LDR(3, 3, 0);           pc += 4;
     *c++ = A_STR(3, 2, 24);          pc += 4;   /* raising SWI (diagnostic) */
+    /* R200-A06 tail: if an error handler is installed (env slot 5 at
+     * 0x17DC), call it with R0 = error block.  (PRM enters it in user mode;
+     * this 26-bit image keeps SVC mode - documented deviation.) */
+    *c++ = A_MOV_IMM(3, 0x17);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xDC);    pc += 4;   /* 0x17DC */
+    *c++ = A_LDR(3, 3, 0);           pc += 4;   /* handler */
+    *c++ = A_CMP_IMM(3, 0);          pc += 4;
+    int i_re_noh = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_STMDB(13, 0x4000u);     pc += 4;   /* save lr */
+    *c++ = A_MOV_REG(0, 2);          pc += 4;   /* r0 = error block */
+    *c++ = A_MOV_REG(14, 15);        pc += 4;   /* lr = return address */
+    *c++ = A_MOV_REG(15, 3);         pc += 4;   /* call handler */
+    *c++ = A_LDMIA(13, 0x4000u);     pc += 4;   /* restore lr */
+    uint32_t re_skip_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_REG(0, 2);          pc += 4;   /* return error pointer */
+    *c++ = A_MOV_REG(15, 14);        pc += 4;
+    /* Default error handler stub: count calls at physical marker 0x158,
+     * record the error block pointer at physical marker 0x16C, return.
+     * (Markers live at physical 0x02000000+0x100; logical low-RAM writes
+     * would be MEMC-remapped to 0x8000+ and stay invisible to the dump.) */
+    uint32_t err_handler_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 2);          pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;   /* 0x02000000 physical DRAM */
+    *c++ = A_ADD_IMM(3, 3, 0x158);   pc += 4;   /* physical marker 0x158 */
+    *c++ = A_LDR(5, 3, 0);           pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);       pc += 4;
+    *c++ = A_STR(5, 3, 0);           pc += 4;   /* call count */
+    *c++ = A_MOV_IMM(3, 2);          pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x16C);   pc += 4;   /* physical marker 0x16C */
+    *c++ = A_STR(0, 3, 0);           pc += 4;   /* error block ptr */
     *c++ = A_MOV_REG(15, 14);        pc += 4;
     /* *ALIAS / *KEY (R200-G03): accepted no-ops for now. */
     cli_noop_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -12399,6 +12444,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_swi_release] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_release * 4, release_pc);
     rom[i_swi_addvec] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_addvec * 4, addvec_pc);
     rom[i_swi_cenv] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_cenv * 4, changeenv_pc);
+    rom[i_re_noh] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_re_noh * 4, re_skip_pc);
+    rom[i_a06_hdlr] = err_handler_pc;
+    rom[i_a06_raise] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a06_raise * 4, raise_err_pc);
     rom[i_readesc_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_readesc_done * 4, done_pc);
     rom[i_intoff_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_intoff_done * 4, done_pc);
     rom[i_inton_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_inton_done * 4, done_pc);

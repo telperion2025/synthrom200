@@ -115,7 +115,8 @@ check "B02 OS_Word 12 write palette entry" sh -c "printf '%s\n' \"$markers\" | g
 # Backlog probe A06 (OS_ChangeEnvironment, SWI &40; env table at 0x17A0):
 #   marker[194]=error handler readback after set, [198]=old handler returned
 #   on set, [19c]=memory limit after set+read (reason 0).
-check "A06 OS_ChangeEnvironment sets error handler" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[194\]=03871000' && printf '%s\n' \"$markers\" | grep -q 'marker\[198\]=00000000'"
+check "A06 OS_ChangeEnvironment sets error handler"          sh -c "h=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[194\]=\\([0-9a-f]*\\).*/\\1/p'); o=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[198\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$h\" -a \"\$h\" != 00000000 -a \"\$o\" = 00000000"
+check "A06 error handler invoked on raise" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[158\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[16c\]=00001a00'"
 check "A06 OS_ChangeEnvironment memory limit reason 0" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[19c\]=00200000'"
 
 # E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
@@ -124,7 +125,7 @@ outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 32 passed, 0 failed"
+    echo "boot-acceptance: 33 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi
