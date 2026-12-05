@@ -493,6 +493,7 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
  * leftmost pixel, matching VIDC 1bpp packing. */
 static const uint8_t r2_font[64][8] = {
     [' ' - 0x20] = { 0 },
+    ['*' - 0x20] = { 0x00, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x00, 0 },
     ['0' - 0x20] = { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E, 0 },
     ['2' - 0x20] = { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F, 0 },
     ['3' - 0x20] = { 0x0E, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0E, 0 },
@@ -1311,6 +1312,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_banner_done] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_banner_done * 4, banner_done);
     *c++ = A_MOV_IMM(12, 3);        pc += 4;
     *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
+
+    /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
+    *c++ = A_MOV_IMM(0, '*');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, ' ');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
 
     /* R200-A02: the zero-page KERN marker/vectors (0x300/0x304/0x308)
      * and the KERN workspace block at 0x1F10 are published by the
