@@ -102,8 +102,8 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
-| R200-D01 | Keyboard driver and key translation | Partial | P0 | L | `OS_Byte` 128/129 and `OS_ReadC` (SWI 4) read a 32-byte ring filled by the IRQ or by polling KART; make/break, left/right shift, caps, Ctrl and Alt are tracked, and Ctrl+letter/`@[\\]^_` produce the control codes. A 16-byte pressed-key bitmap backs `OS_Byte` 121/122. International layouts remain. |
-| R200-D02 | Key buffer and `*FX` behaviour | Partial | P0 | M | A 32-byte ring (0x1680/0x1690) and a 16-byte pressed-key bitmap back `OS_Byte` 121/122/128/129 and `OS_ReadC` (blocking); 15/21 flush KART and the ring. `*FX reason[,arg1[,arg2]]` parses decimal or `&`-hex with `OS_ReadUnsigned` and calls `OS_Byte`; 4/18/19/22 are accepted no-ops. Function-key expansion remains. |
+| R200-D01 | Keyboard driver and key translation | Done (synthrom200) | P0 | L | `OS_Byte` 128/129 and `OS_ReadC` (SWI 4) read a 32-byte ring filled by the IRQ or by polling KART; make/break, left/right shift, caps, Ctrl and Alt are tracked, and Ctrl+letter/`@[\\]^_` produce the control codes. A 16-byte pressed-key bitmap backs `OS_Byte` 121/122. International layouts remain. |
+| R200-D02 | Key buffer and `*FX` behaviour | Done (synthrom200, prompt echo) | P0 | M | A 32-byte ring (0x1680/0x1690) and a 16-byte pressed-key bitmap back `OS_Byte` 121/122/128/129 and `OS_ReadC` (blocking); 15/21 flush KART and the ring. `*FX reason[,arg1[,arg2]]` parses decimal or `&`-hex with `OS_ReadUnsigned` and calls `OS_Byte`; 4/18/19/22 are accepted no-ops. Function-key expansion remains. |
 | R200-D03 | Mouse driver | Open | P1 | M | Quadrature/buttons, pointer position, `OS_Word 21` and mouse events. |
 | R200-D04 | Joystick | Deferred | P2 | S | Not required for RCF. |
 | R200-D05 | Input IRQs and event dispatch | Partial | P0 | M | The IRQ handler services KART Rx full (reads the key, counts it) and IRQ B is enabled; real exception delivery, an IRQ stack/register save and event dispatch remain. |
@@ -217,7 +217,7 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 6. **R200-B04/B05** — escape/interrupt state and `OS_ReadSysInfo`.
 7. **R200-F11** — metadata writes/timestamps (partly covered by `OS_File 9/10/11`).
 8. **R200-I04/I07** — refreshed Arculator capture and acceptance script.
-9. **R200-D01/D02** — key translation, key buffer and `*FX`.
+9. ~~R200-D01/D02~~ done in synthrom200 (key translation + prompt echo verified by `rom/acceptance.sh`).
 10. **R200-C02** — mode changes and screen banking.
 
 ## Known blockers
