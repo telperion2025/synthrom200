@@ -95,13 +95,22 @@ check "H07 stub *DESKTOP sets desktop flag" sh -c "printf '%s\n' \"$markers\" | 
 check "G03 *SET var via OS_ReadVarVal"  sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[154\]=0000002a'"
 check "G04 *ERROR raises error"          sh -c "b=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[15c\]=\\([0-9a-f]*\\).*/\\1/p'); a=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[160\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$b\" -a -n \"\$a\" -a \$(printf '%d' 0x\$a) -gt \$(printf '%d' 0x\$b)"
 
+# Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
+#   marker[170]=original word at 0x10, [174]=claim result, [178]=word after
+#   claim, [17c]=release result, [180]=word after release, [184]=chain count.
+check "A05 OS_Claim succeeds"            sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[174\]=00000001'"
+check "A05 claim installs new vector word" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[178\]=eae1bffa'"
+check "A05 OS_Release succeeds"          sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[17c\]=00000001'"
+check "A05 release restores original word" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[180\]=00000000'"
+check "A05 OS_AddToVector bumps chain count" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[184\]=00000001'"
+
 # E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
 # be in the stable SVC idle loop inside the ROM (no derail, no halt).
 outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at 800)
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 22 passed, 0 failed"
+    echo "boot-acceptance: 27 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi
