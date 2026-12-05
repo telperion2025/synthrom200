@@ -93,7 +93,7 @@ int main(int argc, char **argv)
            m.cmos.data[0x00], m.cmos.data[0x01], m.cmos.data[0x02], m.cmos.data[0x03],
            m.cmos.data[0x04], m.cmos.data[0x05], m.cmos.data[0x06]);
     if (markers) {
-        for (int off = 0x100; off < 0x1A0; off += 4) {
+        for (int off = 0x100; off < 0x1B0; off += 4) {
             uint32_t w;
             memcpy(&w, ram + off, 4);
             printf("marker[%02x]=%08" PRIx32 "\n", off, w);

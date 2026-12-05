@@ -121,7 +121,10 @@ check "A06 OS_ChangeEnvironment memory limit reason 0" sh -c "printf '%s\n' \"$m
 
 # Backlog probe B07 (OS_CallAfter, SWI &3B; event list at logical 0x1840):
 #   marker[164]=registered count, [168]=stub fired count, [108]=R12 value.
-check "B07 OS_CallAfter registers ticker event" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[164\]=00000001'"
+check "B07 OS_CallAfter registers ticker event" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[164\]=00000003'"
+check "B07 OS_CallEvery repeats (fired > 1)" sh -c "f=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[1a4\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$f\" -a \$(printf '%d' 0x\$f) -gt 1"
+check "B07 CallEvery R12 value" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1a8\]=00009abc'"
+check "B07 OS_RemoveTickerEvent removes event" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1a0\]=00000001'"
 check "B07 ticker event fires with R12 value" sh -c "f=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[168\]=\\([0-9a-f]*\\).*/\\1/p'); v=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[108\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$f\" -a \$(printf '%d' 0x\$f) -ge 1 -a \"\$v\" = 00001234"
 
 # E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
@@ -130,7 +133,7 @@ outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 35 passed, 0 failed"
+    echo "boot-acceptance: 38 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi
