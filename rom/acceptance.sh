@@ -129,6 +129,10 @@ check "B07 OS_RemoveTickerEvent removes event" sh -c "printf '%s\n' \"$markers\"
 # Backlog probe A06 tail (escape handler, env slot 8 at 0x1800):
 #   marker[1ac]=escape handler call count, [1b0]=R12 workspace value.
 check "A06 escape handler invoked on dispatch" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1ac\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[1b0\]=0000002a'"
+
+# Backlog probe A02 stage 1 (workspace relocation fixup): descriptor entry
+# {0x020001B8, ROM+0x70400, flags=1} -> relocated to physical 0x02070400.
+check "A02 relocate_ws ROM->DRAM pointer fixup" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1bc\]=02070400'"
 check "B07 ticker event fires with R12 value" sh -c "f=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[168\]=\\([0-9a-f]*\\).*/\\1/p'); v=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[108\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$f\" -a \$(printf '%d' 0x\$f) -ge 1 -a \"\$v\" = 00001234"
 
 # E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
@@ -137,7 +141,7 @@ outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 39 passed, 0 failed"
+    echo "boot-acceptance: 40 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi

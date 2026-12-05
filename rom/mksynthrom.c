@@ -1818,6 +1818,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 40);        pc += 4;
     *c++ = A_SWI(40);               pc += 4;   /* set escape handler */
     int i_a06_escd = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;  /* -> esc_dispatch_pc */
+    /* A02 stage 1: run the workspace relocation pass, then probe the
+     * relocated ROM pointer (physical marker 0x1B8 -> 0x1BC). */
+    int i_a02_rw = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> relocate_ws_pc */
+    *c++ = A_MOV_IMM(6, 2);          pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;   /* 0x02000000 physical DRAM */
+    *c++ = A_ADD_IMM(6, 6, 0x1B8);   pc += 4;   /* 0x020001B8 */
+    *c++ = A_LDR(0, 6, 0);           pc += 4;
+    *c++ = A_MOV_IMM(6, 2);          pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x1BC);   pc += 4;   /* physical marker 0x1BC */
+    *c++ = A_STR(0, 6, 0);           pc += 4;
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -2093,11 +2104,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_chain_done] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_chain_done * 4, chain_done);
 
     /* Workspace relocation pass: R0 = descriptor table; each entry is
-     * { addr, value }; 0xFFFFFFFF addr terminates.  A single pass builds
-     * the runtime workspace fields from the ROM descriptor. */
+     * { addr, value, flags }; 0xFFFFFFFF addr terminates.  flags bit 0:
+     * relocate a ROM pointer (0x038xxxxx) to the physical DRAM copy
+     * (0x020xxxxx).  A single pass builds the runtime workspace fields
+     * from the ROM descriptor. */
     int i_skip_rw = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;  /* jump over routine */
     relocate_ws_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STMDB(13, 0x4010u);    pc += 4;   /* save r4, lr */
+    *c++ = A_STMDB(13, 0x4030u);    pc += 4;   /* save r4, r5, lr */
     *c++ = A_MOV_IMM(0, 0x38);      pc += 4;
     *c++ = A_MOV_LSL(0, 0, 20);     pc += 4;
     *c++ = A_ADD_IMM(0, 0, R2_WS_DESC_OFF & 0xFF0000u); pc += 4;
@@ -2108,13 +2121,28 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_CMN_IMM(1, 1);         pc += 4;   /* == 0xFFFFFFFF? */
     int i_rw_done = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_LDR(2, 0, 4);          pc += 4;   /* value */
+    *c++ = A_LDR(3, 0, 8);          pc += 4;   /* flags */
+    *c++ = A_TST_IMM(3, 1);         pc += 4;
+    int i_rw_norel = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LSR_IMM(4, 2, 24); pc += 4;   /* value >> 24 */
+    *c++ = A_CMP_IMM(4, 0x03);      pc += 4;   /* ROM window? */
+    int i_rw_norom = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    *c++ = A_MOV_IMM(5, 0x38);      pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 20);     pc += 4;   /* 0x03800000 */
+    *c++ = A_SUB_REG(2, 2, 5);      pc += 4;
+    *c++ = A_MOV_IMM(5, 2);         pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 24);     pc += 4;   /* 0x02000000 physical DRAM */
+    *c++ = A_ADD_REG(2, 2, 5);      pc += 4;
+    uint32_t rw_store = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STR(2, 1, 0);          pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 8);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 12);     pc += 4;
     *c++ = A_B(pc, rw_loop);        pc += 4;
     uint32_t rw_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDMIA(13, 0x4010u);    pc += 4;
+    *c++ = A_LDMIA(13, 0x4030u);    pc += 4;
     *c++ = A_MOV_REG(15, 14);       pc += 4;
     rom[i_rw_done] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_rw_done * 4, rw_done);
+    rom[i_rw_norel] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_rw_norel * 4, rw_store);
+    rom[i_rw_norom] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_rw_norom * 4, rw_store);
     rom[i_reloc_ws] = A_BL(ROM_BASE_ADDR + (uint32_t)i_reloc_ws * 4, relocate_ws_pc);
     rom[i_skip_rw] = A_B(ROM_BASE_ADDR + (uint32_t)i_skip_rw * 4, ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
 
@@ -12719,6 +12747,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_a06_escd] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a06_escd * 4, esc_dispatch_pc);
     rom[i_sup_escd] = A_BL(ROM_BASE_ADDR + (uint32_t)i_sup_escd * 4, esc_dispatch_pc);
     rom[i_esc_none] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_esc_none * 4, esc_done_pc);
+    rom[i_a02_rw] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a02_rw * 4, relocate_ws_pc);
     rom[i_a06_raise] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a06_raise * 4, raise_err_pc);
     rom[i_rc_tick] = A_BL(ROM_BASE_ADDR + (uint32_t)i_rc_tick * 4, tick_check_pc);
     rom[i_readesc_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_readesc_done * 4, done_pc);
@@ -12954,6 +12983,23 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         rombytes[R2_RESOURCE2_NAME_OFF + i] = r2_resource2_name[i];
     for (unsigned i = 0; i < sizeof r2_resource2_data; i++)
         rombytes[R2_RESOURCE2_DATA_OFF + i] = r2_resource2_data[i];
+
+    /* R200-A02 stage 1: workspace descriptor table, 3-word entries
+     * { addr, value, flags } (flags bit 0 = relocate ROM pointer to the
+     * physical DRAM copy).  0x564 is deliberately NOT set here - the RMA
+     * module chain (stage 2) owns it. */
+    {
+        unsigned wd = R2_WS_DESC_OFF / 4;
+        rom[wd + 0] = 0x68;                          /* module count = 0 */
+        rom[wd + 1] = 0;
+        rom[wd + 2] = 0;
+        rom[wd + 3] = 0x020001B8u;                   /* physical marker cell */
+        rom[wd + 4] = ROM_BASE_ADDR + R2_BANNER_OFF; /* ROM pointer ... */
+        rom[wd + 5] = 1;                             /* ... relocate flag */
+        rom[wd + 6] = 0xFFFFFFFFu;                   /* terminator */
+        rom[wd + 7] = 0;
+        rom[wd + 8] = 0;
+    }
 
     unsigned rt = R2_RESOURCE_TABLE_OFF / 4;
     rom[rt + 0] = ROM_BASE_ADDR + R2_RESOURCE1_NAME_OFF;
