@@ -1083,6 +1083,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t relocate_ws_pc;      /* forward: workspace descriptor pass */
     uint32_t servicecall_pc;      /* forward: service call dispatch */
     uint32_t adfs_read_dir_pc;    /* forward */
+    /* BL fixups: CLI code emitted before the ADFS routine addresses are
+     * known records the instruction index here; patched once assigned. */
+    int bl_fix_idx[16];
+    uint32_t *bl_fix_target[16];
+    int n_bl_fix = 0;
+#define BL_FWD(var) do { \
+        bl_fix_idx[n_bl_fix] = (int)(c - rom); \
+        bl_fix_target[n_bl_fix] = &(var); \
+        n_bl_fix++; \
+        *c++ = A_BL(pc, 0); pc += 4; \
+    } while (0)
     uint32_t stage5_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     rom[i_stage5_branch] = A_B(ROM_BASE_ADDR + (uint32_t)i_stage5_branch * 4, stage5_pc);
     pc = stage5_pc;
@@ -5912,7 +5923,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(5, 5, 4); pc += 4;
     *c++ = A_MOV_IMM(6, 0); pc += 4;
     *c++ = A_STR(6, 5, 0); pc += 4;
-    *c++ = A_BL(pc, adfs_map_compact_pc); pc += 4;
+    BL_FWD(adfs_map_compact_pc);
     *c++ = A_MOV_IMM(5, 0xBE); pc += 4;
     *c++ = A_MOV_LSL(5, 5, 4); pc += 4;
     *c++ = A_STR(0, 5, 4); pc += 4;       /* 0xBE4 moved */
@@ -5951,7 +5962,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, 1); pc += 4;
     int i_cli_dir_root_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     /* named directory: resolve. */
-    *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
+    BL_FWD(adfs_resolve_pc);
     *c++ = A_CMP_IMM(0, 0); pc += 4;
     int i_cli_dir_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     /* adfs_resolve returns the object sector in r5. */
@@ -5996,7 +6007,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, 1); pc += 4;
     int i_cli_lib_root_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     /* named directory: resolve. */
-    *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
+    BL_FWD(adfs_resolve_pc);
     *c++ = A_CMP_IMM(0, 0); pc += 4;
     int i_cli_lib_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     /* adfs_resolve returns the object sector in r5. */
@@ -6499,7 +6510,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(2, 3, 4); pc += 4;        /* dest */
     /* name ptr */
     *c++ = A_LDR(1, 3, 0); pc += 4;
-    *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
+    BL_FWD(adfs_resolve_pc);
     *c++ = A_CMP_IMM(0, 0); pc += 4;
     int i_cli_ld_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     /* file start sector (entry r8+22,23,24) -> scratch [8] */
@@ -6539,7 +6550,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* dest r7 = scratch[4]; srcsec r5 = scratch[8] */
     *c++ = A_LDR(7, 3, 4); pc += 4;
     *c++ = A_LDR(5, 3, 8); pc += 4;
-    *c++ = A_BL(pc, adfs_read_pc); pc += 4;   /* reads to r7, advances r7 */
+    BL_FWD(adfs_read_pc);   /* reads to r7, advances r7 */
     *c++ = A_CMP_IMM(0, 0); pc += 4;
     int i_cli_ld_rdfail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     /* advance srcsec; decrement sectors (saved scratch; r9 clobbered by read) */
@@ -6591,7 +6602,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t cli_cat_csd = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
-    *c++ = A_BL(pc, adfs_read_dir_pc); pc += 4;
+    BL_FWD(adfs_read_dir_pc);
     *c++ = A_CMP_IMM(0, 0); pc += 4;
     int i_cli_cat_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
@@ -11499,6 +11510,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     check_rom_handler("adfs_file", adfs_file_pc);
     check_rom_handler("adfs_gbpb", adfs_gbpb_pc);
     check_rom_handler("adfs_bget", adfs_bget_pc);
+    for (int i = 0; i < n_bl_fix; i++)
+        rom[bl_fix_idx[i]] = A_BL(ROM_BASE_ADDR + (uint32_t)bl_fix_idx[i] * 4,
+                                  *bl_fix_target[i]);
+
     check_rom_handler("adfs_read", adfs_read_pc);
     check_rom_handler("ovfind", ovfind_pc);
     check_rom_handler("ovfile", ovfile_pc);

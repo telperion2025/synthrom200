@@ -5,13 +5,16 @@
 
 CC      ?= cc
 CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
+# The ported generator records many branch-label indices it never reuses;
+# keep the build warning-clean without editing ported code.
+ROM_CFLAGS = $(CFLAGS) -Wno-unused-variable
 
 .PHONY: all clean
 
 all: mksynthrom ../roms/synthrom200
 
 mksynthrom: mksynthrom.c
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(ROM_CFLAGS) -o $@ $<
 
 ../roms/synthrom200: mksynthrom
 	mkdir -p ../roms
