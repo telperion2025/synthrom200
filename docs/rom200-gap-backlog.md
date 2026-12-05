@@ -152,13 +152,13 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
-| R200-H01 | Wimp | Open | P2 | XL | Desktop starts, windows open/close/drag, redraw and task switching. |
-| R200-H02 | Font manager | Open | P2 | L | Outline/bitmap font selection and rendering. |
-| R200-H03 | SpriteExtend / SpriteUtils | Open | P2 | L | Sprite loading, plotting and scaling. |
-| R200-H04 | BASIC | Open | P2 | XL | BASIC interpreter runs simple programs. |
-| R200-H05 | Filer, TaskManager, Supervisor | Open | P2 | L | Desktop file management and task control. |
-| R200-H06 | ColourTrans, Draw, Hourglass | Open | P2 | L | Supporting desktop modules. |
-| R200-H07 | `!Boot`/`!Run` and desktop startup | Open | P2 | L | Standard boot sequence reaches the desktop. |
+| R200-H01 | Wimp | Open (documented stub) | P2 | XL | Desktop starts, windows open/close/drag, redraw and task switching. synthrom200: stub only — no Wimp; ROOL 5.3 desktop code is 32-bit-only and cannot enter the 26-bit image (reconstruction-rules target rule). |
+| R200-H02 | Font manager | Open (documented stub) | P2 | L | Outline/bitmap font selection and rendering. Stub only in synthrom200. |
+| R200-H03 | SpriteExtend / SpriteUtils | Open (documented stub) | P2 | L | Sprite loading, plotting and scaling. Stub only in synthrom200. |
+| R200-H04 | BASIC | Open (documented stub) | P2 | XL | BASIC interpreter runs simple programs. Stub only in synthrom200. |
+| R200-H05 | Filer, TaskManager, Supervisor | Open (documented stub) | P2 | L | Desktop file management and task control. Stub only in synthrom200. |
+| R200-H06 | ColourTrans, Draw, Hourglass | Open (documented stub) | P2 | L | Supporting desktop modules. Stub only in synthrom200. |
+| R200-H07 | `!Boot`/`!Run` and desktop startup | Partial (synthrom200: minimal RDF slice) | P2 | L | synthrom200: `*DESKTOP` CLI command sets the desktop-mode flag at `0x16D0`, prints the "synthrom200 desktop shell (RDF stub)" banner via OS_WriteS, and the supervisor prompt reprints as `Desk> ` in desktop mode; verified by marker `0x150=1` in `rom/acceptance.sh` (20/20). CLI now skips a leading `*` so interactive `*cmd` reaches the matchers. Real `!Boot`/`!Run` and a Wimp desktop remain. |
 
 ## I. Hardware, packaging and validation
 
@@ -326,3 +326,4 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | 2026-12-05 | synthrom200: R200-B04 tail done — `OS_ReadEscapeState` (SWI 44) carry mirror at `0x16C4`, `OS_IntOff`/`OS_IntOn` (SWI 43/45) IRQ mask byte at `0x16C8`; dispatched via SWI special-cases (table stays 24 entries, avoids the 0x70C30 string collision); acceptance 15/15. |
 | 2026-12-05 | synthrom200: R200-B05 tail done — `OS_ReadUnsigned` exit R0 now sets bit 31 on range error (digit >= base) and bit 30 when no digits consumed (terminator flag), alongside R1 terminator pointer and R2 value; amp path routed through the digit-counter init; acceptance 16/16. |
 | 2026-12-05 | synthrom200: R200-C03 tail done — `OS_Byte` 161/162/163 palette forms (RAM store `0x1B00` + VIDC palette register write with the register index in the top byte of the value), CMOS file moved to 164/165, 160 probe fixed to pass r2=0 on read; R200-E04 tail done — ESC aborts the supervisor prompt line (flag `0x16C0`, buffer drop, prompt reprint). Acceptance 19/19, `make test` green. |
+| 2026-12-05 | synthrom200: minimal RDF slice (R200-H07 partial) — `*DESKTOP` desktop shell stub with flag `0x16D0` + banner + `Desk> ` prompt; H01-H06 recorded as documented stubs (ROOL 5.3 desktop is 32-bit-only, barred from the 26-bit image); CLI skips leading `*`; note: VDU 12 screen clear aliases low RAM and wipes the 0x100 marker region, so the handler avoids it. Acceptance 20/20. |

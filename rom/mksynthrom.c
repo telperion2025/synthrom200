@@ -448,6 +448,8 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
 #define R2_CMPA_OFF         0x71340u
 #define R2_CMPB_OFF         0x71348u
 #define R2_CMPC_OFF         0x71350u
+#define R2_DESKTOP_CMD_OFF  0x71360u       /* "DESKTOP" (*DESKTOP command) */
+#define R2_DESKTOP_BANNER_OFF 0x71380u     /* desktop shell banner, CR-terminated */
 
 /* RISC OS low-level key numbers -> unshifted/shifted ASCII.
  * Key numbers are the documented INKEY codes (0-127); see
@@ -671,6 +673,8 @@ static void check_layout(void)
         { "dir commands",    0x71320u, 0x20u },
         { "lib root cmd",    0x71350u, 0x08u },
         { "compact cmd",     0x71358u, 0x08u },
+        { "desktop cmd",     0x71360u, 0x08u },
+        { "desktop banner",  0x71380u, 0x28u },
         { "keymap",          0x72000u, 0x100u },
         { "rename buffers",  0x1D00u, 0xC0u },
         { "rename attrs",    0x1DE0u, 0x10u },
@@ -1530,6 +1534,25 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 6);        pc += 4;
     *c++ = A_SWI(6);                pc += 4;   /* CMOS read at new code 164 */
     *c++ = A_STR(2, 4, 0x48);       pc += 4;   /* marker[0x148] */
+    /* H07 stub: run the *DESKTOP command via OS_CLI; the handler sets the
+     * desktop-mode flag at 0x16D0, which lands in marker[0x150]. */
+    {
+        static const char dk[] = "DESKTOP";
+        for (unsigned k = 0; k < sizeof dk; k++) {
+            *c++ = A_MOV_IMM(0, (uint8_t)dk[k]); pc += 4;
+            *c++ = A_STRB(0, 5, (int)(0x30 + k)); pc += 4;
+        }
+    }
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB(0, 5, 0x37);      pc += 4;
+    *c++ = A_ADD_IMM(0, 5, 0x30);   pc += 4;
+    *c++ = A_MOV_IMM(12, 5);        pc += 4;
+    *c++ = A_SWI(5);                pc += 4;   /* OS_CLI "DESKTOP" */
+    *c++ = A_MOV_IMM(6, 0x16);      pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0xD0);   pc += 4;
+    *c++ = A_LDRB(0, 6, 0);         pc += 4;
+    *c++ = A_STR(0, 4, 0x50);       pc += 4;   /* marker[0x150] = desktop flag */
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -1574,7 +1597,34 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 5);        pc += 4;
     *c++ = A_SWI(5);                pc += 4;   /* OS_CLI */
     *c++ = A_MOV_IMM(6, 0);         pc += 4;
+    /* Prompt is "Desk> " in desktop mode (flag 0x16D0), else "* ". */
+    *c++ = A_MOV_IMM(3, 0x16);      pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xD0);   pc += 4;
+    *c++ = A_LDRB(0, 3, 0);         pc += 4;
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    int i_sup_desk = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, ' ');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_B(pc, sup_loop);       pc += 4;
+    uint32_t sup_desk_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(0, 'D');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, 'e');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, 's');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, 'k');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, '>');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
     *c++ = A_MOV_IMM(0, ' ');       pc += 4;
@@ -1605,6 +1655,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_B(pc, sup_loop);       pc += 4;
     rom[i_sup_cr] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sup_cr * 4, sup_echo);
     rom[i_sup_esc] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_sup_esc * 4, sup_esc_pc);
+    rom[i_sup_desk] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sup_desk * 4, sup_desk_pc);
 
     /* R200-A02: the zero-page KERN marker/vectors (0x300/0x304/0x308)
      * and the KERN workspace block at 0x1F10 are published by the
@@ -5111,6 +5162,32 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(15, 14);       pc += 4;
     rom[i_help_done] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_help_done * 4, help_done_pc);
 
+    uint32_t cli_desktop_pc;          /* forward: *DESKTOP handler */
+    int i_cli_dskip[8];               /* BNE/B fall-through to *FREE check */
+    int i_cli_dend1, i_cli_dend2;     /* end-of-word branches to *DESKTOP */
+    int i_cli_desk_done;              /* handler exit branch */
+    uint32_t cli_free_start;
+    uint32_t cli_matcher_start;
+    /* *DESKTOP handler (R200-H07 stub): set the desktop-mode flag at 0x16D0,
+     * clear the screen (VDU 12) and print the desktop shell banner.  The
+     * supervisor prompt loop then reprints its prompt as "Desk> ". */
+    cli_desktop_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x16);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xD0);    pc += 4;   /* 0x16D0 desktop-mode flag */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_STRB(0, 3, 0);          pc += 4;
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, R2_DESKTOP_BANNER_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, R2_DESKTOP_BANNER_OFF & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(0, 0, R2_DESKTOP_BANNER_OFF & 0xFFu);     pc += 4;
+    *c++ = A_MOV_IMM(12, 1);         pc += 4;
+    *c++ = A_SWI(1);                 pc += 4;   /* OS_WriteS banner */
+    *c++ = A_MOV_IMM(12, 3);         pc += 4;
+    *c++ = A_SWI(3);                 pc += 4;   /* OS_NewLine */
+    i_cli_desk_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+
     /* SWI vector handler: decode the SWI instruction, record it, dispatch
      * OS_WriteC (0), OS_WriteS/Write0 (1/2) and OS_NewLine (3). */
     uint32_t canon_pc;
@@ -5894,6 +5971,31 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * command string, and call the command handler. */
     uint32_t cli_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_REG(4, 0);         pc += 4;   /* command string */
+    /* Skip a leading '*' so interactive "*cmd" reaches the matchers. */
+    *c++ = A_LDRB(0, 4, 0);         pc += 4;
+    *c++ = A_CMP_IMM(0, 0x2A);      pc += 4;
+    int i_cli_star = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_B(pc, 0);              pc += 4;   /* no star: straight to matcher */
+    uint32_t cli_after_star = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;   /* skip the '*' */
+    cli_matcher_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    /* *DESKTOP (R200-H07 stub): switch to the desktop shell. */
+    {
+        static const char kw[] = "desktop";
+        for (unsigned k = 0; k < sizeof kw - 1; k++) {
+            *c++ = A_LDRB(0, 4, (int)k); pc += 4;
+            *c++ = A_ORR_IMM(0, 0, 0x20); pc += 4;
+            *c++ = A_CMP_IMM(0, (uint8_t)kw[k] | 0x20); pc += 4;
+            i_cli_dskip[(int)k] = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+        }
+        *c++ = A_LDRB(0, 4, 7); pc += 4;
+        *c++ = A_CMP_IMM(0, 0); pc += 4;
+        i_cli_dend1 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+        *c++ = A_CMP_IMM(0, 0x20); pc += 4;
+        i_cli_dend2 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+        i_cli_dskip[7] = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+        cli_free_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    }
     /* *FREE and *MAP: report the on-disc free map directly. */
     *c++ = A_LDRB(0, 4, 0); pc += 4;
     *c++ = A_ORR_IMM(0, 0, 0x20); pc += 4;
@@ -11670,6 +11772,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_cli_t12] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_t12 * 4, cli_map_pc);
     rom[i_cli_t13] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_t13 * 4, cli_map_pc);
     rom[i_cli_t14] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_t14 * 4, cli_no_special_pc);
+    for (int k = 0; k < 8; k++)
+        rom[i_cli_dskip[k]] = (k == 7 ? A_B : A_BNE)(ROM_BASE_ADDR + (uint32_t)i_cli_dskip[k] * 4, cli_free_start);
+    rom[i_cli_dend1] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_dend1 * 4, cli_desktop_pc);
+    rom[i_cli_dend2] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_dend2 * 4, cli_desktop_pc);
+    rom[i_cli_desk_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_desk_done * 4, done_pc);
+    rom[i_cli_star] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_star * 4, cli_after_star);
+    rom[i_cli_star + 1] = A_B(ROM_BASE_ADDR + (uint32_t)(i_cli_star + 1) * 4, cli_matcher_start);
     rom[i_cli_t15] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_t15 * 4, done_pc);
     rom[i_cli_e1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_e1 * 4, cli_try_rename_pc);
     rom[i_cli_e2] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_e2 * 4, cli_try_rename_pc);
@@ -11891,6 +12000,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     check_rom_handler("setvar", setvar_pc);
     check_rom_handler("tick", tick_pc);
     check_rom_handler("readnum", readnum_pc);
+    check_rom_handler("cli_desktop", cli_desktop_pc);
     check_rom_handler("writen", writen_pc);
     check_rom_handler("bput", bput_pc);
     check_rom_handler("generr", generr_pc);
@@ -12046,6 +12156,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char rc[] = "RENAME RENSRC RENDBG"; for (unsigned i = 0; i < sizeof rc; i++) rb[R2_RENCMD_OFF + i] = (uint8_t)rc[i]; }
         { static const char rbad[] = "RENAME RENSRC $"; for (unsigned i = 0; i < sizeof rbad; i++) rb[R2_RENBAD_OFF + i] = (uint8_t)rbad[i]; }
         { static const char dc[] = "CDIR TSTDIR"; for (unsigned i = 0; i < sizeof dc; i++) rb[R2_CDIRCMD_OFF + i] = (uint8_t)dc[i]; }
+        { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
+        { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
         { static const char mc[] = "REMOVE TSTDIR"; for (unsigned i = 0; i < sizeof mc; i++) rb[R2_RMVCMD_OFF + i] = (uint8_t)mc[i]; }
         { static const char ao[] = "!"; for (unsigned i = 0; i < sizeof ao; i++) rb[R2_ROOTDIR_OFF + i] = (uint8_t)ao[i]; }
         { static const char fx1[] = "FX 15"; for (unsigned i = 0; i < sizeof fx1; i++) rb[R2_FXCMD_OFF + i] = (uint8_t)fx1[i]; }

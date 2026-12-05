@@ -91,6 +91,7 @@ check "B04 tail IntOff/IntOn mask" sh -c "printf '%s\n' \"$markers\" | grep -q '
 check "B05 tail R0 flag bits"        sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[130\]=0000000a' && printf '%s\n' \"$markers\" | grep -q 'marker\[134\]=4000000a' && printf '%s\n' \"$markers\" | grep -q 'marker\[138\]=8000000a'"
 check "C03 tail palette 161/162/163" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[13c\]=00000000' && printf '%s\n' \"$markers\" | grep -q 'marker\[140\]=00000f00' && printf '%s\n' \"$markers\" | grep -q 'marker\[144\]=00000f00'"
 check "C03 tail CMOS moved to 164/165" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[148\]=00000055'"
+check "H07 stub *DESKTOP sets desktop flag" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[150\]=00000001'"
 
 # E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
 # be in the stable SVC idle loop inside the ROM (no derail, no halt).
@@ -98,7 +99,7 @@ outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 19 passed, 0 failed"
+    echo "boot-acceptance: 20 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi
