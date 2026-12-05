@@ -44,10 +44,31 @@ check "stable SVC idle 100M-150M"  test -n "$pc100" -a "$pc100" = "$pc150"
 outframe=$(./emu/tools/sophie "$rom" 1200 --ppm "$tmpdir/boot.ppm" --keys '*help\n' --keys-at 600)
 nonblack=$(printf '%s\n' "$outframe" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
 check "SVC mode after 1200 frames" sh -c "printf '%s\n' \"$outframe\" | grep -q 'mode=3'"
-check "text on screen (banner/prompt)" test -n "$nonblack" -a "$nonblack" -gt 50
+check "boot banner on screen" test -n "$nonblack" -a "$nonblack" -gt 50
+
+# Supervisor '*' prompt: text pixels must appear in a second row band below
+# the banner line (banner occupies the first band around row 50).
+prompt=$(python3 - "$tmpdir/boot.ppm" <<'EOF'
+import sys
+d = open(sys.argv[1], 'rb').read()
+parts = d.split(b'\n', 3)
+w, h = map(int, parts[1].split())
+pix = parts[3]
+rows = [y for y in range(h)
+        if any(pix[(y*w+x)*3:(y*w+x)*3+3] != b'\x00\x00\x00' for x in range(w))]
+bands = []
+for y in rows:
+    if not bands or y > bands[-1][-1] + 1:
+        bands.append([y])
+    else:
+        bands[-1].append(y)
+print(len(bands))
+EOF
+)
+check "supervisor prompt on second line" test "$prompt" -ge 2
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 5 passed, 0 failed"
+    echo "boot-acceptance: 6 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi
