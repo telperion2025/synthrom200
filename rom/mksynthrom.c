@@ -1370,6 +1370,88 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 3);        pc += 4;
     *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
 
+    /* Boot probes for backlog items B04/B05/C03; results stored at 0x100+.
+     * r4 = 0x100 marker base and r5 = 0x5000 scratch survive SWI calls. */
+    *c++ = A_MOV_IMM(4, 0x02);      pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 24);     pc += 4;   /* r4 = 0x02000000 physical RAM */
+    *c++ = A_ADD_IMM(4, 4, 0x100);  pc += 4;   /* marker base phys 0x02000100 */
+    *c++ = A_MOV_IMM(5, 0x02);      pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 24);     pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 0x50);   pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 8);      pc += 4;   /* r5 = phys 0x02005000 */
+
+    /* B04: escape pending flag via OS_Byte 125/124/229 and SWI 44. */
+    *c++ = A_MOV_IMM(0, 125);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* OS_Byte 125: set escape */
+    *c++ = A_MOV_IMM(12, 44);       pc += 4;
+    *c++ = A_SWI(44);               pc += 4;   /* OS_ReadEscapeState -> r0 */
+    *c++ = A_STRB(0, 4, 0);         pc += 4;   /* marker[0x100] */
+    *c++ = A_MOV_IMM(0, 229);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* OS_Byte 229: read escape */
+    *c++ = A_STRB(1, 4, 1);         pc += 4;   /* marker[0x101] */
+    *c++ = A_MOV_IMM(0, 124);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* OS_Byte 124: clear escape */
+    *c++ = A_MOV_IMM(0, 229);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;
+    *c++ = A_STRB(1, 4, 2);         pc += 4;   /* marker[0x102] */
+
+    /* B05: OS_ReadUnsigned (SWI 21) on "1234" base 10, plus bad bases. */
+    *c++ = A_MOV_IMM(0, '1');       pc += 4;
+    *c++ = A_STRB(0, 5, 0);         pc += 4;
+    *c++ = A_MOV_IMM(0, '2');       pc += 4;
+    *c++ = A_STRB(0, 5, 1);         pc += 4;
+    *c++ = A_MOV_IMM(0, '3');       pc += 4;
+    *c++ = A_STRB(0, 5, 2);         pc += 4;
+    *c++ = A_MOV_IMM(0, '4');       pc += 4;
+    *c++ = A_STRB(0, 5, 3);         pc += 4;
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB(0, 5, 4);         pc += 4;
+    *c++ = A_MOV_IMM(0, 10);        pc += 4;   /* base 10 */
+    *c++ = A_MOV_REG(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(12, 21);       pc += 4;
+    *c++ = A_SWI(21);               pc += 4;   /* OS_ReadUnsigned */
+    *c++ = A_STR(2, 4, 4);          pc += 4;   /* marker[0x104] = value */
+    *c++ = A_LDRB(0, 1, 0);         pc += 4;   /* terminator char */
+    *c++ = A_STRB(0, 4, 8);         pc += 4;   /* marker[0x108] */
+    *c++ = A_MOV_IMM(0, 1);         pc += 4;   /* invalid base 1 */
+    *c++ = A_MOV_REG(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(12, 21);       pc += 4;
+    *c++ = A_SWI(21);               pc += 4;
+    *c++ = A_STR(2, 4, 12);         pc += 4;   /* marker[0x10C] */
+    *c++ = A_MOV_IMM(0, 37);        pc += 4;   /* invalid base 37 */
+    *c++ = A_MOV_REG(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(12, 21);       pc += 4;
+    *c++ = A_SWI(21);               pc += 4;
+    *c++ = A_STR(2, 4, 16);         pc += 4;   /* marker[0x110] */
+    /* OS_ReadSysInfo (SWI 88): reason 9 -> string ptr, reason 0 -> 0.
+     * r1 is the sub-reason and must be < 8 or the handler returns 0. */
+    *c++ = A_MOV_IMM(0, 9);         pc += 4;
+    *c++ = A_MOV_IMM(1, 0);         pc += 4;
+    *c++ = A_MOV_IMM(12, 88);       pc += 4;
+    *c++ = A_SWI(88);               pc += 4;
+    *c++ = A_STR(0, 4, 20);         pc += 4;   /* marker[0x114] */
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_MOV_IMM(1, 0);         pc += 4;
+    *c++ = A_MOV_IMM(12, 88);       pc += 4;
+    *c++ = A_SWI(88);               pc += 4;
+    *c++ = A_STR(0, 4, 24);         pc += 4;   /* marker[0x118] */
+
+    /* C03: OS_Byte 160 palette write/read roundtrip (logical 5 -> physical 9). */
+    *c++ = A_MOV_IMM(0, 160);       pc += 4;
+    *c++ = A_MOV_IMM(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(2, 9);         pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* write palette */
+    *c++ = A_MOV_IMM(0, 160);       pc += 4;
+    *c++ = A_MOV_IMM(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;
+    *c++ = A_SWI(6);                pc += 4;   /* read palette */
+    *c++ = A_STR(2, 4, 28);         pc += 4;   /* marker[0x11C] */
+
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;

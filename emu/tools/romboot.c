@@ -27,6 +27,7 @@ int main(int argc, char **argv)
     const char *rompath = "roms/ROM300";
     uint64_t n = 2000000;
     const char *cmos_path = NULL;
+    int markers = 0;
     const char *disc_arg[4] = { NULL, NULL, NULL, NULL };
     int ro = 0;
     int pos = 0;
@@ -43,6 +44,8 @@ int main(int argc, char **argv)
         }
         else if (strcmp(argv[i], "--ro") == 0)
             ro = 1;
+        else if (strcmp(argv[i], "--markers") == 0)
+            markers = 1;
         else if (pos == 0)
             rompath = argv[i], pos++;
         else if (pos == 1)
@@ -88,5 +91,12 @@ int main(int argc, char **argv)
     printf("cmos: ctrl=%02x clock=%02x %02x:%02x:%02x date=%02x mon/wd=%02x (regs 0x00-0x06)\n",
            m.cmos.data[0x00], m.cmos.data[0x01], m.cmos.data[0x02], m.cmos.data[0x03],
            m.cmos.data[0x04], m.cmos.data[0x05], m.cmos.data[0x06]);
+    if (markers) {
+        for (int off = 0x100; off < 0x140; off += 4) {
+            uint32_t w;
+            memcpy(&w, ram + off, 4);
+            printf("marker[%02x]=%08" PRIx32 "\n", off, w);
+        }
+    }
     return 0;
 }

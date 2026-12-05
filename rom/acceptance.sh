@@ -73,8 +73,20 @@ outkeys=$(./emu/tools/sophie "$rom" 1500 --ppm "$tmpdir/keys.ppm" --keys 'a\n' -
 nb_keys=$(printf '%s\n' "$outkeys" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
 check "keyboard echo changes screen" test -n "$nb_keys" -a -n "$nonblack" -a "$nb_keys" -gt "$nonblack"
 
+# Backlog probes B04/B05/C03 (RAM markers written by the boot probe block):
+#   marker[100]=00000101 escape set/read/clear, [104]=000004d2 ReadUnsigned
+#   "1234", [10c]=[110]=000004d2 clamped bad bases, [114]=0387xxxx
+#   ReadSysInfo 9 string ptr, [118]=0 reason 0, [11c]=00000009 palette
+#   byte 160 roundtrip.
+markers=$(./emu/tools/romboot "$rom" 5000000 --markers)
+check "B04 escape flag set/read/clear" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[100\]=00000101'"
+check "B05 ReadUnsigned 1234"          sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[104\]=000004d2'"
+check "B05 bad bases clamped"          sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[10c\]=000004d2' && printf '%s\n' \"$markers\" | grep -q 'marker\[110\]=000004d2'"
+check "B05 ReadSysInfo 9 + reason 0"   sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[114\]=0387' && printf '%s\n' \"$markers\" | grep -q 'marker\[118\]=00000000'"
+check "C03 palette byte 160 roundtrip" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[11c\]=00000009'"
+
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 8 passed, 0 failed"
+    echo "boot-acceptance: 13 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi
