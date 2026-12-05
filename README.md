@@ -53,6 +53,8 @@ reference benchmark.
 make          # build the emulator library, tests and tools
 make test     # full test suite (191 assertions: arm26 50 + arm26_ext 15 +
               # mmio 9 + machine 28 + host 11 + fdc 33 + edge 31 + cmos 14)
+make rom      # build rom/mksynthrom and generate roms/synthrom200
+make acceptance  # boot acceptance test for roms/synthrom200 (rom/acceptance.sh)
 make bench    # C benchmark, then the JS reference benchmark if node is present
 ```
 

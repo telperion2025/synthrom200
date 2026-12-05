@@ -1,0 +1,19 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build emulator, tests and tools
+        run: make
+      - name: Full test suite
+        run: make test
+      - name: Build synthetic ROM and run boot acceptance
+        run: sh rom/acceptance.sh

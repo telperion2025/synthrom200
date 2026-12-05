@@ -1,0 +1,54 @@
+#!/bin/sh
+# Boot acceptance test for the synthetic ROM (README "Acceptance criteria").
+# Run from the repo root:  sh rom/acceptance.sh   (or: make acceptance)
+#
+# Checks, against roms/synthrom200:
+#   1. POST + memory setup complete with zero data aborts, and a stable
+#      SVC-mode idle loop (same pc at 100M and 150M cycles, halted=0);
+#   2. text on screen (boot banner / Supervisor prompt) - non-black pixels
+#      in the final VIDC frame, with a CLI command typed into the guest.
+set -eu
+
+root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$root"
+
+rom=roms/synthrom200
+if [ ! -f "$rom" ]; then
+    make -s rom
+fi
+
+failed=0
+check() { # name condition...
+    name=$1; shift
+    if "$@"; then
+        echo "  ok $name"
+    else
+        echo "  FAIL $name"
+        failed=1
+    fi
+}
+
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/synthrom200-accept.XXXXXX")
+trap 'rm -rf "$tmpdir"' EXIT HUP INT TERM
+
+out100=$(./emu/tools/romboot "$rom" 100000000)
+out150=$(./emu/tools/romboot "$rom" 150000000)
+
+pc100=$(printf '%s\n' "$out100" | sed -n 's/.*\(pc=[0-9a-f]* mode=3\).*/\1/p')
+pc150=$(printf '%s\n' "$out150" | sed -n 's/.*\(pc=[0-9a-f]* mode=3\).*/\1/p')
+
+check "no halt at 150M cycles"     sh -c "printf '%s\n' \"$out150\" | grep -q 'halted=0'"
+check "zero data aborts at 150M"   sh -c "printf '%s\n' \"$out150\" | grep -q 'dabts=0'"
+check "stable SVC idle 100M-150M"  test -n "$pc100" -a "$pc100" = "$pc150"
+
+outframe=$(./emu/tools/sophie "$rom" 1200 --ppm "$tmpdir/boot.ppm" --keys '*help\n' --keys-at 600)
+nonblack=$(printf '%s\n' "$outframe" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
+check "SVC mode after 1200 frames" sh -c "printf '%s\n' \"$outframe\" | grep -q 'mode=3'"
+check "text on screen (banner/prompt)" test -n "$nonblack" -a "$nonblack" -gt 50
+
+if [ "$failed" -eq 0 ]; then
+    echo "boot-acceptance: 5 passed, 0 failed"
+else
+    echo "boot-acceptance: FAILED"
+fi
+exit "$failed"

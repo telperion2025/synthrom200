@@ -8,6 +8,8 @@ Conventions:
 
 - Source is written from public documentation only (RISC OS PRMs, ARM ARM,
   Acorn MEMC/VIDC/IOC/WD1772/PCF8583 documentation).
+- `mksynthrom.c` (ported from SOPHIE) hand-encodes the boot image; build it and
+  generate the image with `make -C rom` (or `make rom` from the top level).
 - The built image is placed at `roms/synthrom200` at the repository root
   (`roms/` is gitignored - runtime data, never committed) and is booted with:
 
