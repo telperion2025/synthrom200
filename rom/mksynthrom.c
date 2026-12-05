@@ -1803,6 +1803,21 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDR(0, 0, 0);           pc += 4;   /* r0 = ca_stub_pc */
     *c++ = A_MOV_IMM(12, 61);        pc += 4;
     *c++ = A_SWI(61);               pc += 4;   /* OS_RemoveTickerEvent */
+    /* A06 tail: install the escape handler (reason 8, workspace 0x2A),
+     * then dispatch it directly. */
+    int i_a06_es = (int)(c - rom); *c++ = 0; pc += 4;   /* DCD esc_stub_pc */
+    *c++ = A_MOV_IMM(0, 8);          pc += 4;   /* reason 8: escape */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_a06_es * 4) & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_a06_es * 4) & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_a06_es * 4) & 0xFFu);     pc += 4;
+    *c++ = A_LDR(1, 1, 0);           pc += 4;   /* r1 = esc_stub_pc */
+    *c++ = A_MOV_IMM(2, 0x2A);       pc += 4;   /* workspace */
+    *c++ = A_MOV_IMM(3, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 40);        pc += 4;
+    *c++ = A_SWI(40);               pc += 4;   /* set escape handler */
+    int i_a06_escd = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;  /* -> esc_dispatch_pc */
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -1893,6 +1908,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(3, 3, 0xC0);   pc += 4;   /* escape flag 0x16C0 */
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
     *c++ = A_STRB(0, 3, 0);         pc += 4;   /* pending = 1 */
+    int i_sup_escd = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> esc_dispatch_pc */
     *c++ = A_MOV_IMM(6, 0);         pc += 4;   /* drop line buffer */
     *c++ = A_MOV_IMM(12, 3);        pc += 4;
     *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
@@ -5535,6 +5551,34 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
     *c++ = A_ADD_IMM(3, 3, 0x16C);   pc += 4;   /* physical marker 0x16C */
     *c++ = A_STR(0, 3, 0);           pc += 4;   /* error block ptr */
+    *c++ = A_MOV_REG(15, 14);        pc += 4;
+    /* R200-A06 tail: escape dispatch - call the env slot 8 (escape)
+     * handler at 0x1800 if installed, R12 = workspace. */
+    uint32_t esc_dispatch_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(6, 0x18);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;   /* 0x1800 */
+    *c++ = A_LDR(7, 6, 0);           pc += 4;   /* handler */
+    *c++ = A_CMP_IMM(7, 0);          pc += 4;
+    int i_esc_none = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LDR(12, 6, 4);          pc += 4;   /* R12 = workspace */
+    *c++ = A_STMDB(13, 0x4000u);     pc += 4;
+    *c++ = A_MOV_REG(14, 15);        pc += 4;
+    *c++ = A_MOV_REG(15, 7);         pc += 4;   /* call handler */
+    *c++ = A_LDMIA(13, 0x4000u);     pc += 4;
+    uint32_t esc_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_REG(15, 14);        pc += 4;
+    /* Escape handler stub: count at physical 0x1AC, R12 at 0x1B0. */
+    uint32_t esc_stub_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 2);          pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x1AC);   pc += 4;
+    *c++ = A_LDR(5, 3, 0);           pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);       pc += 4;
+    *c++ = A_STR(5, 3, 0);           pc += 4;
+    *c++ = A_MOV_IMM(3, 2);          pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x1B0);   pc += 4;
+    *c++ = A_STR(12, 3, 0);          pc += 4;
     *c++ = A_MOV_REG(15, 14);        pc += 4;
     /* *ALIAS / *KEY (R200-G03): accepted no-ops for now. */
     cli_noop_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -12671,6 +12715,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_a06_hdlr] = err_handler_pc;
     rom[i_b07_stub] = ca_stub_pc;
     rom[i_b07_ce] = ce_stub_pc;
+    rom[i_a06_es] = esc_stub_pc;
+    rom[i_a06_escd] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a06_escd * 4, esc_dispatch_pc);
+    rom[i_sup_escd] = A_BL(ROM_BASE_ADDR + (uint32_t)i_sup_escd * 4, esc_dispatch_pc);
+    rom[i_esc_none] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_esc_none * 4, esc_done_pc);
     rom[i_a06_raise] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a06_raise * 4, raise_err_pc);
     rom[i_rc_tick] = A_BL(ROM_BASE_ADDR + (uint32_t)i_rc_tick * 4, tick_check_pc);
     rom[i_readesc_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_readesc_done * 4, done_pc);
