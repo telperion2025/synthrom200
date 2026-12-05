@@ -10,7 +10,7 @@ CC      ?= cc
 CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
 SUBDIRS  = emu
 
-.PHONY: all test bench rom host-x11 clean $(SUBDIRS)
+.PHONY: all test bench rom acceptance host-x11 clean $(SUBDIRS)
 
 all: $(SUBDIRS)
 
@@ -19,6 +19,9 @@ $(SUBDIRS):
 
 rom:
 	$(MAKE) -C rom CC="$(CC)" CFLAGS="$(CFLAGS)"
+
+acceptance: rom
+	sh rom/acceptance.sh
 
 test:
 	$(MAKE) -C emu CC="$(CC)" CFLAGS="$(CFLAGS)" test
