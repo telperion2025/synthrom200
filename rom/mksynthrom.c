@@ -1452,6 +1452,31 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 21);       pc += 4;
     *c++ = A_SWI(21);               pc += 4;
     *c++ = A_STR(2, 4, 16);         pc += 4;   /* marker[0x110] */
+    /* B05 tail: R0 flag bits on exit - plain "1234" base 10 -> base only,
+     * empty string -> bit 30 (terminator), "1A" base 10 -> bit 31 (range). */
+    *c++ = A_MOV_IMM(0, 10);        pc += 4;
+    *c++ = A_MOV_REG(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(12, 21);       pc += 4;
+    *c++ = A_SWI(21);               pc += 4;
+    *c++ = A_STR(0, 4, 0x30);       pc += 4;   /* marker[0x130] */
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB(0, 5, 0x20);      pc += 4;   /* empty string at r5+0x20 */
+    *c++ = A_MOV_IMM(0, 10);        pc += 4;
+    *c++ = A_ADD_IMM(1, 5, 0x20);   pc += 4;
+    *c++ = A_MOV_IMM(12, 21);       pc += 4;
+    *c++ = A_SWI(21);               pc += 4;
+    *c++ = A_STR(0, 4, 0x34);       pc += 4;   /* marker[0x134] */
+    *c++ = A_MOV_IMM(0, '1');       pc += 4;
+    *c++ = A_STRB(0, 5, 0x10);      pc += 4;
+    *c++ = A_MOV_IMM(0, 'A');       pc += 4;
+    *c++ = A_STRB(0, 5, 0x11);      pc += 4;
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB(0, 5, 0x12);      pc += 4;
+    *c++ = A_MOV_IMM(0, 10);        pc += 4;
+    *c++ = A_ADD_IMM(1, 5, 0x10);   pc += 4;
+    *c++ = A_MOV_IMM(12, 21);       pc += 4;
+    *c++ = A_SWI(21);               pc += 4;
+    *c++ = A_STR(0, 4, 0x38);       pc += 4;   /* marker[0x138] */
     /* OS_ReadSysInfo (SWI 88): reason 9 -> string ptr, reason 0 -> 0.
      * r1 is the sub-reason and must be < 8 or the handler returns 0. */
     *c++ = A_MOV_IMM(0, 9);         pc += 4;
@@ -7635,6 +7660,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(6, 8); pc += 4;
     *c++ = A_ADD_IMM(4, 10, 1); pc += 4;
     uint32_t rn_prefix_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(8, 0); pc += 4;   /* digit counter */
 
     uint32_t rn_loop_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDRB(0, 4, 0); pc += 4;
@@ -7656,9 +7682,22 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_rn_d4 = (int)(c - rom); *c++ = A_BGE(pc, 0); pc += 4;
     *c++ = A_MUL(5, 5, 6); pc += 4;
     *c++ = A_ADD_REG(5, 5, 9); pc += 4;
+    *c++ = A_ADD_IMM(8, 8, 1); pc += 4;   /* digit count */
     *c++ = A_ADD_IMM(4, 4, 1); pc += 4;
     *c++ = A_B(pc, rn_loop_pc); pc += 4;
+    /* Range error: digit >= base -> set bit 31 of the returned R0. */
+    uint32_t rn_range_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(9, 1); pc += 4;
+    *c++ = A_MOV_LSL(9, 9, 31); pc += 4;
+    *c++ = A_ORR_REG(7, 7, 9); pc += 4;
+    int i_rn_range_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     uint32_t rn_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_CMP_IMM(8, 0); pc += 4;
+    int i_rn_noterm = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    *c++ = A_MOV_IMM(9, 1); pc += 4;
+    *c++ = A_MOV_LSL(9, 9, 30); pc += 4;   /* no digits: terminator flag */
+    *c++ = A_ORR_REG(7, 7, 9); pc += 4;
+    uint32_t rn_term_ok_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_REG(0, 7); pc += 4;
     *c++ = A_MOV_REG(1, 4); pc += 4;
     *c++ = A_MOV_REG(2, 5); pc += 4;
@@ -7671,8 +7710,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_rn_d2] = A_BLT(ROM_BASE_ADDR + (uint32_t)i_rn_d2 * 4, rn_done_pc);
     rom[i_rn_d3] = A_BGT(ROM_BASE_ADDR + (uint32_t)i_rn_d3 * 4, rn_done_pc);
     rom[i_rn_have] = A_B(ROM_BASE_ADDR + (uint32_t)i_rn_have * 4, rn_have_pc);
-    rom[i_rn_d4] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_rn_d4 * 4, rn_done_pc);
-    rom[i_rn_amp_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_rn_amp_done * 4, rn_loop_pc);
+    rom[i_rn_d4] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_rn_d4 * 4, rn_range_pc);
+    rom[i_rn_range_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_rn_range_done * 4, rn_done_pc);
+    rom[i_rn_noterm] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_rn_noterm * 4, rn_term_ok_pc);
+    rom[i_rn_amp_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_rn_amp_done * 4, rn_prefix_none_pc);
     rom[i_rn_p1] = A_BLT(ROM_BASE_ADDR + (uint32_t)i_rn_p1 * 4, rn_prefix_done_pc);
     rom[i_rn_p2] = A_BGT(ROM_BASE_ADDR + (uint32_t)i_rn_p2 * 4, rn_prefix_done_pc);
     rom[i_rn_p3] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_rn_p3 * 4, rn_prefix_none_pc);
