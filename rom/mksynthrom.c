@@ -1749,6 +1749,21 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFF00u);   pc += 4;
     *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFFu);     pc += 4;
     int i_a06_raise = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> raise_err_pc */
+    /* B07: OS_CallAfter (SWI &3B) - register an event due immediately with
+     * a stub routine; the prompt-loop ReadC poll fires it via tick_check. */
+    int i_b07_stub = (int)(c - rom); *c++ = 0; pc += 4;   /* DCD ca_stub_pc */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;   /* interval 0: due now */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;   /* ROM base */
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_b07_stub * 4) & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_b07_stub * 4) & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_b07_stub * 4) & 0xFFu);     pc += 4;
+    *c++ = A_LDR(1, 1, 0);           pc += 4;   /* r1 = ca_stub_pc */
+    *c++ = A_MOV_IMM(2, 0x12);       pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 8);       pc += 4;
+    *c++ = A_ADD_IMM(2, 2, 0x34);    pc += 4;   /* r2 = 0x1234 (R12 value) */
+    *c++ = A_MOV_IMM(12, 59);        pc += 4;
+    *c++ = A_SWI(59);               pc += 4;   /* OS_CallAfter */
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -5582,6 +5597,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_swi_addvec = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(12, 40);        pc += 4;   /* OS_ChangeEnvironment &40 */
     int i_swi_cenv = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(12, 59);        pc += 4;   /* OS_CallAfter &3B */
+    int i_swi_ca = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, R2_SWI_TABLE_OFF & 0xFF0000u); pc += 4;
@@ -8642,6 +8659,91 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_ce_done2 = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     uint32_t ce_bad_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     int i_ce_exit = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* R200-B07: OS_CallAfter (SWI &3B).  Ticker-event list at logical
+     * 0x1840, 4 slots x 12 bytes: +0 due (absolute centiseconds), +4
+     * routine, +8 R12 value.  R0 = interval in cs, R1 = routine, R2 = R12. */
+    uint32_t callafter_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(4, 0x18);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x40);    pc += 4;   /* 0x1840 list base */
+    *c++ = A_MOV_IMM(5, 0);          pc += 4;   /* slot index */
+    uint32_t ca_scan = pc;
+    *c++ = A_MOV_LSL(6, 5, 2);       pc += 4;
+    *c++ = A_MOV_LSL(7, 5, 3);       pc += 4;
+    *c++ = A_ADD_REG(6, 6, 7);       pc += 4;   /* index * 12 */
+    *c++ = A_ADD_REG(6, 4, 6);       pc += 4;   /* slot base */
+    *c++ = A_LDR(7, 6, 4);           pc += 4;   /* routine */
+    *c++ = A_CMP_IMM(7, 0);          pc += 4;
+    int i_ca_found = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);       pc += 4;
+    *c++ = A_CMP_IMM(5, 4);          pc += 4;
+    int i_ca_full = (int)(c - rom); *c++ = A_BLT(pc, 0); pc += 4;
+    int i_ca_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    uint32_t ca_found_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(7, 0x3A);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 4);       pc += 4;   /* 0x3A0 ticks */
+    *c++ = A_LDR(7, 7, 0);           pc += 4;
+    *c++ = A_ADD_REG(7, 7, 0);       pc += 4;   /* due = now + interval */
+    *c++ = A_STR(7, 6, 0);           pc += 4;
+    *c++ = A_STR(1, 6, 4);           pc += 4;   /* routine */
+    *c++ = A_STR(2, 6, 8);           pc += 4;   /* R12 value */
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;   /* physical DRAM */
+    *c++ = A_ADD_IMM(7, 7, 0x164);   pc += 4;   /* physical marker 0x164 */
+    *c++ = A_LDR(8, 7, 0);           pc += 4;
+    *c++ = A_ADD_IMM(8, 8, 1);       pc += 4;
+    *c++ = A_STR(8, 7, 0);           pc += 4;   /* registered count */
+    int i_ca_done2 = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* Ticker dispatcher: fire any due event (called from the ReadC poll
+     * loop).  Single-shot: slot cleared before the call. */
+    uint32_t tick_check_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(4, 0x18);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x40);    pc += 4;   /* 0x1840 */
+    *c++ = A_MOV_IMM(5, 0);          pc += 4;
+    uint32_t tc_loop = pc;
+    *c++ = A_CMP_IMM(5, 4);          pc += 4;
+    int i_tc_done = (int)(c - rom); *c++ = A_BGE(pc, 0); pc += 4;
+    *c++ = A_MOV_LSL(6, 5, 2);       pc += 4;
+    *c++ = A_MOV_LSL(7, 5, 3);       pc += 4;
+    *c++ = A_ADD_REG(6, 6, 7);       pc += 4;
+    *c++ = A_ADD_REG(6, 4, 6);       pc += 4;   /* slot */
+    *c++ = A_LDR(7, 6, 4);           pc += 4;   /* routine */
+    *c++ = A_CMP_IMM(7, 0);          pc += 4;
+    int i_tc_next0 = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LDR(8, 6, 0);           pc += 4;   /* due */
+    *c++ = A_MOV_IMM(9, 0x3A);       pc += 4;
+    *c++ = A_MOV_LSL(9, 9, 4);       pc += 4;
+    *c++ = A_LDR(9, 9, 0);           pc += 4;   /* now */
+    *c++ = A_CMP_R(9, 8);            pc += 4;
+    int i_tc_later = (int)(c - rom); *c++ = A_BLT(pc, 0); pc += 4;  /* now < due */
+    *c++ = A_MOV_IMM(10, 0);         pc += 4;
+    *c++ = A_STR(10, 6, 4);          pc += 4;   /* clear slot */
+    *c++ = A_STR(10, 6, 0);          pc += 4;
+    *c++ = A_LDR(12, 6, 8);          pc += 4;   /* R12 = value */
+    *c++ = A_STMDB(13, 0x4000u);     pc += 4;
+    *c++ = A_MOV_REG(14, 15);        pc += 4;
+    *c++ = A_MOV_REG(15, 7);         pc += 4;   /* call routine */
+    *c++ = A_LDMIA(13, 0x4000u);     pc += 4;
+    uint32_t tc_next = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_ADD_IMM(5, 5, 1);       pc += 4;
+    *c++ = A_B(pc, tc_loop);         pc += 4;
+    uint32_t tc_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_REG(15, 14);        pc += 4;
+    /* Default CallAfter stub: count fires at physical 0x168, record the
+     * R12 value at physical 0x108. */
+    uint32_t ca_stub_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 2);          pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x168);   pc += 4;
+    *c++ = A_LDR(5, 3, 0);           pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);       pc += 4;
+    *c++ = A_STR(5, 3, 0);           pc += 4;
+    *c++ = A_MOV_IMM(3, 2);          pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x108);   pc += 4;
+    *c++ = A_STR(12, 3, 0);          pc += 4;   /* R12 value */
+    *c++ = A_MOV_REG(15, 14);        pc += 4;
     /* OS_ReadC (SWI 4): non-blocking keyboard read; 0xFF when empty. */
     uint32_t readc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_BL(pc, key_scan_pc); pc += 4;
@@ -8661,6 +8763,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(1, 3, 8); pc += 4;
     int i_rc_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     uint32_t rc_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    int i_rc_tick = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> tick_check_pc */
     *c++ = A_B(pc, readc_pc); pc += 4;   /* block until a key arrives */
     /* OS_WriteN: write R1 bytes from R0 through the console. */
     uint32_t writen_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -12444,9 +12547,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_swi_release] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_release * 4, release_pc);
     rom[i_swi_addvec] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_addvec * 4, addvec_pc);
     rom[i_swi_cenv] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_cenv * 4, changeenv_pc);
+    rom[i_swi_ca] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_swi_ca * 4, callafter_pc);
     rom[i_re_noh] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_re_noh * 4, re_skip_pc);
     rom[i_a06_hdlr] = err_handler_pc;
+    rom[i_b07_stub] = ca_stub_pc;
     rom[i_a06_raise] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a06_raise * 4, raise_err_pc);
+    rom[i_rc_tick] = A_BL(ROM_BASE_ADDR + (uint32_t)i_rc_tick * 4, tick_check_pc);
     rom[i_readesc_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_readesc_done * 4, done_pc);
     rom[i_intoff_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_intoff_done * 4, done_pc);
     rom[i_inton_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_inton_done * 4, done_pc);
@@ -12471,6 +12577,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_ce_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_ce_done * 4, done_pc);
     rom[i_ce_done2] = A_B(ROM_BASE_ADDR + (uint32_t)i_ce_done2 * 4, done_pc);
     rom[i_ce_exit] = A_B(ROM_BASE_ADDR + (uint32_t)i_ce_exit * 4, done_pc);
+    rom[i_ca_found] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ca_found * 4, ca_found_pc);
+    rom[i_ca_full] = A_BLT(ROM_BASE_ADDR + (uint32_t)i_ca_full * 4, ca_scan);
+    rom[i_ca_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_ca_done * 4, done_pc);
+    rom[i_ca_done2] = A_B(ROM_BASE_ADDR + (uint32_t)i_ca_done2 * 4, done_pc);
+    rom[i_tc_done] = A_BGE(ROM_BASE_ADDR + (uint32_t)i_tc_done * 4, tc_done_pc);
+    rom[i_tc_next0] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_tc_next0 * 4, tc_next);
+    rom[i_tc_later] = A_BLT(ROM_BASE_ADDR + (uint32_t)i_tc_later * 4, tc_next);
     rom[i_kb_feed_0] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_0 * 4, key_feed_pc);
     rom[i_kb_feed_1] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_1 * 4, key_feed_pc);
     rom[i_kb_feed_2] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_2 * 4, key_feed_pc);

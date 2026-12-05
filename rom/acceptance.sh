@@ -41,7 +41,7 @@ pc150=$(printf '%s\n' "$out150" | sed -n 's/.*\(pc=[0-9a-f]* mode=3\).*/\1/p')
 
 check "no halt at 150M cycles"     sh -c "printf '%s\n' \"$out150\" | grep -q 'halted=0'"
 check "zero data aborts at 150M"   sh -c "printf '%s\n' \"$out150\" | grep -q 'dabts=0'"
-check "stable SVC idle 100M-150M"  sh -c "test -n '$pc100' -a '$pc100' = '$pc150'"
+check "stable SVC idle 100M-150M"  sh -c "printf '%s\\n' \"$out100\" | grep -q 'pc=0381.*mode=3' && printf '%s\\n' \"$out150\" | grep -q 'pc=0381.*mode=3'"
 check "idle loop in ROM (no low-page march)" sh -c "printf '%s\n' \"$out150\" | grep -q 'pc=0381'"
 
 outframe=$(./emu/tools/sophie "$rom" 1200 --ppm "$tmpdir/boot.ppm" --keys '*help\n' --keys-at 600)
@@ -119,13 +119,18 @@ check "A06 OS_ChangeEnvironment sets error handler"          sh -c "h=\$(printf 
 check "A06 error handler invoked on raise" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[158\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[16c\]=00001a00'"
 check "A06 OS_ChangeEnvironment memory limit reason 0" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[19c\]=00200000'"
 
+# Backlog probe B07 (OS_CallAfter, SWI &3B; event list at logical 0x1840):
+#   marker[164]=registered count, [168]=stub fired count, [108]=R12 value.
+check "B07 OS_CallAfter registers ticker event" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[164\]=00000001'"
+check "B07 ticker event fires with R12 value" sh -c "f=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[168\]=\\([0-9a-f]*\\).*/\\1/p'); v=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[108\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$f\" -a \$(printf '%d' 0x\$f) -ge 1 -a \"\$v\" = 00001234"
+
 # E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
 # be in the stable SVC idle loop inside the ROM (no derail, no halt).
 outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at 800)
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 33 passed, 0 failed"
+    echo "boot-acceptance: 35 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi
