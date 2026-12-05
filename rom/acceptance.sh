@@ -39,7 +39,8 @@ pc150=$(printf '%s\n' "$out150" | sed -n 's/.*\(pc=[0-9a-f]* mode=3\).*/\1/p')
 
 check "no halt at 150M cycles"     sh -c "printf '%s\n' \"$out150\" | grep -q 'halted=0'"
 check "zero data aborts at 150M"   sh -c "printf '%s\n' \"$out150\" | grep -q 'dabts=0'"
-check "stable SVC idle 100M-150M"  test -n "$pc100" -a "$pc100" = "$pc150"
+check "stable SVC idle 100M-150M"  sh -c "test -n '$pc100' -a '$pc100' = '$pc150'"
+check "idle loop in ROM (no low-page march)" sh -c "printf '%s\n' \"$out150\" | grep -q 'pc=0381'"
 
 outframe=$(./emu/tools/sophie "$rom" 1200 --ppm "$tmpdir/boot.ppm" --keys '*help\n' --keys-at 600)
 nonblack=$(printf '%s\n' "$outframe" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
@@ -68,7 +69,7 @@ EOF
 check "supervisor prompt on second line" test "$prompt" -ge 2
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 6 passed, 0 failed"
+    echo "boot-acceptance: 7 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi

@@ -1102,8 +1102,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* Program the visible VIDC mode before entering USR mode. */
     emit_video_setup(&c, &pc, R2_VIDEO_TABLE_OFF, R2_FILL_TABLE_OFF);
 
-    /* Clear the Stage 5 state block (logical RAM is mapped by Stage 1). */
-    *c++ = A_MOV_IMM(0, 0); pc += 4;                 /* logical RAM base */
+    /* Clear the Stage 5 state block.  Use the physical RAM base: logical
+     * page 0 may still be ROM-latched, in which case logical writes drop. */
+    *c++ = A_MOV_IMM(0, 0x02000000u); pc += 4;       /* physical RAM base */
     *c++ = A_MOV_IMM(1, 0); pc += 4;                 /* zero */
     *c++ = A_STR(1, 0, 0x50); pc += 4;
     *c++ = A_STR(1, 0, 0x54); pc += 4;
@@ -1124,15 +1125,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(2, 2, 8); pc += 4;
     *c++ = A_ORR_REG(1, 1, 2); pc += 4;
     *c++ = A_ORR_IMM(1, 1, 0x35); pc += 4;
-    *c++ = A_MOV_IMM(2, 0x50); pc += 4;
-    *c++ = A_STR(1, 2, 0); pc += 4;
+    *c++ = A_MOV_IMM(2, 0x02000000u); pc += 4;
+    *c++ = A_STR(1, 2, 0x50); pc += 4;
 
     /* Install the exception vectors directly into logical low RAM.  Stage 2
      * attempts to copy them from logical 0x03800000, but Arculator's data
      * mapping of that window does not return the ROM image, so the copied
      * vectors are zero there.  Writing them here makes SWI/IRQ delivery work
      * in both emulators. */
-    *c++ = A_MOV_IMM(2, 0); pc += 4;
+    *c++ = A_MOV_IMM(2, 0x02000000u); pc += 4;       /* physical RAM base */
     *c++ = A_B(pc, pc + 8); pc += 4;
     int i_vec08_lit = (int)(c - rom); *c++ = 0; pc += 4;
     *c++ = 0xE51F100Cu; pc += 4;                     /* ldr r1,[pc,#-12] */
@@ -1304,8 +1305,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * logical RAM mapping, then issue SWI 0 for each byte of the banner. */
     *c++ = A_MOV_IMM(13, 0x9000); pc += 4;
     *c++ = A_MOV_IMM(1, 0x55); pc += 4;
-    *c++ = A_MOV_IMM(2, 0x60); pc += 4;
-    *c++ = A_STR(1, 2, 0); pc += 4;
+    *c++ = A_MOV_IMM(2, 0x02000000u); pc += 4;
+    *c++ = A_STR(1, 2, 0x60); pc += 4;
     *c++ = A_MOV_IMM(4, 0x38); pc += 4;
     *c++ = A_MOV_LSL(4, 4, 20); pc += 4;
     *c++ = A_ADD_IMM(4, 4, R2_BANNER_OFF & 0xFF0000u); pc += 4;
@@ -1331,6 +1332,49 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, ' ');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
+
+    /* Supervisor prompt loop: print "* ", read a line with echo via
+     * OS_ReadC/OS_WriteC, run OS_CLI on RETURN, reprint the prompt.
+     * Mask IRQ B so KART Rx is picked up by polling in key_scan, not by the
+     * (boot-time-only) IRQ handler. */
+    *c++ = A_MOV_IMM(12, R2_IOC_BASE); pc += 4;
+    *c++ = A_MOV_IMM(1, 0);         pc += 4;
+    *c++ = A_STRB(1, 12, 0x28);     pc += 4;   /* IRQ mask B = none */
+    *c++ = A_MOV_IMM(0, '*');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, ' ');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(2, 0x40);      pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 8);      pc += 4;   /* r2 = line buffer 0x4000 */
+    *c++ = A_MOV_IMM(1, 0);         pc += 4;   /* r1 = length */
+    uint32_t sup_loop = pc;
+    *c++ = A_MOV_IMM(12, 4);        pc += 4;
+    *c++ = A_SWI(4);                pc += 4;   /* OS_ReadC (blocking) -> r0 */
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;   /* echo */
+    *c++ = A_STRB_REG(0, 2, 1);     pc += 4;   /* buf[r1] = char */
+    *c++ = A_ADD_IMM(1, 1, 1);      pc += 4;
+    *c++ = A_CMP_IMM(0, 13);        pc += 4;
+    int i_sup_cr = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB_REG(0, 2, 1);     pc += 4;   /* NUL-terminate */
+    *c++ = A_MOV_IMM(12, 3);        pc += 4;
+    *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
+    *c++ = A_MOV_REG(0, 2);         pc += 4;
+    *c++ = A_MOV_IMM(12, 5);        pc += 4;
+    *c++ = A_SWI(5);                pc += 4;   /* OS_CLI */
+    *c++ = A_MOV_IMM(1, 0);         pc += 4;
+    *c++ = A_MOV_IMM(0, '*');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, ' ');       pc += 4;
+    *c++ = A_MOV_IMM(12, 0);        pc += 4;
+    *c++ = A_SWI(0);                pc += 4;
+    uint32_t sup_next = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_B(pc, sup_loop);       pc += 4;
+    rom[i_sup_cr] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sup_cr * 4, sup_next);
 
     /* R200-A02: the zero-page KERN marker/vectors (0x300/0x304/0x308)
      * and the KERN workspace block at 0x1F10 are published by the
@@ -4609,6 +4653,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     }
     uint32_t cprobe_skip_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     rom[i_cprobe_skip] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cprobe_skip * 4, cprobe_skip_pc);
+
     *c++ = A_SPIN;                  pc += 4;
 
     module_init_pc[0] = emit_module_init(&c, &pc, R2_MODULE_MSG_OFF);
