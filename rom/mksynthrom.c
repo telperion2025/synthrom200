@@ -1133,6 +1133,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      */
     uint32_t adfs_map_compact_pc; /* forward */
     uint32_t adfs_resolve_pc;     /* forward */
+    uint32_t adfs_append_pc;      /* forward: OS_File 7 */
     uint32_t relocate_ws_pc;      /* forward: workspace descriptor pass */
     uint32_t servicecall_pc;      /* forward: service call dispatch */
     uint32_t adfs_read_dir_pc;    /* forward */
@@ -4521,7 +4522,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(2, 2, 1); pc += 4;
     *c++ = A_CMP_IMM(2, 300); pc += 4;
     int i_ms_fill = (int)(c - rom); *c++ = A_BLT(pc, 0); pc += 4;
-    /* OS_File 1: save 300 bytes as NEWFILE. */
+    /* OS_File 1: save 300 bytes as NEWFILE.  Reset CSD to root, ADFS active. */
+    *c++ = A_MOV_IMM(6, 0x1F); pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x90); pc += 4;
+    *c++ = A_MOV_IMM(0, 2); pc += 4;
+    *c++ = A_STR(0, 6, 0); pc += 4;
+    *c++ = A_MOV_IMM(6, 0x32); pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 4); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 4); pc += 4;
+    *c++ = A_MOV_IMM(0, 3); pc += 4;
+    *c++ = A_STR(0, 6, 0); pc += 4;
     *c++ = A_MOV_IMM(0, 1); pc += 4;
     *c++ = A_MOV_IMM(1, 0x38); pc += 4;
     *c++ = A_MOV_LSL(1, 1, 20); pc += 4;
@@ -4540,6 +4551,37 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(7, 0x5D0); pc += 4;
     *c++ = A_ADD_IMM(7, 7, 8); pc += 4;
     *c++ = A_STR(0, 7, 0); pc += 4;      /* save result */
+    /* F04: OS_File 7 append 100 bytes to NEWFILE, then read the directory
+     * entry length (expect 400) via adfs_resolve. */
+    *c++ = A_MOV_IMM(0, 7); pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38); pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1100); pc += 4;
+    *c++ = A_MOV_IMM(2, 0x190); pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 4); pc += 4;
+    *c++ = A_MOV_REG(3, 2); pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x40); pc += 4;   /* append src 0x3F40 */
+    *c++ = A_ADD_IMM(5, 4, 100); pc += 4;
+    *c++ = A_MOV_IMM(12, 8); pc += 4;
+    *c++ = A_SWI(8); pc += 4;               /* OS_File 7 */
+    *c++ = A_MOV_IMM(7, 0x5E); pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 4); pc += 4;
+    *c++ = A_STR(0, 7, 0); pc += 4;         /* append result */
+    *c++ = A_MOV_IMM(1, 0x38); pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1100); pc += 4;
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 0x5E); pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 4); pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 4); pc += 4;
+    *c++ = A_STR(0, 7, 0); pc += 4;         /* resolve status */
+    *c++ = A_LDR(0, 8, 18); pc += 4;        /* entry length */
+    *c++ = A_MOV_IMM(7, 0x5E); pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 4); pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 8); pc += 4;
+    *c++ = A_STR(0, 7, 0); pc += 4;         /* length after append */
     *c++ = A_MOV_IMM(8, 0); pc += 4;      /* handle */
     *c++ = A_MOV_IMM(7, 0); pc += 4;      /* checkpoints matched */
     *c++ = A_MOV_IMM(9, 0); pc += 4;      /* mismatch flag */
@@ -10132,6 +10174,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_afl_save = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 6);          pc += 4;
     int i_afl_del = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 7);          pc += 4;
+    int i_afl_app = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 8);          pc += 4;
     int i_afl_mkdir = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 9);          pc += 4;
@@ -10325,6 +10369,136 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_as_dir_fail] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_as_dir_fail * 4, as_free);
     rom[i_as_ok] = A_B(ROM_BASE_ADDR + (uint32_t)i_as_ok * 4, as_done);
 
+    /* OS_File 7: append to an existing file.  Appends within the already
+     * allocated contiguous sectors (no realloc yet - documented F04 limit);
+     * writes at file offset oldlen, then updates the directory length. */
+    adfs_append_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
+    *c++ = A_SUB_IMM(13, 13, 48); pc += 4;
+    *c++ = A_STR(1, 13, 0);          pc += 4;   /* name */
+    *c++ = A_STR(2, 13, 4);          pc += 4;   /* load */
+    *c++ = A_STR(3, 13, 8);          pc += 4;   /* exec */
+    *c++ = A_STR(4, 13, 12);         pc += 4;   /* data start */
+    *c++ = A_STR(5, 13, 16);         pc += 4;   /* data end */
+    *c++ = A_MOV_REG(0, 5);          pc += 4;
+    *c++ = A_SUB_REG(0, 0, 4);      pc += 4;
+    *c++ = A_STR(0, 13, 32);         pc += 4;   /* newlen */
+    *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    int i_ap_res_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_STR(8, 13, 20);         pc += 4;   /* entry ptr */
+    *c++ = A_LDR(0, 8, 18);          pc += 4;   /* old length */
+    *c++ = A_STR(0, 13, 24);         pc += 4;
+    *c++ = A_LDRB(0, 8, 22);         pc += 4;
+    *c++ = A_LDRB(1, 8, 23);         pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 8);       pc += 4;
+    *c++ = A_ORR_REG(0, 0, 1);      pc += 4;
+    *c++ = A_LDRB(1, 8, 24);         pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 16);      pc += 4;
+    *c++ = A_ORR_REG(0, 0, 1);      pc += 4;
+    *c++ = A_STR(0, 13, 28);         pc += 4;   /* start sector */
+    /* capacity check: oldlen+newlen <= ceil(oldlen/256)*256 */
+    *c++ = A_LDR(0, 13, 24);         pc += 4;
+    *c++ = A_LDR(1, 13, 32);         pc += 4;
+    *c++ = A_ADD_REG(0, 0, 1);      pc += 4;   /* newtotal */
+    *c++ = A_LDR(2, 13, 24);         pc += 4;
+    *c++ = A_ADD_IMM(2, 2, 255);    pc += 4;
+    *c++ = A_LSR_IMM(2, 2, 8);      pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 8);      pc += 4;   /* capacity */
+    *c++ = A_CMP_R(0, 2);            pc += 4;
+    int i_ap_over = (int)(c - rom); *c++ = A_BGT(pc, 0); pc += 4;
+    *c++ = A_LDR(0, 13, 24);         pc += 4;
+    *c++ = A_STR(0, 13, 36);         pc += 4;   /* filepos = oldlen */
+    *c++ = A_LDR(0, 13, 32);         pc += 4;
+    *c++ = A_STR(0, 13, 40);         pc += 4;   /* remaining = newlen */
+    uint32_t ap_loop = pc;
+    *c++ = A_LDR(11, 13, 40);        pc += 4;   /* remaining */
+    *c++ = A_CMP_IMM(11, 0);         pc += 4;
+    int i_ap_done = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LDR(10, 13, 36);        pc += 4;   /* filepos */
+    *c++ = A_LDR(5, 13, 28);         pc += 4;
+    *c++ = A_MOV_REG(0, 10);         pc += 4;
+    *c++ = A_LSR_IMM(0, 0, 8);       pc += 4;
+    *c++ = A_ADD_REG(5, 5, 0);      pc += 4;   /* sector */
+    *c++ = A_STR(5, 13, 44);         pc += 4;
+    *c++ = A_AND_IMM(9, 10, 255);   pc += 4;   /* offset in sector */
+    *c++ = A_MOV_REG(6, 5);          pc += 4;
+    *c++ = A_MOV_IMM(7, 0x36);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* 0x3600 */
+    *c++ = A_BL(pc, adfs_read_pc);  pc += 4;
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    int i_ap_rd_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    /* n = min(remaining, 256 - offset) */
+    *c++ = A_MOV_IMM(3, 256);        pc += 4;
+    *c++ = A_SUB_REG(3, 3, 9);      pc += 4;
+    *c++ = A_LDR(11, 13, 40);        pc += 4;
+    *c++ = A_CMP_R(3, 11);           pc += 4;
+    int i_ap_n1 = (int)(c - rom); *c++ = A_BLE(pc, 0); pc += 4;
+    *c++ = A_MOV_REG(3, 11);         pc += 4;
+    uint32_t ap_n_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_REG(1, 3);          pc += 4;   /* r1 = n */
+    *c++ = A_LDR(4, 13, 12);         pc += 4;   /* src */
+    *c++ = A_MOV_IMM(2, 0x36);       pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 8);       pc += 4;
+    *c++ = A_ADD_REG(2, 2, 9);      pc += 4;   /* dest = 0x3600 + off */
+    uint32_t ap_copy = pc;
+    *c++ = A_LDRB(0, 4, 0);          pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 1);       pc += 4;
+    *c++ = A_STRB(0, 2, 0);          pc += 4;
+    *c++ = A_ADD_IMM(2, 2, 1);       pc += 4;
+    *c++ = A_SUBS_IMM(3, 3, 1);      pc += 4;
+    int i_ap_copy_loop = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    *c++ = A_STR(4, 13, 12);         pc += 4;
+    *c++ = A_LDR(5, 13, 44);         pc += 4;   /* sector */
+    *c++ = A_MOV_IMM(7, 0x36);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;
+    *c++ = A_BL(pc, adfs_write_pc); pc += 4;
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    int i_ap_wr_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LDR(0, 13, 36);         pc += 4;
+    *c++ = A_ADD_REG(0, 0, 1);      pc += 4;
+    *c++ = A_STR(0, 13, 36);         pc += 4;   /* filepos += n */
+    *c++ = A_LDR(0, 13, 40);         pc += 4;
+    *c++ = A_SUB_REG(0, 0, 1);      pc += 4;
+    *c++ = A_STR(0, 13, 40);         pc += 4;   /* remaining -= n */
+    *c++ = A_B(pc, ap_loop);        pc += 4;
+    /* Update the directory entry length to oldlen + newlen. */
+    uint32_t ap_update = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(8, 13, 20);         pc += 4;   /* entry */
+    *c++ = A_LDR(0, 13, 24);         pc += 4;   /* oldlen */
+    *c++ = A_LDR(1, 13, 32);         pc += 4;   /* newlen */
+    *c++ = A_ADD_REG(0, 0, 1);      pc += 4;
+    *c++ = A_STRB(0, 8, 18);         pc += 4;
+    *c++ = A_LSR_IMM(1, 0, 8);       pc += 4;
+    *c++ = A_STRB(1, 8, 19);         pc += 4;
+    *c++ = A_LSR_IMM(1, 0, 16);      pc += 4;
+    *c++ = A_STRB(1, 8, 20);         pc += 4;
+    *c++ = A_LSR_IMM(1, 0, 24);      pc += 4;
+    *c++ = A_STRB(1, 8, 21);         pc += 4;
+    *c++ = A_MOV_IMM(5, 2);          pc += 4;   /* root dir sector */
+    *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* 0x3800 */
+    *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    int i_ap_wd_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    int i_ap_ok = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    uint32_t ap_fail = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    uint32_t ap_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_ADD_IMM(13, 13, 48);   pc += 4;
+    *c++ = A_LDMIA(13, 0x4FF0u);    pc += 4;
+    *c++ = A_MOV_REG(15, 14);       pc += 4;
+    rom[i_ap_res_fail] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ap_res_fail * 4, ap_fail);
+    rom[i_ap_over] = A_BGT(ROM_BASE_ADDR + (uint32_t)i_ap_over * 4, ap_fail);
+    rom[i_ap_done] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ap_done * 4, ap_update);
+    rom[i_ap_n1] = A_BLE(ROM_BASE_ADDR + (uint32_t)i_ap_n1 * 4, ap_n_ok);
+    rom[i_ap_copy_loop] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_ap_copy_loop * 4, ap_copy);
+    rom[i_ap_rd_fail] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ap_rd_fail * 4, ap_fail);
+    rom[i_ap_wr_fail] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ap_wr_fail * 4, ap_fail);
+    rom[i_ap_wd_fail] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_ap_wd_fail * 4, ap_fail);
+    rom[i_ap_ok] = A_B(ROM_BASE_ADDR + (uint32_t)i_ap_ok * 4, ap_done);
+
     uint32_t adfs_delete_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 32); pc += 4;
@@ -10428,6 +10602,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_ad_ok] = A_B(ROM_BASE_ADDR + (uint32_t)i_ad_ok * 4, ad_done);
     rom[i_afl_save] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_afl_save * 4, adfs_save_pc);
     rom[i_afl_del] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_afl_del * 4, adfs_delete_pc);
+    rom[i_afl_app] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_afl_app * 4, adfs_append_pc);
     /* ADFS rename: resolve the old name, rewrite the entry name in place,
      * preserve the access bits and write the directory back.  R1 = old,
      * R2 = new, returns R0 = 1 on success. */
@@ -11278,7 +11453,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(4, 4, R2_FS_TABLE_OFF & 0xFF0000u); pc += 4;
     *c++ = A_ADD_IMM(4, 4, R2_FS_TABLE_OFF & 0xFF00u);   pc += 4;
     *c++ = A_ADD_IMM(4, 4, R2_FS_TABLE_OFF & 0xFFu);     pc += 4;
-    *c++ = A_MOV_IMM(5, 15);        pc += 4;   /* entries */
+    *c++ = A_MOV_IMM(5, 20);        pc += 4;   /* entries */
     *c++ = A_MOV_IMM(6, 0);         pc += 4;
     uint32_t fs_scan_loop = pc;
     *c++ = A_CMP_R(6, 5);           pc += 4;
@@ -11290,6 +11465,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDR(8, 7, 0);          pc += 4;   /* entry FS */
     *c++ = A_MOV_IMM(9, 0x324);     pc += 4;
     *c++ = A_LDR(9, 9, 0);          pc += 4;   /* active FS */
+    *c++ = A_MOV_IMM(7, 0x5E);      pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 4);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 8);      pc += 4;
     *c++ = A_CMP_R(8, 9);           pc += 4;
     int i_fs_fs_mismatch = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
     *c++ = A_LDR(8, 7, 4);          pc += 4;   /* entry reason */
@@ -12215,9 +12393,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
             { 1, 3, bget_pc },     { 1, 4, gbpb_pc },
             { 2, 0, ramfile_pc },  { 2, 1, args_pc }, { 2, 2, ramfind_pc },
             { 2, 3, bget_pc },     { 2, 4, gbpb_pc },
-            { 3, 0, adfs_file_pc },{ 3, 1, args_pc },
+            { 3, 0, adfs_file_pc },{ 3, 1, adfs_file_pc },
             { 3, 2, adfs_find_pc },
             { 3, 3, adfs_bget_pc },{ 3, 4, adfs_gbpb_pc },
+            { 3, 6, adfs_file_pc },{ 3, 7, adfs_file_pc },
+            { 3, 8, adfs_file_pc },{ 3, 9, adfs_file_pc },
+            { 3, 10, adfs_file_pc },{ 3, 11, adfs_file_pc },
         };
         unsigned fst = R2_FS_TABLE_OFF / 4;
         for (unsigned i = 0; i < sizeof op / sizeof op[0]; i++) {

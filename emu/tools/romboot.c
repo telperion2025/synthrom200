@@ -98,6 +98,11 @@ int main(int argc, char **argv)
             memcpy(&w, ram + off, 4);
             printf("marker[%02x]=%08" PRIx32 "\n", off, w);
         }
+        for (int off = 0x540; off < 0x5F8; off += 4) {
+            uint32_t w;
+            memcpy(&w, ram + off, 4);
+            printf("marker[%03x]=%08" PRIx32 "\n", off, w);
+        }
     }
     return 0;
 }
