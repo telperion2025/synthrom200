@@ -205,32 +205,31 @@ static void build_dabt_rom(uint32_t *rom, int *fault_word)
     rom[0x04] = A_B(0x00000010u, ROM_BASE_ADDR + W2_DABT * 4); /* DABT vector */
 
     uint32_t *c = rom + W2_START;
-    uint32_t pc = ROM_BASE_ADDR + W2_START * 4;
-    *c++ = A_MOV_IMM(2, 0x32);       pc += 4;
-    *c++ = A_MOV_LSL(2, 2, 20);      pc += 4;   /* r2 = 0x03200000 (IOC, claimed) */
-    *c++ = A_MOV_IMM(3, 0x20);       pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 20);      pc += 4;   /* r3 = 0x02000000 */
-    *c++ = A_ADD_IMM(3, 3, 0x3000);  pc += 4;   /* r3 = 0x02003000 (marker block) */
+    *c++ = A_MOV_IMM(2, 0x32);
+    *c++ = A_MOV_LSL(2, 2, 20);      /* r2 = 0x03200000 (IOC, claimed) */
+    *c++ = A_MOV_IMM(3, 0x20);
+    *c++ = A_MOV_LSL(3, 3, 20);      /* r3 = 0x02000000 */
+    *c++ = A_ADD_IMM(3, 3, 0x3000);  /* r3 = 0x02003000 (marker block) */
     /* SVC-mode IOC read: ok, no abort; marker[0] = 0x11 */
-    *c++ = A_LDR(4, 2, 0);           pc += 4;
-    *c++ = A_MOV_IMM(5, 0x11);       pc += 4;
-    *c++ = A_STR(5, 3, 0);           pc += 4;
+    *c++ = A_LDR(4, 2, 0);
+    *c++ = A_MOV_IMM(5, 0x11);
+    *c++ = A_STR(5, 3, 0);
     /* switch to USR mode: CPSR := I|F|pc|USR via TEQP (r0 = I|F|USR) */
-    *c++ = A_MOV_IMM(0, 0x0C000000u); pc += 4;
-    *c++ = A_TEQP(0);                pc += 4;
+    *c++ = A_MOV_IMM(0, 0x0C000000u);
+    *c++ = A_TEQP(0);
     /* USR-mode IOC read: claimed device, must not abort; marker[4] = 0x22 */
-    *c++ = A_LDR(4, 2, 0);           pc += 4;
-    *c++ = A_MOV_IMM(5, 0x22);       pc += 4;
-    *c++ = A_STR(5, 3, 4);           pc += 4;
+    *c++ = A_LDR(4, 2, 0);
+    *c++ = A_MOV_IMM(5, 0x22);
+    *c++ = A_STR(5, 3, 4);
     /* USR-mode podule read 0x03000000: data abort */
-    *c++ = A_MOV_IMM(5, 0x30);       pc += 4;
-    *c++ = A_MOV_LSL(5, 5, 20);      pc += 4;   /* r5 = 0x03000000 */
+    *c++ = A_MOV_IMM(5, 0x30);
+    *c++ = A_MOV_LSL(5, 5, 20);      /* r5 = 0x03000000 */
     *fault_word = (int)(c - rom);
-    *c++ = A_LDR(6, 5, 0);           pc += 4;   /* <-- faults: dabt_addr 0x03000000 */
+    *c++ = A_LDR(6, 5, 0);           /* <-- faults: dabt_addr 0x03000000 */
     /* unreached: marker[8] = 0xEE */
-    *c++ = A_MOV_IMM(5, 0xEE);       pc += 4;
-    *c++ = A_STR(5, 3, 8);           pc += 4;
-    *c++ = A_SPIN;                   pc += 4;
+    *c++ = A_MOV_IMM(5, 0xEE);
+    *c++ = A_STR(5, 3, 8);
+    *c++ = A_SPIN;
 
     /* DABT handler (SVC mode): marker[8] = 0xAB, marker[0xC] = lr_svc, spin */
     c = rom + W2_DABT;
