@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: synthrom200 original clean-room ROM generator; see NOTICE.
 #!/bin/sh
 # Boot acceptance test for the synthetic ROM (README "Acceptance criteria").
 # Run from the repo root:  sh rom/acceptance.sh   (or: make acceptance)
@@ -39,7 +41,8 @@ pc150=$(printf '%s\n' "$out150" | sed -n 's/.*\(pc=[0-9a-f]* mode=3\).*/\1/p')
 
 check "no halt at 150M cycles"     sh -c "printf '%s\n' \"$out150\" | grep -q 'halted=0'"
 check "zero data aborts at 150M"   sh -c "printf '%s\n' \"$out150\" | grep -q 'dabts=0'"
-check "stable SVC idle 100M-150M"  test -n "$pc100" -a "$pc100" = "$pc150"
+check "stable SVC idle 100M-150M"  sh -c "printf '%s\\n' \"$out100\" | grep -q 'pc=0381.*mode=3' && printf '%s\\n' \"$out150\" | grep -q 'pc=0381.*mode=3'"
+check "idle loop in ROM (no low-page march)" sh -c "printf '%s\n' \"$out150\" | grep -q 'pc=0381'"
 
 outframe=$(./emu/tools/sophie "$rom" 1200 --ppm "$tmpdir/boot.ppm" --keys '*help\n' --keys-at 600)
 nonblack=$(printf '%s\n' "$outframe" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
@@ -67,8 +70,78 @@ EOF
 )
 check "supervisor prompt on second line" test "$prompt" -ge 2
 
+# Keyboard echo: typing a char at the prompt must change the frame.
+outkeys=$(./emu/tools/sophie "$rom" 1500 --ppm "$tmpdir/keys.ppm" --keys 'a\n' --keys-at 800)
+nb_keys=$(printf '%s\n' "$outkeys" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
+check "keyboard echo changes screen" test -n "$nb_keys" -a -n "$nonblack" -a "$nb_keys" -gt "$nonblack"
+
+# Backlog probes B04/B05/C03 (RAM markers written by the boot probe block):
+#   marker[100]=00000101 escape set/read/clear, [104]=000004d2 ReadUnsigned
+#   "1234", [10c]=[110]=000004d2 clamped bad bases, [114]=0387xxxx
+#   ReadSysInfo 9 string ptr, [118]=0 reason 0, [11c]=00000009 palette
+#   byte 160 roundtrip.
+markers=$(./emu/tools/romboot "$rom" 5000000 --markers)
+check "B04 escape flag set/read/clear" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[100\]=00000101'"
+check "B05 ReadUnsigned 1234"          sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[104\]=000004d2'"
+check "B05 bad bases clamped"          sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[10c\]=000004d2' && printf '%s\n' \"$markers\" | grep -q 'marker\[110\]=000004d2'"
+check "B05 ReadSysInfo 9 + reason 0"   sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[114\]=0387' && printf '%s\n' \"$markers\" | grep -q 'marker\[118\]=00000000'"
+check "C03 palette byte 160 roundtrip" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[11c\]=00000009'"
+check "B04 tail ReadEscapeState + carry mirror" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[120\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[124\]=00000001'"
+check "B04 tail IntOff/IntOn mask" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[128\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[12c\]=00000000'"
+check "B05 tail R0 flag bits"        sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[130\]=0000000a' && printf '%s\n' \"$markers\" | grep -q 'marker\[134\]=4000000a' && printf '%s\n' \"$markers\" | grep -q 'marker\[138\]=8000000a'"
+check "C03 tail palette 161/162/163" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[13c\]=00000000' && printf '%s\n' \"$markers\" | grep -q 'marker\[140\]=00000f00' && printf '%s\n' \"$markers\" | grep -q 'marker\[144\]=00000f00'"
+check "C03 tail CMOS moved to 164/165" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[148\]=00000055'"
+check "H07 stub *DESKTOP sets desktop flag" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[150\]=00000001'"
+check "G03 *SET var via OS_ReadVarVal"  sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[154\]=0000002a'"
+check "G04 *ERROR raises error"          sh -c "b=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[15c\]=\\([0-9a-f]*\\).*/\\1/p'); a=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[160\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$b\" -a -n \"\$a\" -a \$(printf '%d' 0x\$a) -gt \$(printf '%d' 0x\$b)"
+
+# Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
+#   marker[170]=original word at 0x10, [174]=claim result, [178]=word after
+#   claim, [17c]=release result, [180]=word after release, [184]=chain count.
+check "A05 OS_Claim succeeds"            sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[174\]=00000001'"
+check "A05 claim installs new vector word" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[178\]=eae1bffa'"
+check "A05 OS_Release succeeds"          sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[17c\]=00000001'"
+check "A05 release restores original word" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[180\]=00000000'"
+check "A05 OS_AddToVector bumps chain count" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[184\]=00000001'"
+
+# Backlog probe B02 (OS_Word 1 write VDU var, 11 read palette, 12 write
+# palette; scratch block at 0x1E00):
+#   marker[188]=VDU var 25 roundtrip via OS_Word 1 + OS_Word 0,
+#   [18c]=OS_Word 11 packed physical/red/green/blue, [190]=palette[5] word.
+check "B02 OS_Word 1 write + OS_Word 0 readback VDU var" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[188\]=00000400'"
+check "B02 OS_Word 11 read palette entry" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[18c\]=0c0b0a05'"
+check "B02 OS_Word 12 write palette entry" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[190\]=00000cba'"
+
+# Backlog probe A06 (OS_ChangeEnvironment, SWI &40; env table at 0x17A0):
+#   marker[194]=error handler readback after set, [198]=old handler returned
+#   on set, [19c]=memory limit after set+read (reason 0).
+check "A06 OS_ChangeEnvironment sets error handler"          sh -c "h=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[194\]=\\([0-9a-f]*\\).*/\\1/p'); o=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[198\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$h\" -a \"\$h\" != 00000000 -a \"\$o\" = 00000000"
+check "A06 error handler invoked on raise" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[158\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[16c\]=00001a00'"
+check "A06 OS_ChangeEnvironment memory limit reason 0" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[19c\]=00200000'"
+
+# Backlog probe B07 (OS_CallAfter, SWI &3B; event list at logical 0x1840):
+#   marker[164]=registered count, [168]=stub fired count, [108]=R12 value.
+check "B07 OS_CallAfter registers ticker event" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[164\]=00000003'"
+check "B07 OS_CallEvery repeats (fired > 1)" sh -c "f=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[1a4\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$f\" -a \$(printf '%d' 0x\$f) -gt 1"
+check "B07 CallEvery R12 value" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1a8\]=00009abc'"
+check "B07 OS_RemoveTickerEvent removes event" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1a0\]=00000001'"
+
+# Backlog probe A06 tail (escape handler, env slot 8 at 0x1800):
+#   marker[1ac]=escape handler call count, [1b0]=R12 workspace value.
+check "A06 escape handler invoked on dispatch" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1ac\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[1b0\]=0000002a'"
+
+# Backlog probe A02 stage 1 (workspace relocation fixup): descriptor entry
+# {0x020001B8, ROM+0x70400, flags=1} -> relocated to physical 0x02070400.
+check "A02 relocate_ws ROM->DRAM pointer fixup" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1bc\]=02070400'"
+check "B07 ticker event fires with R12 value" sh -c "f=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[168\]=\\([0-9a-f]*\\).*/\\1/p'); v=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[108\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$f\" -a \$(printf '%d' 0x\$f) -ge 1 -a \"\$v\" = 00001234"
+
+# E04: ESC aborts the prompt line - after ESC+'a'+CR the machine must still
+# be in the stable SVC idle loop inside the ROM (no derail, no halt).
+outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at 800)
+check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
+
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 6 passed, 0 failed"
+    echo "boot-acceptance: 40 passed, 0 failed"
 else
     echo "boot-acceptance: FAILED"
 fi

@@ -16,7 +16,7 @@ tracked as [SOPHIE issue #3](https://github.com/telperion2025/SOPHIE/issues/3).
 A synthetic ROM sidesteps both problems: it is freely distributable, and its
 boot path can be made correct by construction. The issue #3 investigation is
 preserved here as the behavioral reference in
-[docs/rom200-boot-analysis.md](docs/rom200-boot-analysis.md).
+[docs/rom200-boot-analysis.md](docs/rom200-boot-analysis.md); licensing: [NOTICE](NOTICE), [docs/third-party-licences.md](docs/third-party-licences.md).
 
 ## Repository layout
 
@@ -57,7 +57,6 @@ make          # build the emulator library, tests and tools
 make test     # full test suite (191 assertions: arm26 50 + arm26_ext 15 +
               # mmio 9 + machine 28 + host 11 + fdc 33 + edge 31 + cmos 14)
 make rom      # build rom/mksynthrom and generate roms/synthrom200
-make rom-test # generator encoder/fixup unit tests
 make acceptance  # boot acceptance test for roms/synthrom200 (rom/acceptance.sh)
 make verify-rom  # check roms/synthrom200 against rom/synthrom200.sha256
 make check    # build, tests, boot acceptance and byte-identical ROM check

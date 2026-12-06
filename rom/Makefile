@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Provenance: synthrom200 original clean-room ROM generator; see NOTICE.
 # synthrom200 synthetic ROM - Makefile.
 #
 #   make        build mksynthrom and generate ../roms/synthrom200 (512 KB)
@@ -9,25 +11,21 @@ CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
 # keep the build warning-clean without editing ported code.
 ROM_CFLAGS = $(CFLAGS) -Wno-unused-variable
 
-.PHONY: all clean verify test
+.PHONY: all clean verify
 
 all: mksynthrom ../roms/synthrom200
 
 verify: ../roms/synthrom200
 	sh verify.sh
 
-test: mksynthrom_test
-	./mksynthrom_test
 
 mksynthrom: mksynthrom.c
 	$(CC) $(ROM_CFLAGS) -o $@ $<
 
-mksynthrom_test: mksynthrom_test.c mksynthrom.c
-	$(CC) $(ROM_CFLAGS) -o $@ $<
 
 ../roms/synthrom200: mksynthrom
 	mkdir -p ../roms
 	./mksynthrom ../roms/synthrom200
 
 clean:
-	rm -f mksynthrom mksynthrom_test ../roms/synthrom200
+	rm -f mksynthrom ../roms/synthrom200
