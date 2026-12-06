@@ -9267,8 +9267,23 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(0, 4);          pc += 4;
     int i_generr_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
 
-    /* OS_Exit: record the code and stop the kernel. */
+    /* OS_Exit: record the code and stop the kernel.
+     * R200-A06: if an exit handler is installed in env slot 10 at 0x1818,
+     * call it first with the original R0 exit code and R12 = workspace;
+     * preserve R0/LR across the call. */
     uint32_t exit_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(6, 0x18);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;   /* env base 0x17A0 + slot 10 -> 0x1818 */
+    *c++ = A_ADD_IMM(6, 6, 0x18);    pc += 4;
+    *c++ = A_LDR(7, 6, 0);           pc += 4;   /* handler */
+    *c++ = A_CMP_IMM(7, 0);          pc += 4;
+    int i_exit_none = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_LDR(12, 6, 4);          pc += 4;   /* R12 = workspace */
+    *c++ = A_STMDB(13, 0x4001u);     pc += 4;   /* save r0 + lr */
+    *c++ = A_MOV_REG(14, 15);        pc += 4;   /* lr = return address */
+    *c++ = A_MOV_REG(15, 7);         pc += 4;   /* call handler */
+    *c++ = A_LDMIA(13, 0x4001u);     pc += 4;   /* restore r0 + lr */
+    uint32_t exit_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(2, 0x1A);       pc += 4;
     *c++ = A_MOV_LSL(2, 2, 8);       pc += 4;
     *c++ = A_STR(0, 2, 12);          pc += 4;   /* exit code */
@@ -12865,6 +12880,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_mod_free_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_mod_free_done * 4, done_pc);
     rom[i_tick_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_tick_done * 4, done_pc);
     rom[i_generr_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_generr_done * 4, done_pc);
+    rom[i_exit_none] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_exit_none * 4, exit_none_pc);
     rom[i_af_ok_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_af_ok_done * 4, done_pc);
     rom[i_af_fail_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_af_fail_done * 4, done_pc);
     rom[i_ab_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_ab_done * 4, done_pc);
