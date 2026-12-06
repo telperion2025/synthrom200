@@ -5715,6 +5715,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_swi_ce = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_CMP_IMM(12, 61);        pc += 4;   /* OS_RemoveTickerEvent &3D */
     int i_swi_rt = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    /* Handle OS_UpCall (SWI &33, slot 16). */
+    *c++ = A_CMP_IMM(12, 33);        pc += 4;
+    int i_swi_upcall = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, R2_SWI_TABLE_OFF & 0xFF0000u); pc += 4;
