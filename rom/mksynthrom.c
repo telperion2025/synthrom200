@@ -9268,13 +9268,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     int i_generr_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
 
     /* OS_Exit: record the code and stop the kernel.
-     * R200-A06: if an exit handler is installed in env slot 10 at 0x1818,
-     * call it first with the original R0 exit code and R12 = workspace;
-     * preserve R0/LR across the call. */
+     * R200-A06/PRM: if an exit handler is installed in env slot 11 at
+     * 0x1824, call it first with the original R0 exit code and R12 =
+     * workspace; preserve R0/LR across the call. */
     uint32_t exit_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(6, 0x18);       pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;   /* env base 0x17A0 + slot 10 -> 0x1818 */
-    *c++ = A_ADD_IMM(6, 6, 0x18);    pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;   /* env base 0x17A0 + slot 11 -> 0x1824 */
+    *c++ = A_ADD_IMM(6, 6, 0x24);    pc += 4;
     *c++ = A_LDR(7, 6, 0);           pc += 4;   /* handler */
     *c++ = A_CMP_IMM(7, 0);          pc += 4;
     int i_exit_none = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
