@@ -126,7 +126,7 @@ check "B07 OS_CallEvery repeats (fired > 1)" sh -c "f=\$(printf '%s\n' \"$marker
 check "B07 CallEvery R12 value" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1a8\]=00009abc'"
 check "B07 OS_RemoveTickerEvent removes event" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1a0\]=00000001'"
 
-# Backlog probe A06 tail (escape handler, env slot 8 at 0x1800):
+# Backlog probe A06 tail (escape handler, env slot 9 at 0x180C):
 #   marker[1ac]=escape handler call count, [1b0]=R12 workspace value.
 check "A06 escape handler invoked on dispatch" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1ac\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[1b0\]=0000002a'"
 

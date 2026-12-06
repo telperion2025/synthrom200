@@ -1700,14 +1700,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* A06: OS_ChangeEnvironment (SWI &40).  Init the memory-limit default
      * (env slot 0 at 0x17A0) to 0x400000, then set/read the error handler
-     * (reason 5) and the memory limit (reason 0). */
+     * (reason 6) and the memory limit (reason 0). */
     *c++ = A_MOV_IMM(3, 4);          pc += 4;
     *c++ = A_MOV_LSL(3, 3, 20);      pc += 4;   /* 0x00400000 */
     *c++ = A_MOV_IMM(6, 0x17);       pc += 4;
     *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;
     *c++ = A_ADD_IMM(6, 6, 0xA0);    pc += 4;   /* 0x17A0 */
     *c++ = A_STR(3, 6, 0);           pc += 4;   /* default memory limit */
-    *c++ = A_MOV_IMM(0, 5);          pc += 4;   /* reason 5: error handler */
+    *c++ = A_MOV_IMM(0, 6);          pc += 4;   /* reason 6: error handler */
     int i_a06_hdlr = (int)(c - rom); *c++ = 0; pc += 4;   /* DCD err_handler_pc */
     *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;   /* ROM base 0x03800000 */
@@ -1721,7 +1721,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 40);        pc += 4;
     *c++ = A_SWI(40);               pc += 4;   /* set error handler */
     *c++ = A_STR(1, 4, 0x98);       pc += 4;   /* marker[0x198] = old handler */
-    *c++ = A_MOV_IMM(0, 5);          pc += 4;
+    *c++ = A_MOV_IMM(0, 6);          pc += 4;   /* read back error handler slot */
     *c++ = A_MOV_IMM(1, 0);          pc += 4;
     *c++ = A_MOV_IMM(2, 0);          pc += 4;
     *c++ = A_MOV_IMM(3, 0);          pc += 4;
@@ -1803,10 +1803,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDR(0, 0, 0);           pc += 4;   /* r0 = ca_stub_pc */
     *c++ = A_MOV_IMM(12, 61);        pc += 4;
     *c++ = A_SWI(61);               pc += 4;   /* OS_RemoveTickerEvent */
-    /* A06 tail: install the escape handler (reason 8, workspace 0x2A),
+    /* A06 tail: install the escape handler (reason 9, workspace 0x2A),
      * then dispatch it directly. */
     int i_a06_es = (int)(c - rom); *c++ = 0; pc += 4;   /* DCD esc_stub_pc */
-    *c++ = A_MOV_IMM(0, 8);          pc += 4;   /* reason 8: escape */
+    *c++ = A_MOV_IMM(0, 9);          pc += 4;   /* reason 9: escape */
     *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
     *c++ = A_ADD_IMM(1, 1, (uint32_t)(i_a06_es * 4) & 0xFF0000u); pc += 4;
@@ -5547,12 +5547,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, 0x58);       pc += 4;
     *c++ = A_LDR(3, 3, 0);           pc += 4;
     *c++ = A_STR(3, 2, 24);          pc += 4;   /* raising SWI (diagnostic) */
-    /* R200-A06 tail: if an error handler is installed (env slot 5 at
-     * 0x17DC), call it with R0 = error block.  (PRM enters it in user mode;
+    /* R200-A06 tail: if an error handler is installed (env slot 6 at
+     * 0x17E8), call it with R0 = error block.  (PRM enters it in user mode;
      * this 26-bit image keeps SVC mode - documented deviation.) */
     *c++ = A_MOV_IMM(3, 0x17);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 8);       pc += 4;
-    *c++ = A_ADD_IMM(3, 3, 0xDC);    pc += 4;   /* 0x17DC */
+    *c++ = A_ADD_IMM(3, 3, 0xE8);    pc += 4;   /* 0x17E8 */
     *c++ = A_LDR(3, 3, 0);           pc += 4;   /* handler */
     *c++ = A_CMP_IMM(3, 0);          pc += 4;
     int i_re_noh = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
@@ -5580,11 +5580,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(3, 3, 0x16C);   pc += 4;   /* physical marker 0x16C */
     *c++ = A_STR(0, 3, 0);           pc += 4;   /* error block ptr */
     *c++ = A_MOV_REG(15, 14);        pc += 4;
-    /* R200-A06 tail: escape dispatch - call the env slot 8 (escape)
-     * handler at 0x1800 if installed, R12 = workspace. */
+    /* R200-A06 tail: escape dispatch - call the env slot 9 (escape)
+     * handler at 0x180C if installed, R12 = workspace. */
     uint32_t esc_dispatch_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(6, 0x18);       pc += 4;
     *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;   /* 0x1800 */
+    *c++ = A_ADD_IMM(6, 6, 0xC);     pc += 4;   /* 0x180C */
     *c++ = A_LDR(7, 6, 0);           pc += 4;   /* handler */
     *c++ = A_CMP_IMM(7, 0);          pc += 4;
     int i_esc_none = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
