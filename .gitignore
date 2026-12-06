@@ -4,6 +4,8 @@ roms/
 # build artifacts
 *.o
 *.d
+*.dSYM
+.DS_Store
 emu/tests/arm26_test
 emu/tests/arm26_ext_test
 emu/tests/mmio_test

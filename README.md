@@ -58,8 +58,14 @@ make test     # full test suite (191 assertions: arm26 50 + arm26_ext 15 +
               # mmio 9 + machine 28 + host 11 + fdc 33 + edge 31 + cmos 14)
 make rom      # build rom/mksynthrom and generate roms/synthrom200
 make acceptance  # boot acceptance test for roms/synthrom200 (rom/acceptance.sh)
+make verify-rom  # check roms/synthrom200 against rom/synthrom200.sha256
+make check    # build, tests, boot acceptance and byte-identical ROM check
 make bench    # C benchmark, then the JS reference benchmark if node is present
 ```
+
+`rom/synthrom200.sha256` records the expected digest of the generated ROM.
+Intentional generator changes must update it in the same commit; `make
+verify-rom` and CI fail otherwise.
 
 Once a synthetic ROM image exists, place it at `roms/synthrom200` (runtime
 data, gitignored) and smoke-boot it:

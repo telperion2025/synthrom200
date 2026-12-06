@@ -17,3 +17,13 @@ jobs:
         run: make test
       - name: Build synthetic ROM and run boot acceptance
         run: sh rom/acceptance.sh
+      - name: Verify generated ROM is byte-identical
+        run: make verify-rom
+      - name: Generator sanitizer smoke test
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          make -C rom clean
+          make -C rom CFLAGS="-O1 -g -std=c11 -Wall -Wextra -fsanitize=address,undefined"
+          ./rom/mksynthrom roms/synthrom200
+          sh rom/verify.sh
