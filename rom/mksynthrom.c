@@ -1821,6 +1821,19 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* A02 stage 1: run the workspace relocation pass, then probe the
      * relocated ROM pointer (physical marker 0x1B8 -> 0x1BC). */
     int i_a02_rw = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> relocate_ws_pc */
+    /* R200-A02 stage 2: set workspace descriptor marker 0x564 = {head=0x10000, count=0}
+     * before the supervisor prompt loop takes over. */
+    *c++ = A_MOV_IMM(4, 0x10);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;   /* 0x10000 */
+    *c++ = A_ADD_IMM(4, 4, 0x56);    pc += 4;   /* 0x564 */
+    *c++ = A_LDR(0, 4, 0);           pc += 4;
+    *c++ = A_MOV_IMM(5, 0);          pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 24);      pc += 4;   /* 0x00000000 */
+    *c++ = A_ADD_IMM(5, 5, 4);       pc += 4;   /* 0x568 */
+    *c++ = A_STR(0, 5, 0);           pc += 4;
+    *c++ = A_STR(0, 5, 4);           pc += 4;
+    /* A02 stage 1: run the workspace relocation pass, then probe the
+     * relocated ROM pointer (physical marker 0x1B8 -> 0x1BC). */
     *c++ = A_MOV_IMM(6, 2);          pc += 4;
     *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;   /* 0x02000000 physical DRAM */
     *c++ = A_ADD_IMM(6, 6, 0x1B8);   pc += 4;   /* 0x020001B8 */
