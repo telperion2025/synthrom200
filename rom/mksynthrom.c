@@ -12243,6 +12243,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0xFF); pc += 4;
     *c++ = A_MOV_IMM(2, 0); pc += 4;
     int i_osb_nokey_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 13);        pc += 4;
+    int i_osb_ev_dis = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    *c++ = A_CMP_IMM(0, 14);        pc += 4;
+    int i_osb_ev_en = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
     uint32_t osb_flush_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(3, 0x32);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 20);      pc += 4;
