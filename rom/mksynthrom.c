@@ -1059,8 +1059,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SUBS_IMM(5, 5, 1); pc += 4;
     *c++ = A_BNE(pc, s2_zero_loop); pc += 4;
 
-    /* Stage 2 complete: continue to Stage 3 (patched below). */
-    int i_stage3_branch = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    /* Stage 2 complete: continue to Stage 3 (resolved below). */
+    ra_branch(&ra, "stage3_br", 0xEA000000u, rom, &c, &pc);
 
     /* Literal pool for Stage 2. */
     uint32_t s2_lit_memc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4; *c++ = R2_MEMC_CTRL; pc += 4;
@@ -1073,8 +1073,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * the synthetic boot sequence moving forward through a recognisable
      * hardware state.
      */
-    uint32_t stage3_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    rom[i_stage3_branch] = A_B(ROM_BASE_ADDR + (uint32_t)i_stage3_branch * 4, stage3_pc);
+    uint32_t stage3_pc = ra_label(&ra, "stage3_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_sym(&ra, "stage3_br", "stage3_pc");
 
     /* MEMC control: keep the boot ROM window mapped while we set up pointers.
      * We deliberately leave OS mode enabled here; disabling it would unmap
@@ -1112,7 +1112,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_s3_wait] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_s3_wait * 4, s3_wait_done);
 
     /* Stage 3 complete: continue to Stage 5. */
-    int i_stage5_branch = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    ra_branch(&ra, "stage5_br", 0xEA000000u, rom, &c, &pc);
 
     /* Literal pool for Stage 3. */
     uint32_t s3_lit_memc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -1155,8 +1155,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         n_bl_fix++; \
         *c++ = A_BL(pc, 0); pc += 4; \
     } while (0)
-    uint32_t stage5_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    rom[i_stage5_branch] = A_B(ROM_BASE_ADDR + (uint32_t)i_stage5_branch * 4, stage5_pc);
+    uint32_t stage5_pc = ra_label(&ra, "stage5_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_sym(&ra, "stage5_br", "stage5_pc");
     pc = stage5_pc;
 
     /* Program the visible VIDC mode before entering USR mode. */
