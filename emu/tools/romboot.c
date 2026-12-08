@@ -29,6 +29,7 @@ int main(int argc, char **argv)
     uint64_t n = 2000000;
     const char *cmos_path = NULL;
     int markers = 0;
+    int mouse = 0;
     const char *disc_arg[4] = { NULL, NULL, NULL, NULL };
     int ro = 0;
     int pos = 0;
@@ -47,6 +48,8 @@ int main(int argc, char **argv)
             ro = 1;
         else if (strcmp(argv[i], "--markers") == 0)
             markers = 1;
+        else if (strcmp(argv[i], "--mouse") == 0 && i + 1 < argc)
+            mouse = (int)strtol(argv[++i], NULL, 0);
         else if (pos == 0)
             rompath = argv[i], pos++;
         else if (pos == 1)
@@ -63,6 +66,8 @@ int main(int argc, char **argv)
 
     Machine m;
     machine_init(&m, ram, sizeof ram, rom, (uint32_t)rom_size);
+    if (mouse != 0)
+        ioc_mouse_set(&m.ioc, (uint8_t)mouse);   /* synthetic I01 mouse buttons */
     for (int d = 0; d < 4; d++) {
         if (disc_arg[d] != NULL) {
             if (machine_disc_attach(&m, d, disc_arg[d], ro) != 0) {

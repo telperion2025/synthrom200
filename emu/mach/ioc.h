@@ -50,6 +50,10 @@
 
 #define IOC_CONTROL       0x00u
 #define IOC_KART          0x04u
+/* Synthetic mouse-button input register (R200-I01 subset).  The real
+ * A3000 quadrature interface is not modelled; this exposes the host mouse
+ * button state (bit0 left, bit1 middle, bit2 right) to the guest. */
+#define IOC_MOUSE         0x08u
 #define IOC_IRQ_STATUS_A  0x10u
 #define IOC_IRQ_REQUEST_A 0x14u
 #define IOC_IRQ_MASK_A    0x18u
@@ -84,6 +88,7 @@ typedef struct Ioc {
     uint32_t timer_latch[4];
     uint64_t tick_acc;      /* fractional 2MHz accumulator (CPU cycles/4) */
     uint8_t  key_queue[16];
+    uint8_t  mouse_buttons; /* synthetic mouse-button input (IOC_MOUSE) */
     int      key_head, key_tail;
     uint32_t kart_tx_cnt;  /* KART transmit shift countdown; 0 = Tx empty */
     uint8_t  flatch[4];    /* 0x033B0000 block control latches (+0x04/+0x08/+0x0C) */
@@ -103,6 +108,7 @@ void ioc_fiq_line(Ioc *ioc, uint8_t mask, int state);
 
 /* Queue a keyboard byte (KART Rx). ioc_key_press sends a make code,
  * ioc_key_release the matching break code (byte | 0x80). */
+void ioc_mouse_set(Ioc *ioc, uint8_t buttons);
 void ioc_key_press(Ioc *ioc, uint8_t byte);
 void ioc_key_release(Ioc *ioc, uint8_t byte);
 

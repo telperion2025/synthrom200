@@ -66,6 +66,11 @@ void ioc_fiq_line(Ioc *ioc, uint8_t mask, int state)
         ioc_update_lines(ioc, &ioc->mach->cpu);
 }
 
+void ioc_mouse_set(Ioc *ioc, uint8_t buttons)
+{
+    ioc->mouse_buttons = (uint8_t)(buttons & 0x07u);
+}
+
 static void ioc_key_push(Ioc *ioc, uint8_t byte)
 {
     int next = (ioc->key_tail + 1) % 16;
@@ -109,6 +114,8 @@ static uint8_t ioc_reg_read(Ioc *ioc, uint32_t off)
         return (uint8_t)(ioc->regs[IOC_IRQ_STATUS_B] & ioc->regs[IOC_IRQ_MASK_B]);
     if (r == IOC_FIQ_REQUEST)
         return (uint8_t)(ioc->regs[IOC_FIQ_STATUS] & ioc->regs[IOC_FIQ_MASK]);
+    if (r == IOC_MOUSE)
+        return ioc->mouse_buttons;
     if (r == IOC_KART) {
         uint8_t v = ioc->regs[IOC_KART];
         ioc->regs[IOC_IRQ_STATUS_B] &= (uint8_t)~IOC_IRB_KART_RX_FULL;

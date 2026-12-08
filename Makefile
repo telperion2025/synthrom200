@@ -12,7 +12,7 @@ CC      ?= cc
 CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
 SUBDIRS  = emu
 
-.PHONY: all test bench rom rom-test acceptance verify-rom check host-x11 clean $(SUBDIRS)
+.PHONY: all test bench rom rom-test acceptance verify-rom check rcf host-x11 clean $(SUBDIRS)
 
 all: $(SUBDIRS)
 
@@ -37,6 +37,10 @@ check:
 	$(MAKE) rom-test
 	$(MAKE) acceptance
 	$(MAKE) verify-rom
+
+# RCF acceptance driver (R200-I07): deterministic checks + Arculator probe.
+rcf:
+	sh scripts/rcf-acceptance.sh
 
 test:
 	$(MAKE) -C emu CC="$(CC)" CFLAGS="$(CFLAGS)" test

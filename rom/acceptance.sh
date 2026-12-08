@@ -119,6 +119,9 @@ check "D03 OS_Word 21 set/read y"      sh -c "printf '%s\n' \"$markers\" | grep 
 check "D03 OS_Word 21 read buttons"    sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1c8\]=00000000'"
 check "D03 OS_Word 21 read active"     sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1cc\]=00000001'"
 check "D03 OS_Word 21 set active"      sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1d0\]=00000000'"
+#   D03/I01: mouse buttons sourced from the IOC synthetic register.
+markers_mouse=$(./emu/tools/romboot "$rom" 5000000 --markers --mouse 5)
+check "D03 OS_Word 21 buttons from IOC" sh -c "printf '%s\n' \"$markers_mouse\" | grep -q 'marker\[1c8\]=00000005'"
 
 # Backlog probe A06 (OS_ChangeEnvironment, SWI &40; env table at 0x17A0):
 #   marker[194]=error handler readback after set, [198]=old handler returned

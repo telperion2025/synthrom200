@@ -458,6 +458,17 @@ int main(void)
     snprintf(det, sizeof det, "key=%c IRB=%" PRIx32, key, stb);
     check("kart-read-clears", key == 'A' && !(stb & IOC_IRB_KART_RX_FULL), det);
 
+    /* mouse buttons: synthetic IOC_MOUSE input register (R200-I01 subset).
+     * The host sets the button mask; the guest reads it; writes are ignored. */
+    ioc_mouse_set(&m.ioc, 0x05);
+    uint8_t mb = mem_rd8(&m.bus, 0x03200000u + IOC_MOUSE);
+    snprintf(det, sizeof det, "mouse=%x", mb);
+    check("ioc-mouse-buttons", mb == 0x05, det);
+    mem_wr8(&m.bus, 0x03200000u + IOC_MOUSE, 0xFF);   /* read-only input */
+    mb = mem_rd8(&m.bus, 0x03200000u + IOC_MOUSE);
+    snprintf(det, sizeof det, "mouse=%x after write", mb);
+    check("ioc-mouse-readonly", mb == 0x05, det);
+
     /* VIDC: program a small 4bpp mode and render a frame */
     mem_wr32(&m.bus, VIDC_BASE, (VIDC_REG_CONTROL << 24) | 8u);   /* bpp mode 2 (4bpp) */
     mem_wr32(&m.bus, VIDC_BASE, (0x00u << 24) | 0xF00u);           /* palette 0 = blue */

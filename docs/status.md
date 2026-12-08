@@ -14,9 +14,9 @@ Green output today:
 
 | Check | Result |
 | --- | --- |
-| `make test` (emu) | 191 assertions, 0 failed |
+| `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 45 passed, 0 failed |
+| `sh rom/acceptance.sh` | 46 passed, 0 failed |
 | `make verify-rom` | OK |
 | generated ROM sha256 | `ba17647c74cab1cecf7b18ba0f0ca22fdfe8826752a3a27656d4da821b2818af` |
 
@@ -71,6 +71,19 @@ programme.
 | Desktop | `R200-H01`–`H06` Wimp/Font/Sprite/BASIC/Filer/ColourTrans | **Not implemented** (documented stubs only) |
 | Desktop | `R200-H07` `*DESKTOP` | Minimal stub (sets desktop flag) |
 | Filing | `R200-F08` new-map, `F12` RAMFS, `F13` ResourceFS | Partial/Open |
+
+### I-series status
+
+| Item | State |
+| --- | --- |
+| `R200-I01` keyboard/mouse hardware | Keyboard model present (KART). Mouse: **synthetic `IOC_MOUSE` (0x08) button register** + `ioc_mouse_set()` host API, tested by `machine_test`, read by `D03` (`romboot --mouse N` proves the end-to-end path). Quadrature/pointer still not modelled. |
+| `R200-I02` FDC write/format | Write-sector implemented + tested; format-track deliberately discards for data-only images. |
+| `R200-I03` serial/podule/Econet | Deferred (not required for RCF). |
+| `R200-I04` Arculator capture | **Manual / not automated** — `make rcf` detects an Arculator binary but does not drive a visual boot or claim one. |
+| `R200-I05` trace parity | Blocked — needs the real ROM (not available here). |
+| `R200-I06` ROM layout/checksum/ID | Open — needs the A3000 ROM-image format reference; not fabricated here. |
+| `R200-I07` automated acceptance | **`make rcf`** (`scripts/rcf-acceptance.sh`): runs build + unit tests + rom tests + boot acceptance + verify-rom, then reports Arculator availability honestly. |
+| `R200-I08` deterministic regeneration | Done. |
 
 ### Correction to earlier claims
 

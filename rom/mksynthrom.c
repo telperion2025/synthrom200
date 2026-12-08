@@ -12703,8 +12703,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_osw_m_sact", 0x0A000000u, rom, &c, &pc);
     ra_branch(&ra, "i_osw_m_done", 0xEA000000u, rom, &c, &pc);
     uint32_t osw_m_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDR(3, 4, 0);           pc += 4;   /* buttons */
+    *c++ = A_MOV_IMM(5, 0x32);       pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 20);      pc += 4;   /* 0x03200000 IOC */
+    *c++ = A_LDRB(3, 5, 0x08);       pc += 4;   /* IOC_MOUSE buttons */
     *c++ = A_STR(3, 1, 4);           pc += 4;
+    *c++ = A_STR(3, 4, 0);           pc += 4;   /* mirror into state */
     *c++ = A_LDR(3, 4, 4);           pc += 4;   /* x */
     *c++ = A_STR(3, 1, 8);           pc += 4;
     *c++ = A_LDR(3, 4, 8);           pc += 4;   /* y */
