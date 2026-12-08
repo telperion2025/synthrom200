@@ -80,8 +80,8 @@ programme.
 | `R200-I02` FDC write/format | Write-sector implemented + tested; format-track deliberately discards for data-only images. |
 | `R200-I03` serial/podule/Econet | Deferred (not required for RCF). |
 | `R200-I04` Arculator capture | **Manual / not automated** — `make rcf` detects an Arculator binary but does not drive a visual boot or claim one. |
-| `R200-I05` trace parity | Blocked — needs the real ROM (not available here). |
-| `R200-I06` ROM layout/checksum/ID | Open — needs the A3000 ROM-image format reference; not fabricated here. |
+| `R200-I05` behavioural oracle | **Done (behavioural)** via `make oracle` / `docs/oracle-validation.md`: the real ROM200 (local, uncommitted oracle) boots to the documented idle `pc=0x0381d980` then derails to USR at ~15.5M (issue #3); the synthetic ROM stays in SVC idle. No byte/trace equivalence claimed. |
+| `R200-I06` ROM layout/ID | **Aligned**: reset vector `0xEAE03535` and code origin (`0xD4DC`) match the real ROM; `OS_ReadSysInfo 9` now reports `RISC OS 2.00` / `05 Oct 1988`. No global checksum field exists (verified against the oracle; sums non-zero) and none is invented. |
 | `R200-I07` automated acceptance | **`make rcf`** (`scripts/rcf-acceptance.sh`): runs build + unit tests + rom tests + boot acceptance + verify-rom, then reports Arculator availability honestly. |
 | `R200-I08` deterministic regeneration | Done. |
 

@@ -12,7 +12,7 @@ CC      ?= cc
 CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
 SUBDIRS  = emu
 
-.PHONY: all test bench rom rom-test acceptance verify-rom check rcf host-x11 clean $(SUBDIRS)
+.PHONY: all test bench rom rom-test acceptance verify-rom check rcf oracle host-x11 clean $(SUBDIRS)
 
 all: $(SUBDIRS)
 
@@ -41,6 +41,11 @@ check:
 # RCF acceptance driver (R200-I07): deterministic checks + Arculator probe.
 rcf:
 	sh scripts/rcf-acceptance.sh
+
+# Behavioural comparison against a local real-ROM oracle (R200-I05).
+# Needs a ROM at specroms-devuseonly/ROM200 (or ORACLE=path); not part of check.
+oracle:
+	sh scripts/oracle-check.sh
 
 test:
 	$(MAKE) -C emu CC="$(CC)" CFLAGS="$(CFLAGS)" test

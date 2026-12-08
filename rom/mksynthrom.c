@@ -13360,10 +13360,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         static const char basenum[] = "2_1010";
         for (unsigned i = 0; i < sizeof basenum; i++) rb[R2_BASESTR_OFF + i] = (uint8_t)basenum[i];
         {
-            static const char si0[] = "RISC OS 3.10";
-            static const char si1[] = "3.10";
-            static const char si2[] = "01 Dec 2026";
-            static const char si6[] = "RISC OS 3.10 (synthetic)";
+            static const char si0[] = "RISC OS 2.00";
+            static const char si1[] = "2.00";
+            static const char si2[] = "05 Oct 1988";
+            static const char si6[] = "RISC OS 2.00 (synthetic)";
             static const char si7[] = "Acorn Archimedes A3000";
             unsigned o = R2_SYSINFO_STR_OFF;
             const char *ss[8] = { si0, si1, si2, 0, 0, 0, si6, si7 };
