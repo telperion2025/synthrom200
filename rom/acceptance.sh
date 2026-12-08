@@ -20,13 +20,15 @@ if [ ! -f "$rom" ]; then
 fi
 
 failed=0
+passed=0
 check() { # name condition...
     name=$1; shift
     if "$@"; then
         echo "  ok $name"
+        passed=$((passed+1))
     else
         echo "  FAIL $name"
-        failed=1
+        failed=$((failed+1))
     fi
 }
 
@@ -111,6 +113,12 @@ check "A05 OS_AddToVector bumps chain count" sh -c "printf '%s\n' \"$markers\" |
 check "B02 OS_Word 1 write + OS_Word 0 readback VDU var" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[188\]=00000400'"
 check "B02 OS_Word 11 read palette entry" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[18c\]=0c0b0a05'"
 check "B02 OS_Word 12 write palette entry" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[190\]=00000cba'"
+#   D03: OS_Word 21 mouse driver (set position 100,50; read state/active).
+check "D03 OS_Word 21 set/read x"      sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1c0\]=00000064'"
+check "D03 OS_Word 21 set/read y"      sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1c4\]=00000032'"
+check "D03 OS_Word 21 read buttons"    sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1c8\]=00000000'"
+check "D03 OS_Word 21 read active"     sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1cc\]=00000001'"
+check "D03 OS_Word 21 set active"      sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1d0\]=00000000'"
 
 # Backlog probe A06 (OS_ChangeEnvironment, SWI &40; env table at 0x17A0):
 #   marker[194]=error handler readback after set, [198]=old handler returned
@@ -141,8 +149,8 @@ outesc=$(./emu/tools/sophie "$rom" 1500 --keys "$(printf '\\033a\\n')" --keys-at
 check "E04 escape aborts prompt line (stable SVC)" sh -c "printf '%s\n' \"$outesc\" | grep -q 'mode=3' && printf '%s\n' \"$outesc\" | grep -q 'pc=0381'"
 
 if [ "$failed" -eq 0 ]; then
-    echo "boot-acceptance: 40 passed, 0 failed"
+    echo "boot-acceptance: $passed passed, 0 failed"
 else
-    echo "boot-acceptance: FAILED"
+    echo "boot-acceptance: $passed passed, $failed failed"
 fi
 exit "$failed"

@@ -722,6 +722,7 @@ static void check_layout(void)
         { "input probe",     0x1700u, 0x40u },
         { "variables",       0x1980u, 0x60u },
         { "error block",     0x1A00u, 0x40u },
+        { "mouse state",     0x1A80u, 0x20u },
         { "ADFS handle state",0x1440u, 0x40u },
         { "ADFS scratch",    0x5C0u, 0x40u },
         { "ADFS test bytes", 0x600u, 0x40u },
@@ -1308,6 +1309,19 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SUBS_IMM(1, 1, 1);      pc += 4;
     *c++ = A_BNE(pc, pal_init_loop); pc += 4;
 
+    /* D03: initialise the mouse state block at 0x1A80.
+     * +0 buttons, +4 x, +8 y, +12 active.  The driver maintains position
+     * and buttons here; hardware quadrature (R200-I01) is not modelled. */
+    *c++ = A_MOV_IMM(4, 0x1A);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;   /* 0x1A00 */
+    *c++ = A_ADD_IMM(4, 4, 0x80);    pc += 4;   /* 0x1A80 */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_STR(0, 4, 0);           pc += 4;   /* buttons = 0 */
+    *c++ = A_STR(0, 4, 4);           pc += 4;   /* x = 0 */
+    *c++ = A_STR(0, 4, 8);           pc += 4;   /* y = 0 */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_STR(0, 4, 12);          pc += 4;   /* active = 1 */
+
     /* Seed a 256-byte CMOS RAM file with the *Configure defaults; the clock
      * registers mirror the seeded date so a raw read is self-consistent. */
     *c++ = A_MOV_IMM(4, 0xD0);      pc += 4;
@@ -1704,6 +1718,56 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SWI(7);                pc += 4;   /* OS_Word 0 read VDU var */
     *c++ = A_LDR(0, 6, 4);           pc += 4;
     *c++ = A_STR(0, 4, 0x88);       pc += 4;   /* marker[0x188] = 00000400 */
+
+    /* D03: OS_Word 21 mouse.  Set position (100,50), read it back, and read
+     * the active flag; results at markers 0x1C0/0x1C4/0x1C8/0x1CC. */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;   /* sub-reason 1: set position */
+    *c++ = A_STRB(0, 6, 0);          pc += 4;
+    *c++ = A_MOV_IMM(0, 100);        pc += 4;
+    *c++ = A_STR(0, 6, 8);           pc += 4;   /* x = 100 */
+    *c++ = A_MOV_IMM(0, 50);         pc += 4;
+    *c++ = A_STR(0, 6, 12);          pc += 4;   /* y = 50 */
+    *c++ = A_MOV_IMM(0, 21);         pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                 pc += 4;   /* OS_Word 21 set position */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;   /* sub-reason 0: read state */
+    *c++ = A_STRB(0, 6, 0);          pc += 4;
+    *c++ = A_MOV_IMM(0, 21);         pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                 pc += 4;   /* OS_Word 21 read state */
+    *c++ = A_LDR(0, 6, 8);           pc += 4;   /* x */
+    *c++ = A_STR(0, 4, 0xC0);       pc += 4;   /* marker[0x1C0] = 100 */
+    *c++ = A_LDR(0, 6, 12);          pc += 4;   /* y */
+    *c++ = A_STR(0, 4, 0xC4);       pc += 4;   /* marker[0x1C4] = 50 */
+    *c++ = A_LDR(0, 6, 4);           pc += 4;   /* buttons */
+    *c++ = A_STR(0, 4, 0xC8);       pc += 4;   /* marker[0x1C8] = 0 */
+    *c++ = A_MOV_IMM(0, 6);          pc += 4;   /* sub-reason 6: read active */
+    *c++ = A_STRB(0, 6, 0);          pc += 4;
+    *c++ = A_MOV_IMM(0, 21);         pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                 pc += 4;   /* OS_Word 21 read active */
+    *c++ = A_LDR(0, 6, 4);           pc += 4;   /* active */
+    *c++ = A_STR(0, 4, 0xCC);       pc += 4;   /* marker[0x1CC] = 1 */
+    /* Set active = 0 (sub-reason 7), read it back (sub-reason 6). */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_STR(0, 6, 4);           pc += 4;   /* new active = 0 */
+    *c++ = A_MOV_IMM(0, 7);          pc += 4;   /* sub-reason 7: set active */
+    *c++ = A_STRB(0, 6, 0);          pc += 4;
+    *c++ = A_MOV_IMM(0, 21);         pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 6);          pc += 4;   /* sub-reason 6: read active */
+    *c++ = A_STRB(0, 6, 0);          pc += 4;
+    *c++ = A_MOV_IMM(0, 21);         pc += 4;
+    *c++ = A_MOV_REG(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                 pc += 4;
+    *c++ = A_LDR(0, 6, 4);           pc += 4;   /* active */
+    *c++ = A_STR(0, 4, 0xD0);        pc += 4;   /* marker[0x1D0] = 0 */
 
     /* A06: OS_ChangeEnvironment (SWI &40).  Init the memory-limit default
      * (env slot 0 at 0x17A0) to 0x400000, then set/read the error handler
@@ -12526,6 +12590,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_osw_rt", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 15);         pc += 4;
     ra_branch(&ra, "i_osw_wt", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 21);         pc += 4;
+    ra_branch(&ra, "i_osw_mouse", 0x0A000000u, rom, &c, &pc);
     ra_branch(&ra, "i_osw_done0", 0xEA000000u, rom, &c, &pc);
     uint32_t osw_zero_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDR(2, 1, 0);           pc += 4;
@@ -12614,6 +12680,50 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_REG(5, 5, 2);       pc += 4;
     *c++ = A_STRB(3, 5, 0);          pc += 4;   /* map[logical] = physical */
     ra_branch(&ra, "i_osw_wp_done", 0xEA000000u, rom, &c, &pc);
+    /* OS_Word 21: mouse driver (R200-D03).  Block: +0 = sub-reason (byte).
+     *   0 read state  -> +4 buttons, +8 x, +12 y (words)
+     *   1 set position <- +8 x, +12 y
+     *   6 read active -> +4
+     *   7 set active  <- +4
+     * State lives at logical 0x1A80 (buttons/x/y/active words).  Hardware
+     * quadrature and pointer shape/bounding box (R200-I01/I04) are not
+     * modelled; this is the documented synthetic subset. */
+    uint32_t osw_mouse_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDRB(2, 1, 0);          pc += 4;   /* sub-reason */
+    *c++ = A_MOV_IMM(4, 0x1A);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;   /* 0x1A00 */
+    *c++ = A_ADD_IMM(4, 4, 0x80);    pc += 4;   /* 0x1A80 state base */
+    *c++ = A_CMP_IMM(2, 0);          pc += 4;
+    ra_branch(&ra, "i_osw_m_read", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(2, 1);          pc += 4;
+    ra_branch(&ra, "i_osw_m_set", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(2, 6);          pc += 4;
+    ra_branch(&ra, "i_osw_m_act", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(2, 7);          pc += 4;
+    ra_branch(&ra, "i_osw_m_sact", 0x0A000000u, rom, &c, &pc);
+    ra_branch(&ra, "i_osw_m_done", 0xEA000000u, rom, &c, &pc);
+    uint32_t osw_m_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(3, 4, 0);           pc += 4;   /* buttons */
+    *c++ = A_STR(3, 1, 4);           pc += 4;
+    *c++ = A_LDR(3, 4, 4);           pc += 4;   /* x */
+    *c++ = A_STR(3, 1, 8);           pc += 4;
+    *c++ = A_LDR(3, 4, 8);           pc += 4;   /* y */
+    *c++ = A_STR(3, 1, 12);          pc += 4;
+    ra_branch(&ra, "i_osw_m_read_done", 0xEA000000u, rom, &c, &pc);
+    uint32_t osw_m_set_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(3, 1, 8);           pc += 4;   /* x */
+    *c++ = A_STR(3, 4, 4);           pc += 4;
+    *c++ = A_LDR(3, 1, 12);          pc += 4;   /* y */
+    *c++ = A_STR(3, 4, 8);           pc += 4;
+    ra_branch(&ra, "i_osw_m_set_done", 0xEA000000u, rom, &c, &pc);
+    uint32_t osw_m_act_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(3, 4, 12);          pc += 4;   /* active */
+    *c++ = A_STR(3, 1, 4);           pc += 4;
+    ra_branch(&ra, "i_osw_m_act_done", 0xEA000000u, rom, &c, &pc);
+    uint32_t osw_m_sact_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(3, 1, 4);           pc += 4;   /* active */
+    *c++ = A_STR(3, 4, 12);          pc += 4;
+    ra_branch(&ra, "i_osw_m_sact_done", 0xEA000000u, rom, &c, &pc);
     uint32_t osw_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_branch(&ra, "i_osw_exit", 0xEA000000u, rom, &c, &pc);
     ra_patch_val(&ra, "i_osw_zero", osw_zero_pc);
@@ -12629,6 +12739,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_osw_rt_done", osw_done_pc);
     ra_patch_val(&ra, "i_osw_wt_done", osw_done_pc);
     ra_patch_val(&ra, "i_osw_done0", osw_done_pc);
+    ra_patch_val(&ra, "i_osw_mouse", osw_mouse_pc);
+    ra_patch_val(&ra, "i_osw_m_read", osw_m_read_pc);
+    ra_patch_val(&ra, "i_osw_m_set", osw_m_set_pc);
+    ra_patch_val(&ra, "i_osw_m_act", osw_m_act_pc);
+    ra_patch_val(&ra, "i_osw_m_sact", osw_m_sact_pc);
+    ra_patch_val(&ra, "i_osw_m_done", osw_done_pc);
+    ra_patch_val(&ra, "i_osw_m_read_done", osw_done_pc);
+    ra_patch_val(&ra, "i_osw_m_set_done", osw_done_pc);
+    ra_patch_val(&ra, "i_osw_m_act_done", osw_done_pc);
+    ra_patch_val(&ra, "i_osw_m_sact_done", osw_done_pc);
 
     /* OS_ReadVduVariables: R0 = list of variables (-1 terminated), R1 = out. */
     uint32_t readvdu_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;

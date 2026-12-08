@@ -16,7 +16,7 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 191 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 40 passed, 0 failed |
+| `sh rom/acceptance.sh` | 45 passed, 0 failed |
 | `make verify-rom` | OK |
 | generated ROM sha256 | `ba17647c74cab1cecf7b18ba0f0ca22fdfe8826752a3a27656d4da821b2818af` |
 
@@ -65,7 +65,7 @@ programme.
 | Area | Item | State |
 | --- | --- | --- |
 | Filing | `R200-I02` FDC write/format model | Write-sector **implemented and tested** (`emu/mach/fdc.c`, `fdc_test` write-sector case); format-track deliberately streams/discards for data-only images. The vendored backlog marks this Open — that is stale. |
-| Input | `R200-D03` mouse driver (`OS_Word 21`) | **Open** |
+| Input | `R200-D03` mouse driver (`OS_Word 21`) | **Implemented (subset)** — get/set position, read buttons, get/set active at 0x1A80; quadrature/pointer shape not modelled (R200-I01/I04). 5 acceptance checks. |
 | Input | `R200-D05` full input IRQs/event dispatch | Partial |
 | Hardware | `R200-I04`/`I07` Arculator capture + acceptance | **Open** |
 | Desktop | `R200-H01`–`H06` Wimp/Font/Sprite/BASIC/Filer/ColourTrans | **Not implemented** (documented stubs only) |
