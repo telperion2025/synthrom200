@@ -6,8 +6,11 @@ oracle. The real image is **not** in this repository and must never be
 committed (see `NOTICE`); it lives under `specroms-devuseonly/` (gitignored) or
 anywhere outside the tree.
 
-Run it yourself with `make oracle` (or `scripts/oracle-check.sh`). This is not
-part of `make check` and does not affect the deterministic suite.
+Run it yourself with `make oracle` (or `scripts/oracle-check.sh`). It asserts
+image **size** and **reset vector** equality against the oracle (R200-I06) and
+prints the PC/mode at 2M/20M/80M cycles; it exits non-zero on a layout
+mismatch. This is not part of `make check` and does not affect the
+deterministic suite.
 
 ## Oracle under test
 
