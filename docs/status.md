@@ -1,0 +1,93 @@
+# Project status (verified 2026-12-08)
+
+This file records what is **actually verified in this repository**, so a
+successor does not have to infer it from the vendored backlog (which is
+imported from SOPHIE and mixes that project's test counts with this one).
+
+## How to verify
+
+```sh
+make check      # build + unit tests + rom unit tests + boot acceptance + ROM hash
+```
+
+Green output today:
+
+| Check | Result |
+| --- | --- |
+| `make test` (emu) | 191 assertions, 0 failed |
+| `make -C rom test` (`asm_test`) | all passed |
+| `sh rom/acceptance.sh` | 40 passed, 0 failed |
+| `make verify-rom` | OK |
+| generated ROM sha256 | `ba17647c74cab1cecf7b18ba0f0ca22fdfe8826752a3a27656d4da821b2818af` |
+
+The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
+host 11, fdc 33, edge 31, cmos 14.
+
+## What the ROM does at runtime
+
+Validated by `rom/acceptance.sh` using the **vendored SOPHIE headless
+runner** (`emu/tools/romboot`, `emu/tools/sophie`):
+
+- completes POST and memory setup with zero data aborts;
+- reaches a stable SVC-mode idle loop and stays there for 150M cycles;
+- prints a boot banner and a Supervisor `*` prompt on screen;
+- echoes keyboard input and runs CLI commands.
+
+**Not** validated on Arculator `synth200` (not available in the build
+environment). Arculator boot is `R200-I04`/`R200-I07`, still open.
+
+## Recent change: symbolic two-pass assembler
+
+The generator (`rom/mksynthrom.c`) hand-encodes ARM words. Historically every
+forward branch and PC-relative literal was resolved by capturing a word index
+and patching `rom[i_x]` later; inserting one instruction silently invalidated
+every later index. That fragility is why incremental edits kept breaking boot.
+
+- `rom/asm.h` adds named labels and a deferred fixup list (branch / LDR / ADD
+  literal), resolved in one pass by `ra_resolve()` at the end of the builder.
+  It reuses the existing encoders, so migrated sites are byte-identical.
+- `rom/asm_test.c` unit-tests the layer; run by `make -C rom test` and
+  `make check`.
+- Manual `rom[i_x]` patch sites were reduced from **954 to 37**, and
+  `int i_x = (int)(c - rom)` captures from **644 to 97**, with the ROM hash
+  unchanged after every step.
+
+The remaining ~37 sites are uncaptured placeholders, aliased indices,
+`rom[i_x + 1]` compounds, raw data-word writes, and one helper-scope case. They
+are low value to migrate and are left deliberately.
+
+## What is genuinely open
+
+The repository is **not** a finished ROM200 replacement. The near-term target
+is RCF (boots on an A3000 to a working console); RDF (desktop) is a much larger
+programme.
+
+| Area | Item | State |
+| --- | --- | --- |
+| Filing | `R200-I02` FDC write/format model | **Open** — RF3 writable-filing depends on it |
+| Input | `R200-D03` mouse driver (`OS_Word 21`) | **Open** |
+| Input | `R200-D05` full input IRQs/event dispatch | Partial |
+| Hardware | `R200-I04`/`I07` Arculator capture + acceptance | **Open** |
+| Desktop | `R200-H01`–`H06` Wimp/Font/Sprite/BASIC/Filer/ColourTrans | **Not implemented** (documented stubs only) |
+| Desktop | `R200-H07` `*DESKTOP` | Minimal stub (sets desktop flag) |
+| Filing | `R200-F08` new-map, `F12` RAMFS, `F13` ResourceFS | Partial/Open |
+
+### Correction to earlier claims
+
+A previous session reported RF3/RF4/RF6 "complete" and H01–H06 "added". That is
+not accurate for this repository:
+
+- **H01–H06 do not exist** in `rom/mksynthrom.c`; only the pre-existing H07
+  `*DESKTOP` stub is present.
+- **RF3** requires `I02` (FDC write/format), which is open.
+- **RF5** (Arculator) and **RF6** (desktop) are open.
+- RF0–RF2 are substantially real and covered by the acceptance test.
+
+## Documentation caveat
+
+`docs/rom200-gap-backlog.md` and `docs/rom-reconstruction-roadmap.md` are
+vendored from SOPHIE. Their change-log entries citing "`synthrom` 385/432
+passed" refer to SOPHIE's `emu/tests/synthrom_test.c`, which is **not present
+in this repository**. In this repository `make test` is 191 assertions plus the
+`asm_test` unit tests. Treat the backlog as a milestone tracker, not as this
+repo's test log.
