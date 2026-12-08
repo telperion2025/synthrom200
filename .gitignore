@@ -1,5 +1,9 @@
 # runtime ROM images (never committed - see rom/README.md, NOTICE)
 roms/
+# local, dev-use-only spec ROMs (e.g. a real RISC OS 2.00 image for trace
+# comparison as a runtime oracle). Never committed; see NOTICE clean-room
+# boundary. Do not copy bytes from these into rom/mksynthrom.c.
+specroms-devuseonly/
 
 # build artifacts
 *.o
