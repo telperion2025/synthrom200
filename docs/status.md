@@ -64,7 +64,7 @@ programme.
 
 | Area | Item | State |
 | --- | --- | --- |
-| Filing | `R200-I02` FDC write/format model | **Open** — RF3 writable-filing depends on it |
+| Filing | `R200-I02` FDC write/format model | Write-sector **implemented and tested** (`emu/mach/fdc.c`, `fdc_test` write-sector case); format-track deliberately streams/discards for data-only images. The vendored backlog marks this Open — that is stale. |
 | Input | `R200-D03` mouse driver (`OS_Word 21`) | **Open** |
 | Input | `R200-D05` full input IRQs/event dispatch | Partial |
 | Hardware | `R200-I04`/`I07` Arculator capture + acceptance | **Open** |
@@ -79,7 +79,10 @@ not accurate for this repository:
 
 - **H01–H06 do not exist** in `rom/mksynthrom.c`; only the pre-existing H07
   `*DESKTOP` stub is present.
-- **RF3** requires `I02` (FDC write/format), which is open.
+- **RF3** writable filing is closer than stated: the FDC write-sector path
+  exists and is tested (`fdc_test`); what remains is end-to-end ADFS write
+  verification, and format-track is a deliberate limitation for data-only
+  images.
 - **RF5** (Arculator) and **RF6** (desktop) are open.
 - RF0–RF2 are substantially real and covered by the acceptance test.
 
