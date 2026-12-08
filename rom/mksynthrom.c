@@ -896,15 +896,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * to physical page p+1.
      */
     *c++ = A_MOV_IMM(0, 0x02000000u); pc += 4;      /* r0 = physical DRAM base */
-    int i_marker = (int)(c - rom); *c++ = A_LDR(2, 15, 0); pc += 4; /* patch: marker */
-    int i_guard  = (int)(c - rom); *c++ = A_LDR(8, 15, 0); pc += 4; /* patch: guard */
-    int i_sizes  = (int)(c - rom); *c++ = A_ADD_IMM(6, 15, 0); pc += 4; /* patch: sizes */
+    ra_ldr(&ra, "marker", 2, 15, rom, &c, &pc);        /* literal: marker */
+    ra_ldr(&ra, "guard_lit", 8, 15, rom, &c, &pc);     /* literal: guard */
+    ra_add_lit(&ra, "sizes_lit", 6, 15, rom, &c, &pc); /* literal: sizes */
     *c++ = A_MOV_IMM(4, 0x00080000u); pc += 4;      /* r4 = detected size, min 512K */
 
-    uint32_t probe_loop = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    uint32_t probe_loop = ra_label(&ra, "probe_loop", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_LDR_POST(5, 6, 4); pc += 4;            /* r5 = candidate size */
     *c++ = A_CMN_IMM(5, 1); pc += 4;                /* terminator? */
-    int i_probe_done = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    ra_branch(&ra, "probe_done_br", 0x0A000000u, rom, &c, &pc);
     *c++ = A_LSR_IMM(9, 5, 1); pc += 4;             /* r9 = candidate / 2 */
     *c++ = A_SUB_IMM(9, 9, 4); pc += 4;
     *c++ = A_ADD_REG(9, 9, 0); pc += 4;             /* guard = base + size/2 - 4 */
@@ -914,18 +914,18 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(2, 1, 0); pc += 4;                 /* write marker */
     *c++ = A_LDR(3, 1, 0); pc += 4;                 /* read marker back */
     *c++ = A_CMP_R(3, 2); pc += 4;
-    int i_probe_fail = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    ra_branch(&ra, "probe_fail_br", 0x1A000000u, rom, &c, &pc);
     *c++ = A_LDR(3, 9, 0); pc += 4;                 /* read guard back */
     *c++ = A_CMP_R(3, 8); pc += 4;
-    int i_guard_fail = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    ra_branch(&ra, "guard_fail_br", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_REG(4, 5); pc += 4;                /* success: r4 = candidate size */
-    uint32_t probe_fail = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4; /* the loop-back branch */
-    int i_probe_next = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
-    rom[i_probe_fail] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_probe_fail * 4, probe_fail);
-    rom[i_guard_fail] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_guard_fail * 4, probe_fail);
-    rom[i_probe_next] = A_B(ROM_BASE_ADDR + (uint32_t)i_probe_next * 4, probe_loop);
-    uint32_t probe_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    rom[i_probe_done] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_probe_done * 4, probe_done);
+    uint32_t probe_fail = ra_label(&ra, "probe_fail", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_branch(&ra, "probe_next_br", 0xEA000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "probe_fail_br", "probe_fail");
+    ra_patch_sym(&ra, "guard_fail_br", "probe_fail");
+    ra_patch_sym(&ra, "probe_next_br", "probe_loop");
+    uint32_t probe_done = ra_label(&ra, "probe_done", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_sym(&ra, "probe_done_br", "probe_done");
 
     /* Program CAM words for detected_size / 32K pages, minus the one physical
      * page we deliberately leave unused (physical page 0 keeps the ROM window
@@ -933,19 +933,19 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(5, 4); pc += 4;                /* r5 = detected size */
     *c++ = A_LSR_IMM(5, 5, 15); pc += 4;            /* r5 = physical pages */
     *c++ = A_SUBS_IMM(5, 5, 1); pc += 4;            /* r5 = usable logical pages */
-    int i_cam_ptr = (int)(c - rom); *c++ = A_ADD_IMM(6, 15, 0); pc += 4; /* patch: CAM table */
+    ra_add_lit(&ra, "cam_ptr_lit", 6, 15, rom, &c, &pc); /* literal: CAM table */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20); pc += 4;            /* r7 = ROM/CAM window */
     *c++ = A_CMP_IMM(5, 0); pc += 4;
-    int i_cam_done = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    ra_branch(&ra, "cam_done_br", 0x0A000000u, rom, &c, &pc);
     uint32_t cam_loop = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDR_POST(0, 6, 4); pc += 4;   /* r0 = encoded CAM word */
     *c++ = A_ORR_REG(0, 0, 7); pc += 4;    /* address = 0x03800000 | word */
     *c++ = A_STR(0, 0, 0); pc += 4;        /* CAM write (data bus ignored) */
     *c++ = A_SUBS_IMM(5, 5, 1); pc += 4;
     *c++ = A_BNE(pc, cam_loop); pc += 4;
-    uint32_t cam_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    rom[i_cam_done] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cam_done * 4, cam_done);
+    uint32_t cam_done = ra_label(&ra, "cam_done", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_sym(&ra, "cam_done_br", "cam_done");
 
     /* Zero all CAM-mapped RAM through the new logical mapping. */
     *c++ = A_MOV_IMM(0, 0); pc += 4;
@@ -965,30 +965,30 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(4, 7, 0); pc += 4;
 
     /* Stage 1 complete: continue to Stage 2 (branch patched below). */
-    int i_stage2_branch = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
+    ra_branch(&ra, "stage2_br", 0xEA000000u, rom, &c, &pc);
 
     /* Literal pools emitted after all Stage 1 code. */
-    uint32_t marker_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    uint32_t marker_pc = ra_label(&ra, "marker_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = 0x5a5aa55au; pc += 4;
-    uint32_t guard_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    uint32_t guard_pc = ra_label(&ra, "guard_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = 0xa55a5aa5u; pc += 4;
-    uint32_t sizes_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    uint32_t sizes_pc = ra_label(&ra, "sizes_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     static const uint32_t r2_sizes[] = {
         0x00080000u, 0x00100000u, 0x00200000u, 0x00400000u, 0x00800000u, 0xffffffffu
     };
     for (unsigned i = 0; i < sizeof r2_sizes / sizeof r2_sizes[0]; i++) {
         *c++ = r2_sizes[i]; pc += 4;
     }
-    uint32_t cam_table_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    uint32_t cam_table_pc = ra_label(&ra, "cam_table_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     for (uint32_t p = 0; p < 256; p++) {
         *c++ = r2_cam_word(p, p + 1); pc += 4;
     }
     *c++ = 0xffffffffu; pc += 4;
 
-    rom[i_marker] = A_LDR(2, 15, marker_pc - (ROM_BASE_ADDR + (uint32_t)i_marker * 4 + 8));
-    rom[i_guard]  = A_LDR(8, 15, guard_pc - (ROM_BASE_ADDR + (uint32_t)i_guard * 4 + 8));
-    rom[i_sizes]  = A_ADD_IMM(6, 15, sizes_pc - (ROM_BASE_ADDR + (uint32_t)i_sizes * 4 + 8));
-    rom[i_cam_ptr] = A_ADD_IMM(6, 15, cam_table_pc - (ROM_BASE_ADDR + (uint32_t)i_cam_ptr * 4 + 8));
+    ra_patch_sym(&ra, "marker", "marker_pc");
+    ra_patch_sym(&ra, "guard_lit", "guard_pc");
+    ra_patch_sym(&ra, "sizes_lit", "sizes_pc");
+    ra_patch_sym(&ra, "cam_ptr_lit", "cam_table_pc");
 
     /* ---------------- Stage 2: kernel-init side effects ----------------
      * Clean-room reimplementation of the observable hardware effects from
@@ -997,8 +997,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * zeroing pass.  We reproduce the side effects with safe logical
      * addresses that are guaranteed mapped by our Stage 1 CAM table.
      */
-    uint32_t stage2_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    rom[i_stage2_branch] = A_B(ROM_BASE_ADDR + (uint32_t)i_stage2_branch * 4, stage2_pc);
+    uint32_t stage2_pc = ra_label(&ra, "stage2_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_sym(&ra, "stage2_br", "stage2_pc");
     pc = stage2_pc;   /* CAM table words were emitted without advancing pc */
 
     /* IOC setup: monitor type / control registers. */
