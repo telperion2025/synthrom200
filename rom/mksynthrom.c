@@ -834,7 +834,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t pc = ROM_BASE_ADDR + R2_CODE_OFF;
 
     /* -- MEMC control: load literal, write to MEMC register space -- */
-    int i_memc = (int)(c - rom); *c++ = A_LDR(0, 15, 0); pc += 4;  /* patched below */
+    ra_ldr(&ra, "memc_lit", 0, 15, rom, &c, &pc);  /* patched below */
     *c++ = A_STR(0, 0, 0); pc += 4;                                 /* str r0,[r0] */
 
     /* -- VIDC: program registers from pool until terminator -- */
@@ -861,7 +861,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(0, 1, 0x38); pc += 4;                             /* FIQ_REQ ack */
     *c++ = A_MOV_IMM(0, 0x80); pc += 4;
     *c++ = A_STRB(0, 1, 0x28); pc += 4;                             /* IRQ_MASK_B */
-    int i_timer = (int)(c - rom); *c++ = A_LDR(0, 15, 0); pc += 4; /* timer latch */
+    ra_ldr(&ra, "timer_lit", 0, 15, rom, &c, &pc); /* timer latch */
     *c++ = A_STRB(0, 1, 0x40); pc += 4;                             /* T0 latch lo */
     *c++ = A_LSR_IMM(0, 0, 8); pc += 4;
     *c++ = A_STRB(0, 1, 0x44); pc += 4;                             /* T0 latch hi */
@@ -878,8 +878,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t lit_timer = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4; *c++ = R2_TIMER_LATCH; pc += 4;
 
     /* Patch PC-relative loads now that literal addresses are known. */
-    rom[i_memc]  = A_LDR(0, 15, lit_memc  - (ROM_BASE_ADDR + (uint32_t)i_memc  * 4 + 8));
-    rom[i_timer] = A_LDR(0, 15, lit_timer - (ROM_BASE_ADDR + (uint32_t)i_timer * 4 + 8));
+    ra_patch_val(&ra, "memc_lit", lit_memc);
+    ra_patch_val(&ra, "timer_lit", lit_timer);
 
     /* ---------------- Stage 1: RAM detection + CAM + clear (Stage 4) ----------------
      * Clean-room memory setup.  The real ROM200 probes RAM with IOC timers; we
@@ -1039,7 +1039,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BNE(pc, s2_vec_loop); pc += 4;
 
     /* Write the MEMC control word to the zero-page system variable at 0x114. */
-    int i_s2_memc_lit = (int)(c - rom); *c++ = A_LDR(2, 15, 0); pc += 4; /* patched */
+    ra_ldr(&ra, "s2_memc_lit", 2, 15, rom, &c, &pc); /* patched */
     *c++ = A_STR(2, 1, 0x114); pc += 4;
     *c++ = A_MOV_IMM(2, 0); pc += 4;
     *c++ = A_STR(2, 1, 0x110); pc += 4;
@@ -1064,7 +1064,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* Literal pool for Stage 2. */
     uint32_t s2_lit_memc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4; *c++ = R2_MEMC_CTRL; pc += 4;
-    rom[i_s2_memc_lit] = A_LDR(2, 15, s2_lit_memc - (ROM_BASE_ADDR + (uint32_t)i_s2_memc_lit * 4 + 8));
+    ra_patch_val(&ra, "s2_memc_lit", s2_lit_memc);
 
     /* ---------------- Stage 3: real-mode/minimal kernel stub ----------------
      * Reproduces the next shape of ROM200 boot: switch to physical ROM
@@ -1079,7 +1079,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* MEMC control: keep the boot ROM window mapped while we set up pointers.
      * We deliberately leave OS mode enabled here; disabling it would unmap
      * 0x03800000 and break instruction fetch in some emulators. */
-    int i_s3_memc_lit = (int)(c - rom); *c++ = A_LDR(0, 15, 0); pc += 4;
+    ra_ldr(&ra, "s3_memc_lit", 0, 15, rom, &c, &pc);
     *c++ = A_STR(0, 0, 0); pc += 4;
 
     /* Zero the physical low-RAM header via physical address 0x02000000. */
@@ -1099,7 +1099,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* IOC timer wait: latch T1 = 0x4e20, start it, poll status until expired. */
     *c++ = A_MOV_IMM(12, R2_IOC_BASE); pc += 4;
-    int i_s3_timer = (int)(c - rom); *c++ = A_LDR(2, 15, 0); pc += 4;
+    ra_ldr(&ra, "s3_timer_lit", 2, 15, rom, &c, &pc);
     *c++ = A_STRB(2, 12, 0x50); pc += 4;
     *c++ = A_LSR_IMM(2, 2, 8); pc += 4;
     *c++ = A_STRB(2, 12, 0x54); pc += 4;
@@ -1119,8 +1119,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = R2_MEMC_CTRL; pc += 4;  /* keep ROM window mapped (OS mode set) */
     uint32_t s3_lit_timer = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = R2_TIMER_LATCH; pc += 4;
-    rom[i_s3_memc_lit] = A_LDR(0, 15, s3_lit_memc - (ROM_BASE_ADDR + (uint32_t)i_s3_memc_lit * 4 + 8));
-    rom[i_s3_timer] = A_LDR(2, 15, s3_lit_timer - (ROM_BASE_ADDR + (uint32_t)i_s3_timer * 4 + 8));
+    ra_patch_val(&ra, "s3_memc_lit", s3_lit_memc);
+    ra_patch_val(&ra, "s3_timer_lit", s3_lit_timer);
 
     /* ---------------- Stage 5: vectors, first SWI and first IRQ ----------------
      * Clean-room forward motion from the kernel-init stub: install minimal
