@@ -1953,7 +1953,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_sym(&ra, "sup_cr", "sup_echo");
     ra_patch_sym(&ra, "sup_esc", "sup_esc_pc");
     ra_patch_sym(&ra, "sup_desk", "sup_desk_pc");
-    ra_resolve(&ra, rom);
 
     /* R200-A02: the zero-page KERN marker/vectors (0x300/0x304/0x308)
      * and the KERN workspace block at 0x1F10 are published by the
