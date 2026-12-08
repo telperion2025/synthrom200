@@ -2082,7 +2082,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* R200-A02: apply workspace defaults through one descriptor pass
      * (0x564 module-list head = 0x10000; 0x68 module count = 0) instead of
      * bespoke per-field stores. */
-    int i_reloc_ws = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* patched */
+    ra_branch(&ra, "reloc_ws_bl", 0xEB000000u, rom, &c, &pc);   /* patched */
     /* R200-A04: two service dispatches.  &46 is claimed by module 0
      * (chain stops); &27 is not claimed, so module 1 also runs. */
     /* OS_Byte 143: R1=service, R2=value; returns R1=0 if claimed or 255
@@ -2129,7 +2129,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * relocate a ROM pointer (0x038xxxxx) to the physical DRAM copy
      * (0x020xxxxx).  A single pass builds the runtime workspace fields
      * from the ROM descriptor. */
-    int i_skip_rw = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;  /* jump over routine */
+    ra_branch(&ra, "skip_rw", 0xEA000000u, rom, &c, &pc);  /* jump over routine */
     relocate_ws_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4030u);    pc += 4;   /* save r4, r5, lr */
     *c++ = A_MOV_IMM(0, 0x38);      pc += 4;
@@ -2140,14 +2140,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t rw_loop = pc;
     *c++ = A_LDR(1, 0, 0);          pc += 4;   /* addr */
     *c++ = A_CMN_IMM(1, 1);         pc += 4;   /* == 0xFFFFFFFF? */
-    int i_rw_done = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    ra_branch(&ra, "rw_done_br", 0x0A000000u, rom, &c, &pc);
     *c++ = A_LDR(2, 0, 4);          pc += 4;   /* value */
     *c++ = A_LDR(3, 0, 8);          pc += 4;   /* flags */
     *c++ = A_TST_IMM(3, 1);         pc += 4;
-    int i_rw_norel = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    ra_branch(&ra, "rw_norel_br", 0x0A000000u, rom, &c, &pc);
     *c++ = A_LSR_IMM(4, 2, 24); pc += 4;   /* value >> 24 */
     *c++ = A_CMP_IMM(4, 0x03);      pc += 4;   /* ROM window? */
-    int i_rw_norom = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    ra_branch(&ra, "rw_norom_br", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(5, 0x38);      pc += 4;
     *c++ = A_MOV_LSL(5, 5, 20);     pc += 4;   /* 0x03800000 */
     *c++ = A_SUB_REG(2, 2, 5);      pc += 4;
@@ -2161,11 +2161,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t rw_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDMIA(13, 0x4030u);    pc += 4;
     *c++ = A_MOV_REG(15, 14);       pc += 4;
-    rom[i_rw_done] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_rw_done * 4, rw_done);
-    rom[i_rw_norel] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_rw_norel * 4, rw_store);
-    rom[i_rw_norom] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_rw_norom * 4, rw_store);
-    rom[i_reloc_ws] = A_BL(ROM_BASE_ADDR + (uint32_t)i_reloc_ws * 4, relocate_ws_pc);
-    rom[i_skip_rw] = A_B(ROM_BASE_ADDR + (uint32_t)i_skip_rw * 4, ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_val(&ra, "rw_done_br", rw_done);
+    ra_patch_val(&ra, "rw_norel_br", rw_store);
+    ra_patch_val(&ra, "rw_norom_br", rw_store);
+    ra_patch_val(&ra, "reloc_ws_bl", relocate_ws_pc);
+    ra_patch_val(&ra, "skip_rw", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
 
     /* R200-A03: finalisation pass.  Walk the module chain in reverse order
      * (last initialised first) and call each non-zero +8 finaliser. */
@@ -13344,6 +13344,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[fsm + 5] = 0;
     rom[fsm + 6] = 0;
     rom[fsm + 7] = 0;
+
+    /* Single resolution pass for every symbolic fixup in the image. */
+    ra_resolve(&ra, rom);
 }
 
 int main(int argc, char **argv)
