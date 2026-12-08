@@ -1229,7 +1229,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(2, 2); pc += 4;
     *c++ = A_STRB(2, 1, 0); pc += 4;                 /* escape enabled, clear */
     *c++ = A_STRB(1, 12, 0x28); pc += 4;             /* enable KART IRQ B */
-    int i_irq_call = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_irq_call", 0xEB000000u, rom, &c, &pc);
 
     /* Enter USR mode with MOVS pc,rn and a full 26-bit PSR literal.  Unlike
      * TEQP, this form reloads the pipeline on both SOPHIE and Arculator.
@@ -1755,7 +1755,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFF0000u); pc += 4;
     *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFF00u);   pc += 4;
     *c++ = A_ADD_IMM(1, 1, R2_ERRSTR2_OFF & 0xFFu);     pc += 4;
-    int i_a06_raise = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> raise_err_pc */
+    ra_branch(&ra, "i_a06_raise", 0xEB000000u, rom, &c, &pc);
     /* B07: OS_CallAfter (SWI &3B) - register an event due immediately with
      * a stub routine; the prompt-loop ReadC poll fires it via tick_check. */
     int i_b07_stub = (int)(c - rom); *c++ = 0; pc += 4;   /* DCD ca_stub_pc */
@@ -1824,10 +1824,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, 0);          pc += 4;
     *c++ = A_MOV_IMM(12, 40);        pc += 4;
     *c++ = A_SWI(40);               pc += 4;   /* set escape handler */
-    int i_a06_escd = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;  /* -> esc_dispatch_pc */
+    ra_branch(&ra, "i_a06_escd", 0xEB000000u, rom, &c, &pc);
     /* A02 stage 1: run the workspace relocation pass, then probe the
      * relocated ROM pointer (physical marker 0x1B8 -> 0x1BC). */
-    int i_a02_rw = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> relocate_ws_pc */
+    ra_branch(&ra, "i_a02_rw", 0xEB000000u, rom, &c, &pc);
     /* R200-A02 stage 2: set workspace descriptor marker 0x564 = {head=0x10000, count=0}
      * before the supervisor prompt loop takes over. */
     *c++ = A_MOV_IMM(4, 0x10);       pc += 4;
@@ -1939,7 +1939,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(3, 3, 0xC0);   pc += 4;   /* escape flag 0x16C0 */
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
     *c++ = A_STRB(0, 3, 0);         pc += 4;   /* pending = 1 */
-    int i_sup_escd = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> esc_dispatch_pc */
+    ra_branch(&ra, "i_sup_escd", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(6, 0);         pc += 4;   /* drop line buffer */
     *c++ = A_MOV_IMM(12, 3);        pc += 4;
     *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
@@ -2189,7 +2189,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_CMP_IMM(5, 0);         pc += 4;
     ra_branch(&ra, "i_fin_next", 0x0A000000u, rom, &c, &pc);
     *c++ = A_MOV_REG(8, 5);         pc += 4;
-    int i_fin_call = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* patched */
+    ra_branch(&ra, "i_fin_call", 0xEB000000u, rom, &c, &pc);
     uint32_t fin_next = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_B(pc, fin_outer);      pc += 4;
     uint32_t fin_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -3386,33 +3386,33 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* Keyboard translation/buffer probe: seed with Shift+A, b, c, d. */
     *c++ = A_MOV_IMM(0, 3); pc += 4;
-    int i_kb_feed_0 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_0", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 65); pc += 4;
-    int i_kb_feed_1 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_1", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 193); pc += 4;
-    int i_kb_feed_2 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_2", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 131); pc += 4;
-    int i_kb_feed_3 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_3", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 100); pc += 4;
-    int i_kb_feed_4 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_4", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 228); pc += 4;
-    int i_kb_feed_5 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_5", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 4); pc += 4;
-    int i_kb_feed_6 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_6", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 65); pc += 4;
-    int i_kb_feed_7 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_7", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 193); pc += 4;
-    int i_kb_feed_8 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_8", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 132); pc += 4;
-    int i_kb_feed_9 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_9", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 82); pc += 4;
-    int i_kb_feed_10 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_10", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 210); pc += 4;
-    int i_kb_feed_11 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_11", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 50); pc += 4;
-    int i_kb_feed_12 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_12", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 178); pc += 4;
-    int i_kb_feed_13 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kb_feed_13", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 128); pc += 4;
     *c++ = A_MOV_IMM(12, 6); pc += 4;
     *c++ = A_SWI(6); pc += 4;
@@ -5412,7 +5412,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_svc_done", svc_done);
     ra_patch_val(&ra, "i_svc_next", svc_next);
     ra_patch_val(&ra, "i_svc_claimed", svc_claimed);
-    rom[i_fin_call] = A_BL(ROM_BASE_ADDR + (uint32_t)i_fin_call * 4, svc_trampoline_pc);
+    ra_patch_val(&ra, "i_fin_call", svc_trampoline_pc);
 
 
     /* RESOURCEFS module command: *RESOURCES */
@@ -6311,7 +6311,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_find_close", 0x0A000000u, rom, &c, &pc);
     *c++ = A_MOV_REG(4, 1);          pc += 4;   /* filename */
     *c++ = A_MOV_REG(0, 1);          pc += 4;
-    int i_find_canon = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_find_canon", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_REG(4, 0);          pc += 4;   /* canonical name */
     *c++ = A_MOV_IMM(7, 0x14);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* handle table 0x1400 */
@@ -6375,7 +6375,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(9, 0);          pc += 4;
     *c++ = A_STR(9, 7, 0);           pc += 4;   /* release transient slot */
     *c++ = A_MOV_REG(0, 4);          pc += 4;   /* canonical name */
-    int i_find_ov_call = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_find_ov_call", 0xEB000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0);          pc += 4;
     ra_branch(&ra, "i_find_ov_miss", 0x0A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(9, 0x3F0);      pc += 4;
@@ -6797,7 +6797,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(2, 0x1D); pc += 4;
     *c++ = A_MOV_LSL(2, 2, 8); pc += 4;
     *c++ = A_ADD_IMM(2, 2, 0x40); pc += 4;
-    int i_cli_rnm_call = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_cli_rnm_call", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 1); pc += 4;
     ra_branch(&ra, "i_cli_rnm_done", 0xEA000000u, rom, &c, &pc);
     uint32_t cli_try_compact_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -6991,7 +6991,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0x1D); pc += 4;
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_ADD_IMM(1, 1, 0x80); pc += 4;
-    int i_cli_cdir_call = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_cli_cdir_call", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 1); pc += 4;
     ra_branch(&ra, "i_cli_cdir_done", 0xEA000000u, rom, &c, &pc);
 
@@ -7054,7 +7054,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0x1D); pc += 4;
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_ADD_IMM(1, 1, 0xA0); pc += 4;
-    int i_cli_rmv_call = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_cli_rmv_call", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 1); pc += 4;
     ra_branch(&ra, "i_cli_rmv_done", 0xEA000000u, rom, &c, &pc);
 
@@ -7633,7 +7633,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(7, 0);         pc += 4;   /* reason (0 or 5) */
     *c++ = A_MOV_REG(4, 1);         pc += 4;   /* filename */
     *c++ = A_MOV_REG(0, 1);         pc += 4;
-    int i_fileinfo_canon = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_fileinfo_canon", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_REG(4, 0);         pc += 4;   /* canonical name */
     *c++ = A_MOV_IMM(5, 0x38);      pc += 4;
     *c++ = A_MOV_LSL(5, 5, 20);     pc += 4;
@@ -7698,7 +7698,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t info_ov_end_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_CMP_IMM(3, 0);          pc += 4;
     ra_branch(&ra, "i_info_ov_next2", 0x1A000000u, rom, &c, &pc);
-    int i_info_ov_call = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_info_ov_call", 0xEB000000u, rom, &c, &pc);
     int i_fileinfo_finish = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     uint32_t info_ov_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(0, 1);          pc += 4;
@@ -7947,7 +7947,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* OS_FSControl 5: R0 = total free bytes, R1 = largest creatable
      * object in bytes (public FileCore_FreeSpace). */
     uint32_t fsc_free_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    int i_fsc_free_call = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_fsc_free_call", 0xEB000000u, rom, &c, &pc);
     ra_branch(&ra, "i_fsc_free_done", 0xEA000000u, rom, &c, &pc);
 
     uint32_t fsc_select_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -8603,7 +8603,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_TST_IMM(0, 0x80); pc += 4;
     ra_branch(&ra, "i_ks_done_280", 0x0A000000u, rom, &c, &pc);
     *c++ = A_LDRB(0, 12, 4); pc += 4;
-    int i_kf_entry_312 = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_kf_entry_312", 0xEB000000u, rom, &c, &pc);
     ra_branch(&ra, "i_ks_loop_316", 0xEA000000u, rom, &c, &pc);
     uint32_t ks_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDMIA(13, 0x5000u); pc += 4;
@@ -8646,7 +8646,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_clshift_236", kf_clshift);
     ra_patch_val(&ra, "i_kf_done_240", kf_done);
     ra_patch_val(&ra, "i_ks_done_280", ks_done);
-    rom[i_kf_entry_312] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kf_entry_312 * 4, key_feed_pc);
+    ra_patch_val(&ra, "i_kf_entry_312", key_feed_pc);
     ra_patch_val(&ra, "i_ks_loop_316", ks_loop);
 
     /* OS_ReadEscapeState (SWI 44): R0 = pending escape (0/1).  The carry
@@ -8967,7 +8967,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(1, 3, 8); pc += 4;
     ra_branch(&ra, "i_rc_done", 0xEA000000u, rom, &c, &pc);
     uint32_t rc_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    int i_rc_tick = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* -> tick_check_pc */
+    ra_branch(&ra, "i_rc_tick", 0xEB000000u, rom, &c, &pc);
     *c++ = A_B(pc, readc_pc); pc += 4;   /* block until a key arrives */
     /* OS_WriteN: write R1 bytes from R0 through the console. */
     uint32_t writen_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -8995,7 +8995,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BEQ(pc, find_pc);       pc += 4;   /* close uses the generic path */
     *c++ = A_MOV_REG(4, 1);          pc += 4;
     *c++ = A_MOV_REG(0, 1);          pc += 4;
-    int i_ram_canon = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;
+    ra_branch(&ra, "i_ram_canon", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_REG(4, 0);          pc += 4;
     *c++ = A_MOV_IMM(5, 0x30);       pc += 4;
     *c++ = A_MOV_LSL(5, 5, 8);       pc += 4;   /* 0x3000 record */
@@ -9273,8 +9273,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_ovfile_save", ovfile_save_pc);
     ra_patch_val(&ra, "i_ovfile_del", ovfile_del_pc);
     ra_patch_val(&ra, "i_ovfile_empty", ovfile_saved_pc);
-    rom[i_find_ov_call] = A_BL(ROM_BASE_ADDR + (uint32_t)i_find_ov_call * 4, ovfind_pc);
-    rom[i_info_ov_call] = A_BL(ROM_BASE_ADDR + (uint32_t)i_info_ov_call * 4, ovfile_pc);
+    ra_patch_val(&ra, "i_find_ov_call", ovfind_pc);
+    ra_patch_val(&ra, "i_info_ov_call", ovfile_pc);
     (void)ovfile_pc;
 
     /* OS_GenerateError: copy R0's {errno, message} into the kernel block. */
@@ -9598,7 +9598,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_af_free_fail2", af_free_fail_pc);
     ra_patch_val(&ra, "i_af_free_end", af_free_end_pc);
     ra_patch_val(&ra, "i_af_free_max", af_free_max);
-    rom[i_fsc_free_call] = A_BL(ROM_BASE_ADDR + (uint32_t)i_fsc_free_call * 4, adfs_free_pc);
+    ra_patch_val(&ra, "i_fsc_free_call", adfs_free_pc);
 
     uint32_t adfs_cks_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(1, 255); pc += 4;
@@ -10215,7 +10215,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_STR(4, 13, 0); pc += 4;
-    int i_cmp_wdir = (int)(c - rom); *c++ = A_BL(pc, 0); pc += 4;   /* patched to adfs_write_dir_pc */
+    ra_branch(&ra, "i_cmp_wdir", 0xEB000000u, rom, &c, &pc);
     *c++ = A_LDR(4, 13, 0); pc += 4;
     /* bump moved, restart */
     *c++ = A_LDR(9, 13, 24); pc += 4;
@@ -10296,7 +10296,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_wd_nocache", wd_nocache);
     ra_patch_val(&ra, "i_wd_ok", wd_done);
 
-    rom[i_cmp_wdir] = A_BL(ROM_BASE_ADDR + (uint32_t)i_cmp_wdir * 4, adfs_write_dir_pc);
+    ra_patch_val(&ra, "i_cmp_wdir", adfs_write_dir_pc);
 
     uint32_t adfs_dir_add_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
@@ -12653,8 +12653,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_osb_exit] = A_B(ROM_BASE_ADDR + (uint32_t)i_osb_exit * 4, done_pc);
     ra_patch_val(&ra, "i_osw_exit", done_pc);
     ra_patch_val(&ra, "i_rv_exit", done_pc);
-    rom[i_find_canon] = A_BL(ROM_BASE_ADDR + (uint32_t)i_find_canon * 4, canon_pc);
-    rom[i_fileinfo_canon] = A_BL(ROM_BASE_ADDR + (uint32_t)i_fileinfo_canon * 4, canon_pc);
+    ra_patch_val(&ra, "i_find_canon", canon_pc);
+    ra_patch_val(&ra, "i_fileinfo_canon", canon_pc);
     ra_patch_val(&ra, "i_canon_none", canon_none_pc);
     ra_patch_val(&ra, "i_canon_colon", canon_colon_pc);
     ra_patch_val(&ra, "i_canon_dollar", canon_dollar_pc);
@@ -12730,7 +12730,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_cli_rnm_c2n", cli_rnm_c2e);
     ra_patch_val(&ra, "i_cli_rnm_c2s", cli_rnm_c2e);
     ra_patch_val(&ra, "i_cli_rnm_c2f", cli_try_cdir_pc);
-    rom[i_cli_rnm_call] = A_BL(ROM_BASE_ADDR + (uint32_t)i_cli_rnm_call * 4, adfs_rename_pc);
+    ra_patch_val(&ra, "i_cli_rnm_call", adfs_rename_pc);
     ra_patch_val(&ra, "i_cli_rnm_done", done_pc);
     ra_patch_val(&ra, "i_cli_cdir_0", cli_try_rmv_pc);
     ra_patch_val(&ra, "i_cli_cdir_1", cli_try_rmv_pc);
@@ -12742,7 +12742,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_cli_cdir_cps", cli_cdir_cpe);
     ra_patch_val(&ra, "i_cli_cdir_cpf", cli_try_rmv_pc);
     ra_patch_val(&ra, "i_cli_cdir_empty", cli_try_rmv_pc);
-    rom[i_cli_cdir_call] = A_BL(ROM_BASE_ADDR + (uint32_t)i_cli_cdir_call * 4, adfs_mkdir_pc);
+    ra_patch_val(&ra, "i_cli_cdir_call", adfs_mkdir_pc);
     ra_patch_val(&ra, "i_cli_cdir_done", done_pc);
     ra_patch_val(&ra, "i_cli_rmv_0", cli_try_fx_pc);
     ra_patch_val(&ra, "i_cli_rmv_1", cli_try_fx_pc);
@@ -12756,7 +12756,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_cli_rmv_cps", cli_rmv_cpe);
     ra_patch_val(&ra, "i_cli_rmv_cpf", cli_try_fx_pc);
     ra_patch_val(&ra, "i_cli_rmv_empty", cli_try_fx_pc);
-    rom[i_cli_rmv_call] = A_BL(ROM_BASE_ADDR + (uint32_t)i_cli_rmv_call * 4, adfs_delete_pc);
+    ra_patch_val(&ra, "i_cli_rmv_call", adfs_delete_pc);
     ra_patch_val(&ra, "i_cli_rmv_done", done_pc);
     ra_patch_val(&ra, "i_rsi_reason", rsi_zero_pc);
     ra_patch_val(&ra, "i_rsi_bad", rsi_zero_pc);
@@ -12787,12 +12787,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_b07_stub] = ca_stub_pc;
     rom[i_b07_ce] = ce_stub_pc;
     rom[i_a06_es] = esc_stub_pc;
-    rom[i_a06_escd] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a06_escd * 4, esc_dispatch_pc);
-    rom[i_sup_escd] = A_BL(ROM_BASE_ADDR + (uint32_t)i_sup_escd * 4, esc_dispatch_pc);
+    ra_patch_val(&ra, "i_a06_escd", esc_dispatch_pc);
+    ra_patch_val(&ra, "i_sup_escd", esc_dispatch_pc);
     ra_patch_val(&ra, "i_esc_none", esc_done_pc);
-    rom[i_a02_rw] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a02_rw * 4, relocate_ws_pc);
-    rom[i_a06_raise] = A_BL(ROM_BASE_ADDR + (uint32_t)i_a06_raise * 4, raise_err_pc);
-    rom[i_rc_tick] = A_BL(ROM_BASE_ADDR + (uint32_t)i_rc_tick * 4, tick_check_pc);
+    ra_patch_val(&ra, "i_a02_rw", relocate_ws_pc);
+    ra_patch_val(&ra, "i_a06_raise", raise_err_pc);
+    ra_patch_val(&ra, "i_rc_tick", tick_check_pc);
     ra_patch_val(&ra, "i_readesc_done", done_pc);
     ra_patch_val(&ra, "i_intoff_done", done_pc);
     ra_patch_val(&ra, "i_inton_done", done_pc);
@@ -12824,20 +12824,20 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_tc_done", tc_done_pc);
     ra_patch_val(&ra, "i_tc_next0", tc_next);
     ra_patch_val(&ra, "i_tc_later", tc_next);
-    rom[i_kb_feed_0] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_0 * 4, key_feed_pc);
-    rom[i_kb_feed_1] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_1 * 4, key_feed_pc);
-    rom[i_kb_feed_2] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_2 * 4, key_feed_pc);
-    rom[i_kb_feed_3] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_3 * 4, key_feed_pc);
-    rom[i_kb_feed_4] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_4 * 4, key_feed_pc);
-    rom[i_kb_feed_5] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_5 * 4, key_feed_pc);
-    rom[i_kb_feed_6] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_6 * 4, key_feed_pc);
-    rom[i_kb_feed_7] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_7 * 4, key_feed_pc);
-    rom[i_kb_feed_8] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_8 * 4, key_feed_pc);
-    rom[i_kb_feed_9] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_9 * 4, key_feed_pc);
-    rom[i_kb_feed_10] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_10 * 4, key_feed_pc);
-    rom[i_kb_feed_11] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_11 * 4, key_feed_pc);
-    rom[i_kb_feed_12] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_12 * 4, key_feed_pc);
-    rom[i_kb_feed_13] = A_BL(ROM_BASE_ADDR + (uint32_t)i_kb_feed_13 * 4, key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_0", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_1", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_2", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_3", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_4", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_5", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_6", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_7", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_8", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_9", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_10", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_11", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_12", key_feed_pc);
+    ra_patch_val(&ra, "i_kb_feed_13", key_feed_pc);
     ra_patch_val(&ra, "i_rc_none", rc_none_pc);
     ra_patch_val(&ra, "i_rc_done", done_pc);
     ra_patch_val(&ra, "i_swi_notwi", swi_wi_ok_pc);
@@ -12925,7 +12925,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_bput_done", done_pc);
     ra_patch_val(&ra, "i_bput_bad_done", done_pc);
     ra_patch_val(&ra, "i_fs_none_done", done_pc);
-    rom[i_ram_canon] = A_BL(ROM_BASE_ADDR + (uint32_t)i_ram_canon * 4, canon_pc);
+    ra_patch_val(&ra, "i_ram_canon", canon_pc);
     ra_patch_val(&ra, "i_ram_ok", done_pc);
     ra_patch_val(&ra, "i_ram_none_done", done_pc);
     ra_patch_val(&ra, "i_ram_meta_done", done_pc);
@@ -12987,7 +12987,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[3] = A_B(0x0000000cu, swi_pc);
     rom[6] = A_B(0x00000018u, irq_pc);
     rom[7] = A_B(0x0000001cu, irq_pc);
-    rom[i_irq_call] = A_BL(ROM_BASE_ADDR + (uint32_t)i_irq_call * 4, irq_pc);
+    ra_patch_val(&ra, "i_irq_call", irq_pc);
 
     for (unsigned i = 0; i < sizeof r300_vidc_table / sizeof r300_vidc_table[0]; i++)
         rom[R2_VIDEO_TABLE_OFF / 4 + i] = r300_vidc_table[i];
