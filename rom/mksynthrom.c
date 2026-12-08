@@ -120,6 +120,8 @@ static uint32_t A_MOVS_PC(int rn)                    { return 0xE1B0F000u | ((ui
 #define ROM_BASE_ADDR 0x03800000u
 #define ROM_WORDS     0x400u   /* 4KB dummy ROM image */
 
+#include "asm.h"
+
 #define W_START  0x40u
 #define W_IRQ    0x200u
 #define W_FAIL   0x280u
@@ -815,6 +817,11 @@ static void emit_adfs_open_try(uint32_t **cpp, uint32_t *pcp, uint32_t *rom,
 static void build_rom200_boot(uint32_t *rom, const char *banner)
 {
     memset(rom, 0, R2_WORDS * 4);
+
+    /* Symbolic assembler: named labels + a deferred fixup pass replace the
+     * hand-captured word-index patches (see rom/asm.h). */
+    rom_asm ra;
+    ra_init(&ra);
 
     /* Reset vector: branch to Stage 0 code. */
     rom[0] = A_B(0x00000000u, ROM_BASE_ADDR + R2_CODE_OFF);
@@ -1873,11 +1880,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 4);        pc += 4;
     *c++ = A_SWI(4);                pc += 4;   /* OS_ReadC (blocking) -> r0 */
     *c++ = A_CMP_IMM(0, 27);        pc += 4;
-    int i_sup_esc = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;   /* ESC aborts the line */
+    ra_branch(&ra, "sup_esc", 0x0A000000u, rom, &c, &pc);   /* ESC aborts the line */
     *c++ = A_STRB_REG(0, 5, 6);     pc += 4;   /* buf[r6] = char */
     *c++ = A_ADD_IMM(6, 6, 1);      pc += 4;
     *c++ = A_CMP_IMM(0, 13);        pc += 4;
-    int i_sup_cr = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    ra_branch(&ra, "sup_cr", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
     *c++ = A_STRB_REG(0, 5, 6);     pc += 4;   /* NUL-terminate */
     *c++ = A_MOV_IMM(12, 3);        pc += 4;
@@ -1892,7 +1899,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(3, 3, 0xD0);   pc += 4;
     *c++ = A_LDRB(0, 3, 0);         pc += 4;
     *c++ = A_CMP_IMM(0, 0);         pc += 4;
-    int i_sup_desk = (int)(c - rom); *c++ = A_BNE(pc, 0); pc += 4;
+    ra_branch(&ra, "sup_desk", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
@@ -1900,7 +1907,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
     *c++ = A_B(pc, sup_loop);       pc += 4;
-    uint32_t sup_desk_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    uint32_t sup_desk_pc = ra_label(&ra, "sup_desk_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_MOV_IMM(0, 'D');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
@@ -1920,13 +1927,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
     *c++ = A_B(pc, sup_loop);       pc += 4;
-    uint32_t sup_echo = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    uint32_t sup_echo = ra_label(&ra, "sup_echo", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;   /* echo char */
     *c++ = A_B(pc, sup_loop);       pc += 4;
     /* E04: ESC aborts the current line - set the escape-pending flag,
      * drop the buffered line, newline and reprint the prompt. */
-    uint32_t sup_esc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    uint32_t sup_esc_pc = ra_label(&ra, "sup_esc_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_MOV_IMM(3, 0x16);      pc += 4;
     *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
     *c++ = A_ADD_IMM(3, 3, 0xC0);   pc += 4;   /* escape flag 0x16C0 */
@@ -1943,9 +1950,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
     *c++ = A_B(pc, sup_loop);       pc += 4;
-    rom[i_sup_cr] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sup_cr * 4, sup_echo);
-    rom[i_sup_esc] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_sup_esc * 4, sup_esc_pc);
-    rom[i_sup_desk] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_sup_desk * 4, sup_desk_pc);
+    ra_patch_sym(&ra, "sup_cr", "sup_echo");
+    ra_patch_sym(&ra, "sup_esc", "sup_esc_pc");
+    ra_patch_sym(&ra, "sup_desk", "sup_desk_pc");
+    ra_resolve(&ra, rom);
 
     /* R200-A02: the zero-page KERN marker/vectors (0x300/0x304/0x308)
      * and the KERN workspace block at 0x1F10 are published by the

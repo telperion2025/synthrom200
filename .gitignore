@@ -19,3 +19,4 @@ emu/tools/romboot
 emu/tools/sophie
 emu/tools/mkadfs
 rom/mksynthrom
+rom/asm_test

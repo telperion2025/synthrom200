@@ -11,16 +11,24 @@ CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
 # keep the build warning-clean without editing ported code.
 ROM_CFLAGS = $(CFLAGS) -Wno-unused-variable
 
-.PHONY: all clean verify
+.PHONY: all clean verify test
 
 all: mksynthrom ../roms/synthrom200
 
 verify: ../roms/synthrom200
 	sh verify.sh
 
+# Unit tests for the encoder and the symbolic two-pass assembler (asm.h).
+test: asm_test
+	./asm_test
+
 
 mksynthrom: mksynthrom.c
 	$(CC) $(ROM_CFLAGS) -o $@ $<
+
+
+asm_test: asm_test.c asm.h mksynthrom.c
+	$(CC) $(ROM_CFLAGS) -o $@ asm_test.c
 
 
 ../roms/synthrom200: mksynthrom
@@ -28,4 +36,4 @@ mksynthrom: mksynthrom.c
 	./mksynthrom ../roms/synthrom200
 
 clean:
-	rm -f mksynthrom ../roms/synthrom200
+	rm -f mksynthrom asm_test ../roms/synthrom200
