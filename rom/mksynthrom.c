@@ -723,6 +723,7 @@ static void check_layout(void)
         { "variables",       0x1980u, 0x60u },
         { "error block",     0x1A00u, 0x40u },
         { "mouse state",     0x1A80u, 0x20u },
+        { "event state",     0x1AA0u, 0x10u },
         { "ADFS handle state",0x1440u, 0x40u },
         { "ADFS scratch",    0x5C0u, 0x40u },
         { "ADFS test bytes", 0x600u, 0x40u },
@@ -1555,6 +1556,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(0, 4, 20);          pc += 4;   /* 0x1A94 cond active = 1 */
     *c++ = A_MOV_IMM(0, 0);          pc += 4;
     *c++ = A_STR(0, 4, 24);          pc += 4;   /* 0x1A98 cond else_seen = 0 */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_STR(0, 4, 0x20);        pc += 4;   /* 0x1AA0 event mask = 0 */
+    *c++ = A_STR(0, 4, 0x24);        pc += 4;   /* 0x1AA4 event counter = 0 */
 
     /* Seed a 256-byte CMOS RAM file with the *Configure defaults; the clock
      * registers mirror the seeded date so a raw read is self-consistent. */
@@ -1857,6 +1861,43 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_cli_oscli(&c, &pc, "SET CNDC 8");
     emit_read_var(&c, &pc, "CNDC", 0xF0);
     emit_cli_oscli(&c, &pc, "ENDIF");
+    /* D05: event dispatch via OS_Byte 13/14 + OS_GenerateEvent (SWI 34). */
+    {
+        *c++ = A_MOV_IMM(6, 0x1A); pc += 4;
+        *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
+        *c++ = A_ADD_IMM(6, 6, 0xA4); pc += 4;    /* 0x1AA4 counter */
+        *c++ = A_LDR(0, 6, 0); pc += 4;
+        *c++ = A_STR(0, 4, 0xF4); pc += 4;        /* before (0) */
+    }
+    *c++ = A_MOV_IMM(0, 14); pc += 4;             /* OS_Byte 14: enable event */
+    *c++ = A_MOV_IMM(1, 4);  pc += 4;             /* event 4 */
+    *c++ = A_MOV_IMM(12, 6); pc += 4;
+    *c++ = A_SWI(6);         pc += 4;
+    *c++ = A_MOV_IMM(0, 4);  pc += 4;             /* OS_GenerateEvent event 4 */
+    *c++ = A_MOV_IMM(12, 34);pc += 4;
+    *c++ = A_SWI(34);        pc += 4;
+    {
+        *c++ = A_MOV_IMM(6, 0x1A); pc += 4;
+        *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
+        *c++ = A_ADD_IMM(6, 6, 0xA4); pc += 4;
+        *c++ = A_LDR(0, 6, 0); pc += 4;
+        *c++ = A_STR(0, 4, 0xF8); pc += 4;        /* after enable (1) */
+    }
+    *c++ = A_MOV_IMM(0, 13); pc += 4;             /* OS_Byte 13: disable event */
+    *c++ = A_MOV_IMM(1, 4);  pc += 4;
+    *c++ = A_MOV_IMM(12, 6); pc += 4;
+    *c++ = A_SWI(6);         pc += 4;
+    *c++ = A_MOV_IMM(0, 4);  pc += 4;
+    *c++ = A_MOV_IMM(12, 34);pc += 4;
+    *c++ = A_SWI(34);        pc += 4;
+    {
+        *c++ = A_MOV_IMM(6, 0x1A); pc += 4;
+        *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
+        *c++ = A_ADD_IMM(6, 6, 0xA4); pc += 4;
+        *c++ = A_LDR(0, 6, 0); pc += 4;
+        *c++ = A_STR(0, 4, 0xFC); pc += 4;        /* after disable (1) */
+    }
+
 
     /* G04: *ERROR must raise through the error path (count at 0x1A08). */
     *c++ = A_MOV_IMM(6, 0x1A);      pc += 4;
@@ -12497,6 +12538,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_osb_cw", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 160);        pc += 4;
     ra_branch(&ra, "i_osb_pal", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 13);         pc += 4;   /* event disable */
+    ra_branch(&ra, "i_osb_evd2", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 14);         pc += 4;   /* event enable */
+    ra_branch(&ra, "i_osb_eve2", 0x0A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(2, 0);          pc += 4;
     ra_branch(&ra, "i_osb_done0", 0xEA000000u, rom, &c, &pc);
     uint32_t osb_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -12756,6 +12801,25 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0x1B); pc += 4;
     *c++ = A_MOV_IMM(2, 27); pc += 4;
     ra_branch(&ra, "i_osb_get_esc_done", 0xEA000000u, rom, &c, &pc);
+    /* OS_Byte 13/14: disable/enable event R1 via a bitmask at 0x1AA0. */
+    uint32_t osb_ev_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xA0);   pc += 4;   /* 0x1AA0 mask */
+    *c++ = A_MOV_IMM(4, 1);         pc += 4;
+    *c++ = A_MOV_LSL_REG(4, 4, 1);  pc += 4;   /* bit = 1 << R1 */
+    *c++ = A_LDR(5, 3, 0);          pc += 4;
+    *c++ = A_CMP_IMM(0, 14);        pc += 4;
+    ra_branch(&ra, "i_osb_ev_off", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_ORR_REG(5, 5, 4);      pc += 4;   /* enable: set bit */
+    ra_branch(&ra, "i_osb_ev_store", 0xEA000000u, rom, &c, &pc);
+    uint32_t osb_ev_off_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_BIC_REG(5, 5, 4);      pc += 4;   /* disable: clear bit */
+    uint32_t osb_ev_store_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_STR(5, 3, 0);          pc += 4;
+    ra_branch(&ra, "i_osb_ev_done", 0xEA000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_osb_ev_off", osb_ev_off_pc);
+    ra_patch_val(&ra, "i_osb_ev_store", osb_ev_store_pc);
     uint32_t osb_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_osb_pal_done", osb_done_pc);
     int i_osb_exit = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
@@ -12789,6 +12853,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_osb_v1", osb_v_done_pc);
     ra_patch_val(&ra, "i_osb_vret", ROM_BASE_ADDR + (uint32_t)i_osb_exit * 4);
     ra_patch_val(&ra, "i_osb_done0", osb_done_pc);
+    rom[i_osb_ev_dis] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osb_ev_dis * 4, osb_ev_pc);
+    ra_patch_val(&ra, "i_osb_evd2", osb_ev_pc);
+    ra_patch_val(&ra, "i_osb_eve2", osb_ev_pc);
+    rom[i_osb_ev_en]  = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_osb_ev_en * 4, osb_ev_pc);
+    ra_patch_val(&ra, "i_osb_ev_done", osb_done_pc);
     ra_patch_val(&ra, "i_osb_rdone", osb_done_pc);
     ra_patch_val(&ra, "i_osb_wl", osb_wl_pc);
     ra_patch_val(&ra, "i_osb_wb", osb_wb_pc);
@@ -13320,7 +13389,29 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* IRQ handler: count the interrupt, ack timer 0 and leave IRQ A masked.
      * It is called as a subroutine from Stage 5, so MOVS pc,r14 returns to
      * the caller; the copied IRQ vector still points here for completeness. */
+    /* OS_GenerateEvent (SWI 34): if the event's mask bit is set, count a
+     * dispatch at 0x1AA4 (the synthetic event dispatch). */
+    uint32_t genevent_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xA0);   pc += 4;   /* 0x1AA0 mask */
+    *c++ = A_MOV_IMM(4, 1);         pc += 4;
+    *c++ = A_MOV_LSL_REG(4, 4, 0);  pc += 4;   /* bit = 1 << R0 */
+    *c++ = A_LDR(5, 3, 0);          pc += 4;
+    *c++ = A_TST_REG(5, 4);         pc += 4;
+    ra_branch(&ra, "i_genv_off", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(3, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xA4);   pc += 4;   /* 0x1AA4 counter */
+    *c++ = A_LDR(5, 3, 0);          pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);      pc += 4;
+    *c++ = A_STR(5, 3, 0);          pc += 4;
+    uint32_t genv_off_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "i_genv_off", genv_off_pc);
+    ra_branch(&ra, "i_genv_done", 0xEA000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_genv_done", done_pc);
     uint32_t irq_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_STMDB(13, 0x5FFFu);     pc += 4;   /* save r0-r12, lr */
     *c++ = A_MOV_IMM(2, 0x3a0); pc += 4;
     *c++ = A_LDR(1, 2, 0); pc += 4;
     *c++ = A_ADD_IMM(1, 1, 1); pc += 4;
@@ -13349,6 +13440,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(1, 12, 0x14); pc += 4;             /* ack IRQ A timer 0 */
     *c++ = A_MOV_IMM(1, 0); pc += 4;
     *c++ = A_STRB(1, 12, 0x18); pc += 4;             /* disable IRQ A */
+    *c++ = A_LDMIA(13, 0x5FFFu); pc += 4;             /* restore r0-r12, lr */
     *c++ = A_MOVS_PC_R14; pc += 4;
 
     rom[i_s5_psr_lit] = ((usr_pc - 4) & 0x03FFFFFCu) | (3u << 26); /* I/F set, USR */
@@ -13537,6 +13629,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
             { 17, 0xFF, exit_pc },   { 27, 0xFF, generr_pc },
             { 6,  0xFF, osbyte_pc }, { 7,  0xFF, osword_pc },
             { 53, 0xFF, readvdu_pc },{ 88, 0xFF, readsysinfo_pc },
+            { 34, 0xFF, genevent_pc },
         };
         unsigned swt = R2_SWI_TABLE_OFF / 4;
         for (unsigned i = 0; i < sizeof swi_entries / sizeof swi_entries[0]; i++) {

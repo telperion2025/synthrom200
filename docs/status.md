@@ -16,7 +16,7 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 50 passed, 0 failed |
+| `sh rom/acceptance.sh` | 52 passed, 0 failed |
 | `make verify-rom` | OK |
 | generated ROM sha256 | `ba17647c74cab1cecf7b18ba0f0ca22fdfe8826752a3a27656d4da821b2818af` |
 
@@ -66,7 +66,7 @@ programme.
 | --- | --- | --- |
 | Filing | `R200-I02` FDC write/format model | Write-sector **implemented and tested** (`emu/mach/fdc.c`, `fdc_test` write-sector case); format-track deliberately streams/discards for data-only images. The vendored backlog marks this Open — that is stale. |
 | Input | `R200-D03` mouse driver (`OS_Word 21`) | **Implemented (subset)** — get/set position, read buttons, get/set active at 0x1A80; quadrature/pointer shape not modelled (R200-I01/I04). 5 acceptance checks. |
-| Input | `R200-D05` full input IRQs/event dispatch | Partial |
+| Input | `R200-D05` input IRQs/event dispatch | **Implemented (subset)** — IRQ prologue saves/restores r0-r12,lr; `OS_Byte 13/14` event enable/disable + `OS_GenerateEvent` (SWI 34) with mask at `0x1AA0` and dispatch counter `0x1AA4`; 2 acceptance checks. Real hardware IRQ exception delivery (IRQ-mode stack, level-sensitive timer) still deferred. |
 | Hardware | `R200-I04`/`I07` Arculator capture + acceptance | **Open** |
 | Desktop | `R200-H01`–`H06` Wimp/Font/Sprite/BASIC/Filer/ColourTrans | **Not implemented** (documented stubs only) |
 | Desktop | `R200-H07` `*DESKTOP` | Minimal stub (sets desktop flag) |

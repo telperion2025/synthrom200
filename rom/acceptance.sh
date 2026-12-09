@@ -102,6 +102,10 @@ check "G04 *SET sanity (CNDY=9)"   sh -c "printf '%s\n' \"$markers\" | grep -q '
 check "G04 *IF 0 skips command"    sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1e8\]=00000000'"
 check "G04 *IF 1 runs command"     sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1ec\]=00000007'"
 check "G04 *ELSE runs command"     sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1f0\]=00000008'"
+#   D05: event dispatch.  OS_Byte 14 enable + OS_GenerateEvent (SWI 34)
+#   increments the counter; OS_Byte 13 disable suppresses it.
+check "D05 event generate enabled" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1f8\]=00000001'"
+check "D05 event generate disabled" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1fc\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[1f4\]=00000000'"
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
 #   marker[170]=original word at 0x10, [174]=claim result, [178]=word after
