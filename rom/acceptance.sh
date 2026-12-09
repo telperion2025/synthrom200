@@ -140,6 +140,19 @@ check "C02 display bank programmed in MEMC" sh -c "printf '%s\n' \"$markers\" | 
 # R200-F10: *DIR/*LIB command dispatch (no disc needed) selects root sector 2.
 check "F10 *DIR command selects CSD root"  sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[588\]=00000002'"
 check "F10 *LIB command selects root"      sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[58c\]=00000002'"
+# R200-F04: ADFS is mounted early (mount table published before the prompt).
+check "F04 ADFS registered in mount table" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[5b4\]=00000002'"
+check "F04 ADFS select succeeds"           sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[5b8\]=00000001'"
+check "F04 ADFS is the active filing system" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[5bc\]=00000003'"
+
+# A disc-backed run proves the early mount can actually read the ADFS map.
+discimg="$tmpdir/blank.adl"
+if [ -x ./emu/tools/mkadfs ]; then
+    ./emu/tools/mkadfs "$discimg" TESTDISC >/dev/null 2>&1
+    discmarkers=$(./emu/tools/romboot "$rom" 5000000 --disc 0="$discimg" --markers)
+    check "F04 ADFS map read from attached disc" sh -c "f=\$(printf '%s\n' \"$discmarkers\" | sed -n 's/.*marker\[5c8\]=\([0-9a-f]*\).*/\1/p'); test -n \"\$f\" -a \"\$f\" != 00000000"
+    check "F04 ADFS remains active with disc" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5bc\]=00000003'"
+fi
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
 #   marker[170]=original word at 0x10, [174]=claim result, [178]=word after

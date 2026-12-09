@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 73 passed, 0 failed |
+| `sh rom/acceptance.sh` | 78 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `d42eb55b4c7c26a06b5b21cff58ec60ec770657bfa2c2e9a590a90667e346415` |
+| generated ROM sha256 | `390494c7fddfaa454c004072a532d52d8713d0f349f154a7dcd0e87e3b7b06ad` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -95,6 +95,23 @@ are low value to migrate and are left deliberately.
   path resolution and the guarded disc probes cannot yet be exercised
   end-to-end. Fixing that mount activation is the next F04/F10 tail.
 
+## Recent change: early ADFS mount (F04/F10 prerequisite)
+
+- The mount table at `0x1600`, its pointer (`0x338`) and count (`0x33C`)
+  are now published before the supervisor prompt. They were previously only
+  set in the unreachable code after the infinite prompt loop, which left the
+  active-FS word (`0x324`) at zero.
+- ADFS is registered through `OS_FSControl 2` and selected with reason 0
+  before the prompt; `0x324` now reports FS 3. `OS_FSControl 5` reads the
+  attached ADFS image's free map (marker `[5c8]`, e.g. `0x9f900` on a blank
+  `mkadfs` image).
+- Boot acceptance now checks: mount count 2, select result 1, active FS 3,
+  and — in a second `romboot --disc` run with a generated blank image — a
+  non-zero free-byte total read from the disc.
+- Honest limit: directory create/lookup (`OS_File 8/0`) still returns 0 on
+  the blank image, and the disc probe does not yet create files. The mount
+  and map-read path is fixed; the write/lookup tail remains open.
+
 ## What is genuinely open
 
 The repository is **not** a finished ROM200 replacement. The near-term target
@@ -110,6 +127,7 @@ programme.
 | Hardware | `R200-I04`/`I07` Arculator capture + acceptance | **Open** |
 | Desktop | `R200-H01`–`H06` Wimp/Font/Sprite/BASIC/Filer/ColourTrans | **Not implemented** (documented stubs only) |
 | Desktop | `R200-H07` `*DESKTOP` | Minimal stub (sets desktop flag) |
+| Filing | `R200-F04` ADFS mount/read/write | **Partial (mount fixed)** — ADFS is registered and active before the prompt; the map is read from an attached `mkadfs` image. Directory create/lookup and write end-to-end still fail on the blank image. |
 | Filing | `R200-F10` wildcards/CSD/library | **Partial (subset)** — `*DIR`/`*LIB` dispatch fixed and plain paths resolve from CSD; `File$Path`, disc-backed end-to-end and ADFS mount activation remain. |
 | Filing | `R200-F08` new-map, `F12` RAMFS, `F13` ResourceFS | Partial/Open |
 

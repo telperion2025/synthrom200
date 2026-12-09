@@ -2617,6 +2617,76 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDR(0, 6, 0);           pc += 4;
     *c++ = A_STR(0, 7, 0x0C);        pc += 4;   /* marker[58c] = 2 */
 
+    /* R200-F04/F10: mount ADFS early and exercise the CSD-relative path
+     * through OS_File.  With no disc the geometry checks fail cleanly; with
+     * a disc attached this creates/locates/removes TSTDIR. */
+    /* Publish the mount table early (the original pass lives after the
+     * prompt loop and is unreachable). */
+    *c++ = A_MOV_IMM(4, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 20);      pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x0900);  pc += 4;   /* ROM mount template */
+    *c++ = A_MOV_IMM(5, 0x16);       pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 8);       pc += 4;   /* RAM table 0x1600 */
+    for (int mi = 0; mi < 8; mi++) {
+        *c++ = A_LDR(6, 4, (uint32_t)(mi * 4)); pc += 4;
+        *c++ = A_STR(6, 5, (uint32_t)(mi * 4)); pc += 4;
+    }
+    *c++ = A_MOV_IMM(6, 0x338);      pc += 4;
+    *c++ = A_STR(5, 6, 0);           pc += 4;   /* mount table pointer */
+    *c++ = A_MOV_IMM(6, 0x33C);      pc += 4;
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_STR(0, 6, 0);           pc += 4;   /* mount count = 1 */
+    *c++ = A_MOV_IMM(0, 2);          pc += 4;   /* OS_FSControl add */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ADFS_NAME_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ADFS_NAME_OFF & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ADFS_NAME_OFF & 0xFFu);     pc += 4;
+    *c++ = A_MOV_IMM(2, 3);          pc += 4;   /* FS number 3 */
+    *c++ = A_MOV_IMM(3, 1);          pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 16);      pc += 4;   /* version 1.00 */
+    *c++ = A_MOV_IMM(12, 29);        pc += 4;
+    *c++ = A_SWI(29);                pc += 4;
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0x40);        pc += 4;   /* marker[5c0] = add result */
+    *c++ = A_MOV_IMM(8, 0x338);      pc += 4;
+    *c++ = A_LDR(0, 8, 0);           pc += 4;
+    *c++ = A_STR(0, 7, 0x44);        pc += 4;   /* marker[5c4] = mount table */
+    *c++ = A_MOV_IMM(8, 0x33C);      pc += 4;
+    *c++ = A_LDR(0, 8, 0);           pc += 4;
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0x34);        pc += 4;   /* marker[5b4] = mount count */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;   /* OS_FSControl select */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ADFS_NAME_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ADFS_NAME_OFF & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ADFS_NAME_OFF & 0xFFu);     pc += 4;
+    *c++ = A_MOV_IMM(12, 29);        pc += 4;
+    *c++ = A_SWI(29);                pc += 4;
+    *c++ = A_STR(0, 7, 0x38);        pc += 4;   /* marker[5b8] = select result */
+    *c++ = A_MOV_IMM(6, 0x324);      pc += 4;
+    *c++ = A_LDR(0, 6, 0);           pc += 4;
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0x18);        pc += 4;   /* marker[598] = active FS */
+    *c++ = A_STR(0, 7, 0x3C);        pc += 4;   /* marker[5bc] = active FS */
+    *c++ = A_MOV_IMM(6, 0xB00);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x70);    pc += 4;
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_STR(0, 6, 0);           pc += 4;   /* writable flag */
+    /* Disc read diagnostic: OS_FSControl 5 reports ADFS free bytes. */
+    *c++ = A_MOV_IMM(0, 5);          pc += 4;
+    *c++ = A_MOV_IMM(12, 29);        pc += 4;
+    *c++ = A_SWI(29);                pc += 4;
+    *c++ = A_STR(0, 7, 0x48);        pc += 4;   /* marker[5c8] = free bytes */
+
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
