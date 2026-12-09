@@ -534,7 +534,7 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
 #define R2_SYSINFO_STR_OFF   0x711E0u
 #define R2_WRITEN_STR_OFF   0x70C70u
 #define R2_WS_DESC_OFF      0x71010u       /* workspace descriptor table (addr,value,term) */
-#define R2_FS_TABLE_OFF     0x70E00u       /* FileSwitch operation table (10 x 12-byte entries) */
+#define R2_FS_TABLE_OFF     0x70E00u       /* FileSwitch operation table (21 x 12-byte entries) */
 #define R2_FS_NAME_OFF      0x708C0u       /* filing-system name string */
 #define R2_FS_MOUNT_OFF     0x70900u       /* mounted filing-system table */
 #define R2_RESOURCE1_PREFIX_OFF 0x70920u   /* prefixed resource path */
@@ -708,7 +708,7 @@ static void check_layout(void)
         { "new dir block",   0x4200u, 0x500u },
         { "dir check block", 0x4800u, 0x500u },
         { "font cache",      0x9400u, 0x700u },
-        { "FS op table",     0x70E00u, 0xC0u },
+        { "FS op table",     0x70E00u, 0x100u }, /* 21 x 12-byte entries = 0xFC */
         { "pow10 table",     0x7F000u, 0x28u },
         { "workspace desc",  0x71010u, 0x60u },
         { "KERN workspace",  0x1F10u, 0x10u },
