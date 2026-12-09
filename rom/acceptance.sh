@@ -137,6 +137,9 @@ check "C02 text drawn into selected bank" sh -c "printf '%s\n' \"$markers\" | gr
 check "C02 invalid bank rejected"        sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[574\]=00000002' && printf '%s\n' \"$markers\" | grep -q 'marker\[578\]=00000002'"
 check "C02 mode restored to 0"           sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[57c\]=00000000'"
 check "C02 display bank programmed in MEMC" sh -c "printf '%s\n' \"$markers\" | grep -q 'vidstart=00040000'"
+# R200-F10: *DIR/*LIB command dispatch (no disc needed) selects root sector 2.
+check "F10 *DIR command selects CSD root"  sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[588\]=00000002'"
+check "F10 *LIB command selects root"      sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[58c\]=00000002'"
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
 #   marker[170]=original word at 0x10, [174]=claim result, [178]=word after

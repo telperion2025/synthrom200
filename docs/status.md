@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 71 passed, 0 failed |
+| `sh rom/acceptance.sh` | 73 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `97baa863fd538298c3fa6866af2cd9c1ae7facc6df18fb264759c166ea84679e` |
+| generated ROM sha256 | `d42eb55b4c7c26a06b5b21cff58ec60ec770657bfa2c2e9a590a90667e346415` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -80,6 +80,21 @@ are low value to migrate and are left deliberately.
   expansion (`marker[580]=01010100`). Text rendering in every depth is
   exercised by the 8bpp probe; the longer RDF/Wimp path is still out of scope.
 
+## Recent change: R200-F10 CSD and `*DIR`/`*LIB`
+
+- `*DIR` and `*LIB` are now wired into the CLI command chain (their code
+  existed but was unreachable), and the missing `"DIR TSTDIR"`, `"DIR $"` and
+  `"LIB $"` command strings are emitted into ROM.
+- `adfs_resolve` starts plain (unprefixed) paths at the CSD (`0x1F90`)
+  instead of always at the root; `$`, `@`, `%` and `^` keep their explicit
+  prefix semantics. This is the real CSD-relative path behaviour.
+- Verified without a disc by two boot-acceptance checks: `DIR $` sets
+  `CSDSEC=2` (`marker[588]`) and `LIB $` sets `LIBSEC=2` (`marker[58c]`).
+- Honest limit: the ADFS active-FS word is still zero in the late boot path
+  (the mount pass lives after the infinite prompt loop), so named/relative
+  path resolution and the guarded disc probes cannot yet be exercised
+  end-to-end. Fixing that mount activation is the next F04/F10 tail.
+
 ## What is genuinely open
 
 The repository is **not** a finished ROM200 replacement. The near-term target
@@ -95,6 +110,7 @@ programme.
 | Hardware | `R200-I04`/`I07` Arculator capture + acceptance | **Open** |
 | Desktop | `R200-H01`–`H06` Wimp/Font/Sprite/BASIC/Filer/ColourTrans | **Not implemented** (documented stubs only) |
 | Desktop | `R200-H07` `*DESKTOP` | Minimal stub (sets desktop flag) |
+| Filing | `R200-F10` wildcards/CSD/library | **Partial (subset)** — `*DIR`/`*LIB` dispatch fixed and plain paths resolve from CSD; `File$Path`, disc-backed end-to-end and ADFS mount activation remain. |
 | Filing | `R200-F08` new-map, `F12` RAMFS, `F13` ResourceFS | Partial/Open |
 
 ### I-series status

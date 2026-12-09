@@ -467,7 +467,7 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
 #define R2_ESCON_OFF        0x71310u
 #define R2_DIRROOT_OFF      0x71330u
 #define R2_DIRCMD_OFF       0x71320u
-#define R2_LIBROOT_OFF      0x71350u
+#define R2_LIBROOT_OFF      0x71358u
 #define R2_COMPACTCMD_OFF   0x71358u
 #define R2_CMPA_OFF         0x71340u
 #define R2_CMPB_OFF         0x71348u
@@ -722,8 +722,8 @@ static void check_layout(void)
         { "fx commands",     0x712E0u, 0x20u },
         { "esc commands",    0x71300u, 0x20u },
         { "dir commands",    0x71320u, 0x20u },
-        { "lib root cmd",    0x71350u, 0x08u },
-        { "compact cmd",     0x71358u, 0x08u },
+        { "lib root cmd",    0x71358u, 0x08u },
+
         { "desktop cmd",     0x71360u, 0x08u },
         { "desktop banner",  0x71380u, 0x28u },
         { "error stub str",  0x713A8u, 0x10u },
@@ -2586,6 +2586,36 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR_POST(0, 7, 4);      pc += 4;
     *c++ = A_SUBS_IMM(6, 6, 1);      pc += 4;
     *c++ = A_BNE(pc, c02_copy);      pc += 4;
+
+    /* R200-F10 probe (no disc required): *DIR $ and *LIB $ must be
+     * recognised and select the root directory sector 2. */
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x0030);  pc += 4;   /* "DIR $" */
+    *c++ = A_MOV_IMM(12, 5);         pc += 4;
+    *c++ = A_SWI(5);                 pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1F);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x90);    pc += 4;   /* CSDSEC */
+    *c++ = A_LDR(0, 6, 0);           pc += 4;
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 8);           pc += 4;   /* marker[588] = 2 */
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x0058);  pc += 4;   /* "LIB $" */
+    *c++ = A_MOV_IMM(12, 5);         pc += 4;
+    *c++ = A_SWI(5);                 pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1F);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0xB0);    pc += 4;   /* LIBSEC */
+    *c++ = A_LDR(0, 6, 0);           pc += 4;
+    *c++ = A_STR(0, 7, 0x0C);        pc += 4;   /* marker[58c] = 2 */
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -4996,6 +5026,19 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
     *c++ = A_ADD_IMM(6, 6, 0xA0); pc += 4;
     *c++ = A_STR(0, 6, 0); pc += 4;
+    /* Positive control: root-relative TSTDIR is a directory (type 2). */
+    *c++ = A_MOV_IMM(0, 5); pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38); pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x24); pc += 4;   /* "TSTDIR" */
+    *c++ = A_MOV_IMM(12, 8); pc += 4;
+    *c++ = A_SWI(8); pc += 4;                /* OS_File 5 */
+    *c++ = A_MOV_IMM(7, 2); pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24); pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580); pc += 4;
+    *c++ = A_STR(0, 7, 0x14); pc += 4;       /* marker[594] = 2 */
     /* *DIR TSTDIR -> CSD */
     *c++ = A_MOV_IMM(0, 0x38); pc += 4;
     *c++ = A_MOV_LSL(0, 0, 20); pc += 4;
@@ -5012,6 +5055,22 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
     *c++ = A_ADD_IMM(6, 6, 0xF0); pc += 4;
     *c++ = A_STR(0, 6, 0); pc += 4;            /* 0x1EF0: CSD after DIR TSTDIR */
+    *c++ = A_LDR(0, 6, 0); pc += 4;
+    *c++ = A_MOV_IMM(7, 2); pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24); pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580); pc += 4;
+    *c++ = A_STR(0, 7, 4); pc += 4;          /* marker[584] = CSD sector */
+    /* With CSD = TSTDIR, the plain name TSTDIR must resolve relative to
+     * it (TSTDIR.TSTDIR) and therefore not be found. */
+    *c++ = A_MOV_IMM(0, 5); pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38); pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x24); pc += 4;   /* "TSTDIR" */
+    *c++ = A_MOV_IMM(12, 8); pc += 4;
+    *c++ = A_SWI(8); pc += 4;
+    *c++ = A_STR(0, 7, 0x10); pc += 4;       /* marker[590] = 0 */
     /* *DIR $ -> root */
     *c++ = A_MOV_IMM(0, 0x38); pc += 4;
     *c++ = A_MOV_LSL(0, 0, 20); pc += 4;
@@ -5028,14 +5087,26 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
     *c++ = A_ADD_IMM(6, 6, 0xF4); pc += 4;
     *c++ = A_STR(0, 6, 0); pc += 4;
+    *c++ = A_MOV_IMM(7, 2); pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24); pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580); pc += 4;
+    *c++ = A_STR(0, 7, 8); pc += 4;          /* marker[588] = root sector 2 */
     /* *LIB $ -> library root sector 2 */
     *c++ = A_MOV_IMM(0, 0x38); pc += 4;
     *c++ = A_MOV_LSL(0, 0, 20); pc += 4;
     *c++ = A_ADD_IMM(0, 0, 0x070000); pc += 4;
     *c++ = A_ADD_IMM(0, 0, 0x1300); pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x0050); pc += 4;   /* "LIB $" */
+    *c++ = A_ADD_IMM(0, 0, 0x0058); pc += 4;   /* "LIB $" */
     *c++ = A_MOV_IMM(12, 5); pc += 4;
     *c++ = A_SWI(5); pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1F); pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0xB0); pc += 4;   /* LIBSEC */
+    *c++ = A_LDR(0, 6, 0); pc += 4;
+    *c++ = A_MOV_IMM(7, 2); pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24); pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580); pc += 4;
+    *c++ = A_STR(0, 7, 0x0C); pc += 4;       /* marker[58c] = 2 */
     /* metadata TSTDIR: type */
     *c++ = A_MOV_IMM(0, 5); pc += 4;
     *c++ = A_MOV_IMM(1, 0x38); pc += 4;
@@ -5115,6 +5186,34 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(0, 6, 0); pc += 4;
     uint32_t ren_skip_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_ren_skip", ren_skip_pc);
+    /* *DIR $ / *LIB $ are command-dispatch tests that need no disc. */
+    *c++ = A_MOV_IMM(0, 0x38); pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x1300); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x0030); pc += 4;   /* "DIR $" */
+    *c++ = A_MOV_IMM(12, 5); pc += 4;
+    *c++ = A_SWI(5); pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1F); pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x90); pc += 4;     /* CSDSEC */
+    *c++ = A_LDR(0, 6, 0); pc += 4;
+    *c++ = A_MOV_IMM(7, 2); pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24); pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580); pc += 4;
+    *c++ = A_STR(0, 7, 8); pc += 4;            /* marker[588] = 2 */
+    *c++ = A_MOV_IMM(0, 0x38); pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x1300); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x0058); pc += 4;   /* "LIB $" */
+    *c++ = A_MOV_IMM(12, 5); pc += 4;
+    *c++ = A_SWI(5); pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1F); pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0xB0); pc += 4;     /* LIBSEC */
+    *c++ = A_LDR(0, 6, 0); pc += 4;
+    *c++ = A_STR(0, 7, 0x0C); pc += 4;         /* marker[58c] = 2 */
 
     /* @. probe: the CSD alias resolves against the root directory.  Try a
      * name present in either fixture; accept the first that resolves. */
@@ -11348,6 +11447,29 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STMDB(13, 0x4810u);     pc += 4;   /* save r4, r11, lr */
     *c++ = A_MOV_REG(4, 1);          pc += 4;   /* r4 = path */
     *c++ = A_MOV_IMM(5, 2);          pc += 4;   /* r5 = root directory */
+    /* A path without a filesystem/path prefix is relative to the CSD. */
+    *c++ = A_LDRB(0, 4, 0);          pc += 4;
+    *c++ = A_CMP_IMM(0, 0x24);       pc += 4;   /* '$' */
+    ra_branch(&ra, "i_af_rel_skip0", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0x40);       pc += 4;   /* '@' */
+    ra_branch(&ra, "i_af_rel_skip1", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0x25);       pc += 4;   /* '%' */
+    ra_branch(&ra, "i_af_rel_skip2", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0x5E);       pc += 4;   /* '^' */
+    ra_branch(&ra, "i_af_rel_skip3", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(1, 0x1F);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 8);       pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x90);    pc += 4;   /* CSDSEC */
+    *c++ = A_LDR(0, 1, 0);           pc += 4;
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    ra_branch(&ra, "i_af_rel_skip4", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_MOV_REG(5, 0);          pc += 4;   /* start at CSD */
+    uint32_t af_rel_skip = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "i_af_rel_skip0", af_rel_skip);
+    ra_patch_val(&ra, "i_af_rel_skip1", af_rel_skip);
+    ra_patch_val(&ra, "i_af_rel_skip2", af_rel_skip);
+    ra_patch_val(&ra, "i_af_rel_skip3", af_rel_skip);
+    ra_patch_val(&ra, "i_af_rel_skip4", af_rel_skip);
 
     uint32_t af_component = pc;
     *c++ = A_LDRB(0, 4, 0);          pc += 4;
@@ -13808,37 +13930,56 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_esc_fail", cli_no_special_pc);
     rom[ifx_fx_done_268] = A_B(ROM_BASE_ADDR + (uint32_t)ifx_fx_done_268 * 4, done_pc);
     rom[ifx_fx_nospec_272] = A_B(ROM_BASE_ADDR + (uint32_t)ifx_fx_nospec_272 * 4, cli_try_esc_pc);
-    ra_patch_val(&ra, "i_cli_rnm_0", cli_try_cdir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_1", cli_try_cdir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_2", cli_try_cdir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_3", cli_try_cdir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_4", cli_try_cdir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_5", cli_try_cdir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_sp", cli_try_cdir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_0", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_1", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_2", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_3", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_4", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_5", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_sp", cli_try_dir_pc);
     ra_patch_val(&ra, "i_cli_rnm_s1", cli_rnm_old);
     ra_patch_val(&ra, "i_cli_rnm_c1n", cli_rnm_c1e);
     ra_patch_val(&ra, "i_cli_rnm_c1s", cli_rnm_c1e);
-    ra_patch_val(&ra, "i_cli_rnm_c1f", cli_try_cdir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_nonew", cli_try_cdir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_s2e", cli_try_cdir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_c1f", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_nonew", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_s2e", cli_try_dir_pc);
     ra_patch_val(&ra, "i_cli_rnm_s2s", cli_rnm_new);
     ra_patch_val(&ra, "i_cli_rnm_c2n", cli_rnm_c2e);
     ra_patch_val(&ra, "i_cli_rnm_c2s", cli_rnm_c2e);
-    ra_patch_val(&ra, "i_cli_rnm_c2f", cli_try_cdir_pc);
+    ra_patch_val(&ra, "i_cli_rnm_c2f", cli_try_dir_pc);
     ra_patch_val(&ra, "i_cli_rnm_call", adfs_rename_pc);
     ra_patch_val(&ra, "i_cli_rnm_done", done_pc);
-    ra_patch_val(&ra, "i_cli_cdir_0", cli_try_rmv_pc);
-    ra_patch_val(&ra, "i_cli_cdir_1", cli_try_rmv_pc);
-    ra_patch_val(&ra, "i_cli_cdir_2", cli_try_rmv_pc);
-    ra_patch_val(&ra, "i_cli_cdir_3", cli_try_rmv_pc);
-    ra_patch_val(&ra, "i_cli_cdir_sp", cli_try_rmv_pc);
+    ra_patch_val(&ra, "i_cli_cdir_0", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_cdir_1", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_cdir_2", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_cdir_3", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_cdir_sp", cli_try_dir_pc);
     ra_patch_val(&ra, "i_cli_cdir_s", cli_cdir_cp);
     ra_patch_val(&ra, "i_cli_cdir_cpn", cli_cdir_cpe);
     ra_patch_val(&ra, "i_cli_cdir_cps", cli_cdir_cpe);
-    ra_patch_val(&ra, "i_cli_cdir_cpf", cli_try_rmv_pc);
-    ra_patch_val(&ra, "i_cli_cdir_empty", cli_try_rmv_pc);
+    ra_patch_val(&ra, "i_cli_cdir_cpf", cli_try_dir_pc);
+    ra_patch_val(&ra, "i_cli_cdir_empty", cli_try_dir_pc);
     ra_patch_val(&ra, "i_cli_cdir_call", adfs_mkdir_pc);
     ra_patch_val(&ra, "i_cli_cdir_done", done_pc);
+    rom[i_cli_dir_0] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_0 * 4, cli_try_lib_pc);
+    rom[i_cli_dir_1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_1 * 4, cli_try_lib_pc);
+    rom[i_cli_dir_2] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_2 * 4, cli_try_lib_pc);
+    rom[i_cli_dir_3] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_3 * 4, cli_try_lib_pc);
+    rom[i_cli_dir_root0] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_root0 * 4, cli_try_lib_pc);
+    rom[i_cli_dir_root1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_root1 * 4, cli_try_lib_pc);
+    rom[i_cli_dir_root_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_dir_root_done * 4, done_pc);
+    rom[i_cli_dir_fail] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_dir_fail * 4, done_pc);
+    rom[i_cli_dir_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_dir_done * 4, done_pc);
+    rom[i_cli_lib_0] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_lib_0 * 4, cli_try_rmv_pc);
+    rom[i_cli_lib_1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_lib_1 * 4, cli_try_rmv_pc);
+    rom[i_cli_lib_2] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_lib_2 * 4, cli_try_rmv_pc);
+    rom[i_cli_lib_sp] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_lib_sp * 4, cli_try_rmv_pc);
+    rom[i_cli_lib_root0] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_lib_root0 * 4, cli_try_rmv_pc);
+    rom[i_cli_lib_root1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_lib_root1 * 4, cli_try_rmv_pc);
+    rom[i_cli_lib_root_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_lib_root_done * 4, done_pc);
+    rom[i_cli_lib_fail] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_lib_fail * 4, done_pc);
+    rom[i_cli_lib_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_lib_done * 4, done_pc);
+    rom[i_cli_lib_done2] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_lib_done2 * 4, done_pc);
     ra_patch_val(&ra, "i_cli_rmv_0", cli_try_fx_pc);
     ra_patch_val(&ra, "i_cli_rmv_1", cli_try_fx_pc);
     ra_patch_val(&ra, "i_cli_rmv_2", cli_try_fx_pc);
@@ -14421,6 +14562,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char rc[] = "RENAME RENSRC RENDBG"; for (unsigned i = 0; i < sizeof rc; i++) rb[R2_RENCMD_OFF + i] = (uint8_t)rc[i]; }
         { static const char rbad[] = "RENAME RENSRC $"; for (unsigned i = 0; i < sizeof rbad; i++) rb[R2_RENBAD_OFF + i] = (uint8_t)rbad[i]; }
         { static const char dc[] = "CDIR TSTDIR"; for (unsigned i = 0; i < sizeof dc; i++) rb[R2_CDIRCMD_OFF + i] = (uint8_t)dc[i]; }
+        { static const char d1[] = "DIR TSTDIR"; for (unsigned i = 0; i < sizeof d1; i++) rb[R2_DIRCMD_OFF + i] = (uint8_t)d1[i]; }
+        { static const char d2[] = "DIR $"; for (unsigned i = 0; i < sizeof d2; i++) rb[R2_DIRCMD_OFF + 0x10 + i] = (uint8_t)d2[i]; }
+        { static const char l1[] = "LIB $"; for (unsigned i = 0; i < sizeof l1; i++) rb[R2_LIBROOT_OFF + i] = (uint8_t)l1[i]; }
         { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
         { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
         { static const char es[] = "StubError"; for (unsigned i = 0; i < sizeof es; i++) rb[R2_ERRSTR2_OFF + i] = (uint8_t)es[i]; }
