@@ -113,6 +113,7 @@ check "D05 event generate disabled" sh -c "printf '%s\n' \"$markers\" | grep -q 
 #   G01: a variable set by *SET survives after the command buffer is reused.
 check "G01 variable persists across commands" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1e0\]=00000037'"
 check "G01 <Var> expansion (*SET EW <EV>)" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1d8\]=0000002a'"
+check "G01 | escape keeps < literal" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1d4\]=00000000'"
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
 #   marker[170]=original word at 0x10, [174]=claim result, [178]=word after

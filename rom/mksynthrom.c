@@ -1066,7 +1066,7 @@ static void emit_cli_expand(uint32_t **cpp, uint32_t *pcp, uint32_t *rom)
         pend[npend].idx = _i; pend[npend].base = (baseop); \
         pend[npend].label = &(lblvar); npend++; \
     } while (0)
-    uint32_t Lcopy, Lexp, Lfind, Lhave, Llookup, Lnext, Lcmp, Lcondend;
+    uint32_t Lcopy, Lexp, Lesc, Lfind, Lhave, Llookup, Lnext, Lcmp, Lcondend;
     uint32_t Lsub, Lsubdone, Lemit, Lnextd, Ldloop, Ldone, Llit, Lcopydone;
 
     /* R5 = 0x9104 scratch */
@@ -1077,6 +1077,8 @@ Lcopy = EH();
     *c++ = A_LDRB(0, 4, 0);     pc += 4;
     *c++ = A_CMP_IMM(0, 0);     pc += 4;
     EB(0x0A000000u, Lcopydone);
+    *c++ = A_CMP_IMM(0, '|');   pc += 4;
+    EB(0x0A000000u, Lesc);      /* escape: copy next char literally */
     *c++ = A_CMP_IMM(0, '<');   pc += 4;
     EB(0x0A000000u, Lexp);
     *c++ = A_STRB(0, 5, 0);     pc += 4;
@@ -1177,6 +1179,15 @@ Llit = EH();
     *c++ = A_STRB(0, 5, 0);     pc += 4;
     *c++ = A_ADD_IMM(5, 5, 1);  pc += 4;
     *c++ = A_ADD_IMM(4, 4, 1);  pc += 4;   /* copy '<', continue */
+    EB(0xEA000000u, Lcopy);
+Lesc = EH();
+    *c++ = A_ADD_IMM(4, 4, 1);  pc += 4;   /* skip '|' */
+    *c++ = A_LDRB(0, 4, 0);     pc += 4;
+    *c++ = A_CMP_IMM(0, 0);     pc += 4;
+    EB(0x0A000000u, Lcopydone); /* trailing '|' -> end */
+    *c++ = A_STRB(0, 5, 0);     pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);  pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 1);  pc += 4;
     EB(0xEA000000u, Lcopy);
 Lcopydone = EH();
     *c++ = A_MOV_IMM(0, 0);     pc += 4;
@@ -2055,6 +2066,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_cli_oscli(&c, &pc, "SET EV 42");
     emit_cli_oscli(&c, &pc, "SET EW <EV>");
     emit_read_var(&c, &pc, "EW", 0xD8);
+    emit_cli_oscli(&c, &pc, "SET EWG |<EV>");
+    emit_read_var(&c, &pc, "EWG", 0xD4);   /* expect 0 (literal <EV>) */
 
 
     /* G04: *ERROR must raise through the error path (count at 0x1A08). */
