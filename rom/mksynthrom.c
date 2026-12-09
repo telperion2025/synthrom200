@@ -118,6 +118,10 @@ static uint32_t A_MOVS_PC(int rn)                    { return 0xE1B0F000u | ((ui
 #define A_SPIN        0xEAFFFFFEu
 
 #define ROM_BASE_ADDR 0x03800000u
+
+/* Video memory lives 256K into DRAM so multi-bank/large modes never overlap
+ * the logical pages the ROM maps at physical 0x8000 (stack, font cache). */
+#define R2_SCREEN_OFF   0x00040000u
 #define ROM_WORDS     0x400u   /* 4KB dummy ROM image */
 
 #include "asm.h"
@@ -189,17 +193,19 @@ static void emit_video_setup(uint32_t **cpp, uint32_t *pcp,
     *c++ = A_MOV_IMM(10, 1);        pc += 4;
     *c++ = A_MOV_LSL(10, 10, 17);   pc += 4;
     *c++ = A_ADD_REG(10, 9, 10);    pc += 4;
-    *c++ = A_STR(10, 10, 0);        pc += 4;   /* vstart = 0 */
+    *c++ = A_ADD_IMM(10, 10, R2_SCREEN_OFF / 4); pc += 4;
+    *c++ = A_STR(10, 10, 0);        pc += 4;   /* vstart = screen base */
     *c++ = A_MOV_IMM(10, 2);        pc += 4;
     *c++ = A_MOV_LSL(10, 10, 17);   pc += 4;
     *c++ = A_ADD_REG(10, 9, 10);    pc += 4;
-    *c++ = A_MOV_IMM(11, 0x40);     pc += 4;
-    *c++ = A_MOV_LSL(11, 11, 8);    pc += 4;
+    *c++ = A_MOV_IMM(11, 0x14);     pc += 4;
+    *c++ = A_MOV_LSL(11, 11, 12);   pc += 4;
     *c++ = A_ADD_REG(10, 10, 11);   pc += 4;
-    *c++ = A_STR(10, 10, 0);        pc += 4;   /* vend = 0x00010000 */
+    *c++ = A_STR(10, 10, 0);        pc += 4;   /* vend = screen base + 64K */
 
     *c++ = A_MOV_IMM(4, 2);         pc += 4;
     *c++ = A_MOV_LSL(4, 4, 24);     pc += 4;   /* physical DRAM base */
+    *c++ = A_ADD_IMM(4, 4, R2_SCREEN_OFF); pc += 4;
     *c++ = A_MOV_IMM(10, 0x38);     pc += 4;
     *c++ = A_MOV_LSL(10, 10, 20);   pc += 4;
     *c++ = A_ADD_IMM(10, 10, fill_off & 0xFF0000u); pc += 4;
@@ -276,18 +282,18 @@ static void emit_row_advance(uint32_t **cpp, uint32_t *pcp)
     *c++ = A_ADD_IMM(1, 1, 1);       pc += 4;
     *c++ = A_STR(1, 3, 0x40);        pc += 4;   /* scroll count */
     *c++ = A_LDR(9, 3, 20);          pc += 4;   /* top row */
-    *c++ = A_MOV_LSL(0, 9, 9);       pc += 4;
-    *c++ = A_MOV_LSL(1, 9, 7);       pc += 4;
-    *c++ = A_ADD_REG(0, 0, 1);       pc += 4;   /* top*640 */
-    *c++ = A_MOV_IMM(1, 2);          pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 24);      pc += 4;   /* 0x02000000 */
-    *c++ = A_ADD_REG(0, 1, 0);       pc += 4;   /* destination */
-    *c++ = A_ADD_IMM(1, 0, 640);     pc += 4;   /* source */
+    *c++ = A_LDR(12, 3, 40);         pc += 4;   /* bytes per row */
+    *c++ = A_LDR(0, 3, 32);          pc += 4;   /* screen base */
+    *c++ = A_MOV_LSL(1, 9, 3);       pc += 4;   /* top * 8 pixels */
+    *c++ = A_MUL(1, 1, 12);          pc += 4;   /* top * 8 * bpr */
+    *c++ = A_ADD_REG(0, 0, 1);       pc += 4;   /* destination */
+    *c++ = A_MOV_LSL(1, 12, 3);      pc += 4;   /* one text row */
+    *c++ = A_ADD_REG(1, 0, 1);       pc += 4;   /* source */
     *c++ = A_LDR(10, 3, 12);         pc += 4;   /* bottom */
     *c++ = A_SUB_REG(10, 10, 9);     pc += 4;
-    *c++ = A_MOV_LSL(12, 10, 9);     pc += 4;
-    *c++ = A_MOV_LSL(10, 10, 7);     pc += 4;
-    *c++ = A_ADD_REG(12, 12, 10);    pc += 4;   /* bytes */
+    *c++ = A_MOV_LSL(12, 10, 3);     pc += 4;
+    *c++ = A_LDR(9, 3, 40);          pc += 4;   /* bpr */
+    *c++ = A_MUL(12, 12, 9);         pc += 4;   /* bytes */
     *c++ = A_CMP_IMM(12, 0);         pc += 4;
     uint32_t clr_addr = pc;
     uint32_t *clr_br = c;
@@ -300,7 +306,8 @@ static void emit_row_advance(uint32_t **cpp, uint32_t *pcp)
     uint32_t ra_clear_pc = pc;
     *clr_br = A_BEQ(clr_addr, ra_clear_pc);
     *c++ = A_MOV_IMM(10, 0);         pc += 4;
-    *c++ = A_MOV_IMM(12, 640);       pc += 4;
+    *c++ = A_LDR(12, 3, 40);         pc += 4;   /* bpr */
+    *c++ = A_MOV_LSL(12, 12, 3);     pc += 4;   /* one text row */
     uint32_t ra_clr_loop = pc;
     *c++ = A_STRB_POST(10, 0, 1);    pc += 4;
     *c++ = A_SUBS_IMM(12, 12, 1);    pc += 4;
@@ -329,54 +336,69 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
     *c++ = A_MOV_IMM(12, 0x94);     pc += 4;
     *c++ = A_MOV_LSL(12, 12, 8);    pc += 4;   /* 0x9400 RAM font */
     *c++ = A_ADD_REG(2, 12, 2);     pc += 4;
+    /* Screen address is base + pixel_y * bytes_per_row + x * 2^depth. */
+    *c++ = A_MOV_IMM(4, 0x78);      pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;   /* VDU block */
     *c++ = A_MOV_IMM(3, 0x70);      pc += 4;
-    *c++ = A_LDRB(1, 3, 0);         pc += 4;
+    *c++ = A_LDRB(5, 3, 0);         pc += 4;   /* cursor column */
     *c++ = A_MOV_IMM(3, 0x74);      pc += 4;
-    *c++ = A_LDRB(0, 3, 0);         pc += 4;
-    *c++ = A_MOV_LSL(12, 0, 6);     pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 4);      pc += 4;
-    *c++ = A_ADD_REG(12, 12, 0);    pc += 4;
-    *c++ = A_MOV_IMM(0, 2);         pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 24);     pc += 4;
-    *c++ = A_ADD_REG(12, 12, 0);    pc += 4;
-    *c++ = A_ADD_REG(12, 12, 1);    pc += 4;
-    *c++ = A_MOV_IMM(3, 0x78);      pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 4);      pc += 4;
-    *c++ = A_LDR(1, 3, 0x44);       pc += 4;   /* foreground */
-    *c++ = A_MOV_IMM(3, 0);         pc += 4;
+    *c++ = A_LDRB(6, 3, 0);         pc += 4;   /* cursor pixel y */
+    *c++ = A_LDR(8, 4, 40);         pc += 4;   /* bytes per row */
+    *c++ = A_MUL(6, 6, 8);          pc += 4;
+    *c++ = A_LDR(7, 4, 32);         pc += 4;   /* screen base */
+    *c++ = A_ADD_REG(7, 7, 6);      pc += 4;   /* row address */
+    *c++ = A_LDR(9, 4, 44);         pc += 4;   /* depth shift */
+    *c++ = A_MOV_LSL_REG(10, 5, 9); pc += 4;   /* column * bytes/pixel */
+    *c++ = A_ADD_REG(12, 7, 10);    pc += 4;   /* cell address */
+    *c++ = A_LDR(1, 4, 0x44);       pc += 4;   /* foreground */
+    *c++ = A_MOV_IMM(5, 0);         pc += 4;   /* inversion mask */
     *c++ = A_CMP_IMM(1, 0);         pc += 4;
     uint32_t dc_mask_addr = pc;
     uint32_t *dc_mask_br = c;
     *c++ = A_BNE(pc, 0);            pc += 4;
-    *c++ = A_MOV_IMM(3, 0xFF);      pc += 4;
+    *c++ = A_MOV_IMM(5, 0xFF);      pc += 4;
     *dc_mask_br = A_BNE(dc_mask_addr, pc);
-    *c++ = A_MOV_REG(1, 3);         pc += 4;   /* inversion mask */
-    for (int row = 0; row < 8; row++) {
-        *c++ = A_LDRB_POST(0, 2, 1); pc += 4;
-        *c++ = A_EOR_REG(0, 0, 1);   pc += 4;
-        *c++ = A_STRB(0, 12, (uint32_t)(row * 80)); pc += 4;
-    }
+    /* Per-depth expansion table at ROM 0x03872400 + depth*2048 + glyph*8. */
+    *c++ = A_MOV_IMM(6, 0x38);      pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 20);     pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x70000);pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x2400); pc += 4;
+    *c++ = A_MOV_LSL(3, 9, 11);     pc += 4;   /* depth * 2048 */
+    *c++ = A_ADD_REG(6, 6, 3);      pc += 4;
+    *c++ = A_MOV_IMM(7, 1);         pc += 4;
+    *c++ = A_MOV_LSL_REG(7, 7, 9);  pc += 4;   /* bytes per pixel */
+    *c++ = A_MOV_IMM(10, 8);        pc += 4;   /* eight glyph rows */
+    uint32_t dc_row_loop = pc;
+    *c++ = A_LDRB_POST(0, 2, 1);    pc += 4;
+    *c++ = A_EOR_REG(0, 0, 5);      pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 3);      pc += 4;
+    *c++ = A_ADD_REG(0, 6, 0);      pc += 4;
+    *c++ = A_MOV_REG(9, 7);         pc += 4;
+    uint32_t dc_copy_loop = pc;
+    *c++ = A_LDRB_POST(1, 0, 1);    pc += 4;
+    *c++ = A_STRB_POST(1, 12, 1);   pc += 4;
+    *c++ = A_SUBS_IMM(9, 9, 1);     pc += 4;
+    *c++ = A_BNE(pc, dc_copy_loop); pc += 4;
+    *c++ = A_SUB_REG(1, 8, 7);      pc += 4;   /* bpr - cell bytes */
+    *c++ = A_ADD_REG(12, 12, 1);    pc += 4;
+    *c++ = A_SUBS_IMM(10, 10, 1);   pc += 4;
+    *c++ = A_BNE(pc, dc_row_loop);  pc += 4;
     *c++ = A_MOV_IMM(3, 0x70);      pc += 4;
     *c++ = A_LDRB(0, 3, 0);         pc += 4;
     *c++ = A_ADD_IMM(0, 0, 1);      pc += 4;
     *c++ = A_STRB(0, 3, 0);         pc += 4;
-    *c++ = A_MOV_IMM(3, 0x78);      pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 4);      pc += 4;
-    *c++ = A_STR(0, 3, 24);         pc += 4;   /* VDU cursor x */
+    *c++ = A_STR(0, 4, 24);         pc += 4;   /* VDU cursor x */
 
     /* Wrap at the right edge of the text window. */
-    *c++ = A_MOV_IMM(3, 0x78);      pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 4);      pc += 4;
-    *c++ = A_LDR(1, 3, 16);         pc += 4;   /* window right */
-    *c++ = A_MOV_IMM(2, 0x70);      pc += 4;
-    *c++ = A_LDRB(0, 2, 0);         pc += 4;
+    *c++ = A_LDR(1, 4, 16);         pc += 4;   /* window right */
+    *c++ = A_LDRB(0, 3, 0);         pc += 4;
     *c++ = A_CMP_R(0, 1);           pc += 4;
     uint32_t dc_addr = pc;
     uint32_t *dc_br = c;
     *c++ = A_BLE(pc, 0);            pc += 4;
-    *c++ = A_LDR(1, 3, 8);          pc += 4;   /* window left */
-    *c++ = A_STRB(1, 2, 0);         pc += 4;
-    *c++ = A_STR(1, 3, 24);         pc += 4;
+    *c++ = A_LDR(1, 4, 8);          pc += 4;   /* window left */
+    *c++ = A_STRB(1, 3, 0);         pc += 4;
+    *c++ = A_STR(1, 4, 24);         pc += 4;
     emit_row_advance(&c, &pc);
     *dc_br = A_BLE(dc_addr, pc);
 
@@ -513,6 +535,8 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 19,9,9},
 };
 #define R2_KEYMAP_OFF       0x72000u
+#define R2_MODE_TABLE_OFF   0x71400u       /* 16 modes x 8 words (32 bytes) */
+#define R2_FONT_EXP_OFF     0x72400u       /* 4 depths x 256 glyph bytes x 8 */
 #define R2_ATDIR_OFF        0x71170u       /* @. name (fixture 1) */
 #define R2_ATDIR2_OFF       0x71180u       /* @. name (fixture 2) */
 #define R2_RAMFS_NAME_OFF   0x70CA0u
@@ -541,6 +565,30 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
 
 /* Minimal 8x8 console font.  Unspecific glyphs are blank; bit 0 is the
  * leftmost pixel, matching VIDC 1bpp packing. */
+/* RISC OS 2 numbered-mode geometry (public mode table).  Each entry is
+ * {columns, rows, x pixels, y pixels, bytes per row, depth shift, size,
+ * reserved}.  Depth shift is log2(colour bits): 0=1bpp, 1=2bpp, 2=4bpp,
+ * 3=8bpp.  Text-only modes 3/6 are modelled as their bitmap equivalents so
+ * the VDU driver can honour their geometry. */
+static const uint32_t r2_mode_table[16][8] = {
+    { 80, 32, 640, 256,  80, 0, 20480, 0 }, /* 0: 640x256 1bpp */
+    { 40, 32, 320, 256,  80, 1, 20480, 0 }, /* 1: 320x256 2bpp */
+    { 20, 32, 160, 256,  80, 2, 20480, 0 }, /* 2: 160x256 4bpp */
+    { 80, 25, 640, 250,  80, 0, 20000, 0 }, /* 3: text 80x25 */
+    { 40, 32, 320, 256,  40, 0, 10240, 0 }, /* 4: 320x256 1bpp */
+    { 20, 32, 160, 256,  40, 1, 10240, 0 }, /* 5: 160x256 2bpp */
+    { 40, 25, 320, 250,  40, 0, 10000, 0 }, /* 6: text 40x25 */
+    { 40, 25, 320, 250, 160, 2, 40000, 0 }, /* 7: teletext 40x25 */
+    { 80, 32, 640, 256, 160, 1, 40960, 0 }, /* 8: 640x256 2bpp */
+    { 40, 32, 320, 256, 160, 2, 40960, 0 }, /* 9: 320x256 4bpp */
+    { 20, 32, 160, 256, 160, 3, 40960, 0 }, /* 10: 160x256 8bpp */
+    { 80, 25, 640, 250, 160, 1, 40000, 0 }, /* 11: 640x250 2bpp */
+    { 80, 32, 640, 256, 320, 2, 81920, 0 }, /* 12: 640x256 4bpp */
+    { 40, 32, 320, 256, 320, 3, 81920, 0 }, /* 13: 320x256 8bpp */
+    { 80, 25, 640, 250, 320, 2, 80000, 0 }, /* 14: 640x250 4bpp */
+    { 80, 32, 640, 256, 640, 3, 163840, 0 } /* 15: 640x256 8bpp */
+};
+
 static const uint8_t r2_font[64][8] = {
     [' ' - 0x20] = { 0 },
     ['*' - 0x20] = { 0x00, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x00, 0 },
@@ -697,7 +745,7 @@ static void check_layout(void)
         { "Billion name",    0x70F00u, 0x10u },
         { "Root dir name",   0x70F10u, 0x10u },
         { "ADFS path strings",0x70F20u, 0xE0u },
-        { "VDU variables",   0x780u, 0x40u },
+        { "VDU variables",   0x780u, 0x80u },
         { "RTC clock",       0xC00u, 0x08u },
         { "CMOS RAM",        0xD00u, 0x100u },
         { "palette colours", 0x1B00u, 0x40u },
@@ -708,6 +756,8 @@ static void check_layout(void)
         { "new dir block",   0x4200u, 0x500u },
         { "dir check block", 0x4800u, 0x500u },
         { "font cache",      0x9400u, 0x700u },
+        { "mode table",      0x71400u, 0x200u },
+        { "font expansion",  0x72400u, 0x2000u },
         { "FS op table",     0x70E00u, 0x100u }, /* 21 x 12-byte entries = 0xFC */
         { "pow10 table",     0x7F000u, 0x28u },
         { "workspace desc",  0x71010u, 0x60u },
@@ -725,6 +775,8 @@ static void check_layout(void)
         { "error block",     0x1A00u, 0x40u },
         { "mouse state",     0x1A80u, 0x20u },
         { "event state",     0x1AA0u, 0x10u },
+        { "C02 scratch",     0x1AC0u, 0x40u },
+        { "C02 OS_Word",     0x1F00u, 0x10u },
         { "var names",       0x9004u, 0x100u },
         { "expand buffer",   0x9104u, 0x100u },
         { "ADFS handle state",0x1440u, 0x40u },
@@ -1655,6 +1707,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(0, 4, 28);         pc += 4;   /* cursor y */
     *c++ = A_MOV_IMM(0, 2);         pc += 4;
     *c++ = A_MOV_LSL(0, 0, 24);     pc += 4;
+    *c++ = A_ADD_IMM(0, 0, R2_SCREEN_OFF); pc += 4;
     *c++ = A_STR(0, 4, 32);         pc += 4;   /* screen base */
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
     *c++ = A_STR(0, 4, 36);         pc += 4;   /* mode */
@@ -2378,6 +2431,161 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;
     *c++ = A_ADD_IMM(6, 6, 0x1BC);   pc += 4;   /* physical marker 0x1BC */
     *c++ = A_STR(0, 6, 0);           pc += 4;
+
+    /* R200-C02 probes: mode geometry, screen banking and banked drawing.
+     * Results live in logical scratch 0x1AC0 so the mode-13 clear cannot
+     * destroy them; they are copied to physical markers 0x540+ at the end. */
+    *c++ = A_MOV_IMM(10, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(10, 10, 8);     pc += 4;
+    *c++ = A_ADD_IMM(10, 10, 0xC0);  pc += 4;   /* scratch 0x1AC0 */
+    *c++ = A_MOV_IMM(9, 0x1F);       pc += 4;
+    *c++ = A_MOV_LSL(9, 9, 8);       pc += 4;   /* OS_Word block 0x1F00 */
+    /* marker[540] = initial mode (0). */
+    *c++ = A_MOV_IMM(0, 135);        pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;   /* OS_Byte 135 */
+    *c++ = A_STR(2, 10, 0);          pc += 4;
+    /* VDU 22,13: 320x256, 256 colours. */
+    *c++ = A_MOV_IMM(0, 22);         pc += 4;
+    *c++ = A_MOV_IMM(12, 0);         pc += 4;
+    *c++ = A_SWI(0);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 13);         pc += 4;
+    *c++ = A_MOV_IMM(12, 0);         pc += 4;
+    *c++ = A_SWI(0);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 135);        pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_STR(2, 10, 4);          pc += 4;   /* marker[544] = 13 */
+    /* OS_Word 0 read VDU variables 0,10,11,12,13. */
+    int c02_vars[5] = { 0, 10, 11, 12, 13 };
+    for (int vi = 0; vi < 5; vi++) {
+        *c++ = A_MOV_IMM(0, (uint32_t)c02_vars[vi]); pc += 4;
+        *c++ = A_STR(0, 9, 0);       pc += 4;
+        *c++ = A_MOV_IMM(0, 0);      pc += 4;
+        *c++ = A_MOV_REG(1, 9);      pc += 4;
+        *c++ = A_MOV_IMM(12, 7);     pc += 4;
+        *c++ = A_SWI(7);             pc += 4;   /* OS_Word 0 */
+        *c++ = A_LDR(0, 9, 4);       pc += 4;
+        *c++ = A_STR(0, 10, (uint32_t)(8 + vi * 4)); pc += 4;
+    }
+    /* Draw 'A' in the 8bpp mode and read the first glyph row from the
+     * mode's screen base.  8bpp expansion of font row 0x0E is 00 01 01 01. */
+    *c++ = A_MOV_IMM(0, 'A');        pc += 4;
+    *c++ = A_MOV_IMM(12, 0);         pc += 4;
+    *c++ = A_SWI(0);                 pc += 4;
+    *c++ = A_MOV_IMM(6, 2);          pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, R2_SCREEN_OFF); pc += 4;
+    *c++ = A_LDR(0, 6, 0);           pc += 4;
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0);           pc += 4;   /* marker[580] = 01010100 */
+    /* VDU 22,0: restore 640x256 1bpp and reset banks. */
+    *c++ = A_MOV_IMM(0, 22);         pc += 4;
+    *c++ = A_MOV_IMM(12, 0);         pc += 4;
+    *c++ = A_SWI(0);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 0);         pc += 4;
+    *c++ = A_SWI(0);                 pc += 4;
+    /* OS_Byte 112 selects VDU bank 2 (old bank returned in R1). */
+    *c++ = A_MOV_IMM(0, 112);        pc += 4;
+    *c++ = A_MOV_IMM(1, 2);          pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_STR(1, 10, 28);         pc += 4;   /* marker[55c] = 0 */
+    *c++ = A_MOV_IMM(0, 250);        pc += 4;
+    *c++ = A_MOV_IMM(1, 0);          pc += 4;
+    *c++ = A_MOV_IMM(2, 0xFF);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_STR(1, 10, 32);         pc += 4;   /* marker[560] = 2 */
+    /* OS_Word 0 variable 8 = screen base (should be 0x0200A000). */
+    *c++ = A_MOV_IMM(0, 8);          pc += 4;
+    *c++ = A_STR(0, 9, 0);           pc += 4;
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_MOV_REG(1, 9);          pc += 4;
+    *c++ = A_MOV_IMM(12, 7);         pc += 4;
+    *c++ = A_SWI(7);                 pc += 4;
+    *c++ = A_LDR(0, 9, 4);           pc += 4;
+    *c++ = A_STR(0, 10, 36);         pc += 4;   /* marker[564] */
+    /* OS_Byte 113 selects display bank 2. */
+    *c++ = A_MOV_IMM(0, 113);        pc += 4;
+    *c++ = A_MOV_IMM(1, 2);          pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_STR(1, 10, 40);         pc += 4;   /* marker[568] = 0 */
+    *c++ = A_MOV_IMM(0, 251);        pc += 4;
+    *c++ = A_MOV_IMM(1, 0);          pc += 4;
+    *c++ = A_MOV_IMM(2, 0xFF);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_STR(1, 10, 44);         pc += 4;   /* marker[56c] = 2 */
+    /* Home the cursor and draw 'A' into bank 2. */
+    *c++ = A_MOV_IMM(0, 118);        pc += 4;
+    *c++ = A_MOV_IMM(1, 6);          pc += 4;
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 118);        pc += 4;
+    *c++ = A_MOV_IMM(1, 7);          pc += 4;
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 'A');        pc += 4;
+    *c++ = A_MOV_IMM(12, 0);         pc += 4;
+    *c++ = A_SWI(0);                 pc += 4;
+    *c++ = A_MOV_IMM(6, 2);          pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x4A000); pc += 4;   /* bank 2 base */
+    *c++ = A_LDR(0, 6, 0);           pc += 4;
+    *c++ = A_STR(0, 10, 48);         pc += 4;   /* marker[570] = glyph row */
+    /* An out-of-range bank is rejected and leaves the selection alone. */
+    *c++ = A_MOV_IMM(0, 112);        pc += 4;
+    *c++ = A_MOV_IMM(1, 200);        pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_STR(1, 10, 52);         pc += 4;   /* marker[574] = 2 */
+    *c++ = A_MOV_IMM(0, 250);        pc += 4;
+    *c++ = A_MOV_IMM(1, 0);          pc += 4;
+    *c++ = A_MOV_IMM(2, 0xFF);       pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_STR(1, 10, 56);         pc += 4;   /* marker[578] = 2 */
+    /* Restore both banks and read the mode back. */
+    *c++ = A_MOV_IMM(0, 112);        pc += 4;
+    *c++ = A_MOV_IMM(1, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 113);        pc += 4;
+    *c++ = A_MOV_IMM(1, 0);          pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 135);        pc += 4;
+    *c++ = A_MOV_IMM(12, 6);         pc += 4;
+    *c++ = A_SWI(6);                 pc += 4;
+    *c++ = A_STR(2, 10, 60);         pc += 4;   /* marker[57c] = 0 */
+    /* Re-print the boot banner (the mode changes cleared the screen). */
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, R2_BANNER_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, R2_BANNER_OFF & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_IMM(0, 0, R2_BANNER_OFF & 0xFFu);     pc += 4;
+    *c++ = A_MOV_IMM(12, 1);         pc += 4;
+    *c++ = A_SWI(1);                 pc += 4;
+    *c++ = A_MOV_IMM(12, 3);         pc += 4;
+    *c++ = A_SWI(3);                 pc += 4;
+    /* Publish the 16 scratch words at physical 0x02000540. */
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x540);   pc += 4;
+    *c++ = A_MOV_REG(8, 10);         pc += 4;
+    *c++ = A_MOV_IMM(6, 16);         pc += 4;
+    uint32_t c02_copy = pc;
+    *c++ = A_LDR_POST(0, 8, 4);      pc += 4;
+    *c++ = A_STR_POST(0, 7, 4);      pc += 4;
+    *c++ = A_SUBS_IMM(6, 6, 1);      pc += 4;
+    *c++ = A_BNE(pc, c02_copy);      pc += 4;
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -6333,6 +6541,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_wc_ap31", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(1, 28);         pc += 4;
     ra_branch(&ra, "i_wc_ap28", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(1, 22);         pc += 4;
+    ra_branch(&ra, "i_wc_ap22", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(1, 24);         pc += 4;
     ra_branch(&ra, "i_wc_ap24", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(1, 23);         pc += 4;
@@ -6400,6 +6610,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_wc_c13", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 127);        pc += 4;
     ra_branch(&ra, "i_wc_c127", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 22);         pc += 4;
+    ra_branch(&ra, "i_wc_v22", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 24);         pc += 4;
     ra_branch(&ra, "i_wc_v24", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 23);         pc += 4;
@@ -6455,6 +6667,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 1);          pc += 4;
     *c++ = A_STR(1, 2, 0);           pc += 4;
     ra_branch(&ra, "i_wc_ret7", 0xEA000000u, rom, &c, &pc);
+    uint32_t wc_v22_arm_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(1, 1);          pc += 4;
+    *c++ = A_STR(1, 3, 0);           pc += 4;
+    *c++ = A_STR(1, 3, 8);           pc += 4;
+    *c++ = A_MOV_IMM(1, 22);         pc += 4;
+    *c++ = A_STR(1, 3, 4);           pc += 4;
+    ra_branch(&ra, "i_wc_ret22arm", 0xEA000000u, rom, &c, &pc);
     uint32_t wc_home_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
@@ -6615,6 +6834,127 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_wc19_exit", 0xEA000000u, rom, &c, &pc);
     ra_patch_val(&ra, "i_wc19_ok", wc19_ok_pc);
 
+    /* VDU 22: select a numbered screen mode.  The geometry comes from the
+     * public RISC OS 2 mode table; VIDC CRTC/control and MEMC video DMA are
+     * reprogrammed, and the VDU variable block is updated.  Screen banks are
+     * reset to the default (bank 0), matching a real mode change. */
+    uint32_t wc_ap22_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(0, 3, 0x0C);        pc += 4;   /* mode number */
+    *c++ = A_CMP_IMM(0, 15);         pc += 4;
+    ra_branch(&ra, "i_wc22_done", 0x8A000000u, rom, &c, &pc); /* BHI */
+    *c++ = A_MOV_LSL(1, 0, 5);       pc += 4;   /* mode * 32 */
+    *c++ = A_MOV_IMM(2, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 20);      pc += 4;
+    *c++ = A_ADD_IMM(2, 2, R2_MODE_TABLE_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(2, 2, R2_MODE_TABLE_OFF & 0xFF00u);   pc += 4;
+    *c++ = A_ADD_REG(2, 2, 1);       pc += 4;
+    *c++ = A_MOV_IMM(4, 0x78);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 4);       pc += 4;   /* VDU block */
+    *c++ = A_LDR(5, 2, 0);           pc += 4;
+    *c++ = A_STR(5, 4, 0);           pc += 4;   /* columns */
+    *c++ = A_LDR(5, 2, 4);           pc += 4;
+    *c++ = A_STR(5, 4, 4);           pc += 4;   /* rows */
+    *c++ = A_LDR(5, 2, 8);           pc += 4;
+    *c++ = A_STR(5, 4, 52);          pc += 4;   /* x pixels */
+    *c++ = A_LDR(5, 2, 12);          pc += 4;
+    *c++ = A_STR(5, 4, 56);          pc += 4;   /* y pixels */
+    *c++ = A_LDR(5, 2, 16);          pc += 4;
+    *c++ = A_STR(5, 4, 40);          pc += 4;   /* bytes per row */
+    *c++ = A_LDR(5, 2, 20);          pc += 4;
+    *c++ = A_STR(5, 4, 44);          pc += 4;   /* depth shift */
+    *c++ = A_LDR(5, 2, 24);          pc += 4;
+    *c++ = A_STR(5, 4, 48);          pc += 4;   /* screen size */
+    *c++ = A_STR(0, 4, 36);          pc += 4;   /* mode */
+    *c++ = A_MOV_IMM(5, 1);          pc += 4;
+    *c++ = A_STR(5, 4, 0x44);        pc += 4;   /* foreground */
+    /* Full-screen text window, home cursor, default screen bank. */
+    *c++ = A_MOV_IMM(5, 0);          pc += 4;
+    *c++ = A_STR(5, 4, 8);           pc += 4;   /* left */
+    *c++ = A_STR(5, 4, 20);          pc += 4;   /* top */
+    *c++ = A_STR(5, 4, 24);          pc += 4;   /* cursor x */
+    *c++ = A_STR(5, 4, 28);          pc += 4;   /* cursor y */
+    *c++ = A_MOV_IMM(6, 0x70);       pc += 4;
+    *c++ = A_STRB(5, 6, 0);          pc += 4;
+    *c++ = A_MOV_IMM(6, 0x74);       pc += 4;
+    *c++ = A_STRB(5, 6, 0);          pc += 4;
+    *c++ = A_LDR(6, 4, 0);           pc += 4;
+    *c++ = A_SUB_IMM(6, 6, 1);       pc += 4;
+    *c++ = A_STR(6, 4, 16);          pc += 4;   /* right */
+    *c++ = A_LDR(6, 4, 4);           pc += 4;
+    *c++ = A_SUB_IMM(6, 6, 1);       pc += 4;
+    *c++ = A_STR(6, 4, 12);          pc += 4;   /* bottom */
+    *c++ = A_MOV_IMM(6, 2);          pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, R2_SCREEN_OFF); pc += 4;
+    *c++ = A_STR(6, 4, 32);          pc += 4;   /* screen base */
+    /* Re-write the left edge after the shared offset above. */
+    *c++ = A_MOV_IMM(6, 0);          pc += 4;
+    *c++ = A_STR(6, 4, 8);           pc += 4;
+    *c++ = A_STR(6, 4, 0x60);        pc += 4;   /* driver bank = 0 */
+    *c++ = A_STR(6, 4, 0x64);        pc += 4;   /* display bank = 0 */
+    /* VIDC: control word and CRTC display geometry for this mode. */
+    *c++ = A_MOV_IMM(6, 0x34);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 20);      pc += 4;   /* VIDC base */
+    *c++ = A_LDR(7, 4, 44);          pc += 4;   /* depth shift */
+    *c++ = A_MOV_LSL(7, 7, 2);       pc += 4;
+    *c++ = A_ORR_IMM(7, 7, 0xB2);    pc += 4;   /* 16 MHz base + depth */
+    *c++ = A_MOV_IMM(8, 0xE0);       pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 24);      pc += 4;
+    *c++ = A_ORR_REG(7, 7, 8);       pc += 4;
+    *c++ = A_STR(7, 6, 0);           pc += 4;   /* VIDC control */
+    *c++ = A_MOV_IMM(7, 0x8C);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ORR_IMM(7, 7, 0x208000);pc += 4;   /* HDSR */
+    *c++ = A_STR(7, 6, 0);           pc += 4;
+    *c++ = A_LDR(8, 4, 52);          pc += 4;   /* x pixels */
+    *c++ = A_LSR_IMM(8, 8, 1);       pc += 4;
+    *c++ = A_ADD_IMM(8, 8, 0x82);    pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 14);      pc += 4;
+    *c++ = A_MOV_IMM(7, 0x90);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ORR_REG(7, 7, 8);       pc += 4;
+    *c++ = A_STR(7, 6, 0);           pc += 4;   /* HDER */
+    *c++ = A_MOV_IMM(7, 0xAC);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ORR_IMM(7, 7, 0x98000); pc += 4;   /* VDSR */
+    *c++ = A_STR(7, 6, 0);           pc += 4;
+    *c++ = A_LDR(8, 4, 56);          pc += 4;   /* y pixels */
+    *c++ = A_ADD_IMM(8, 8, 0x26);    pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 14);      pc += 4;
+    *c++ = A_MOV_IMM(7, 0xB0);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ORR_REG(7, 7, 8);       pc += 4;
+    *c++ = A_STR(7, 6, 0);           pc += 4;   /* VDER */
+    /* MEMC video start/end for bank 0. */
+    *c++ = A_MOV_IMM(6, 0x36);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 20);      pc += 4;   /* MEMC base */
+    *c++ = A_LDR(7, 4, 48);          pc += 4;   /* screen size */
+    *c++ = A_LSR_IMM(7, 7, 2);       pc += 4;
+    *c++ = A_MOV_IMM(8, 1);          pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 17);      pc += 4;
+    *c++ = A_ADD_REG(7, 7, 8);       pc += 4;
+    *c++ = A_ADD_REG(7, 7, 6);       pc += 4;
+    *c++ = A_STR(7, 7, 0);           pc += 4;   /* vstart = 0 */
+    *c++ = A_LDR(9, 4, 48);          pc += 4;
+    *c++ = A_LSR_IMM(9, 9, 2);       pc += 4;
+    *c++ = A_MOV_IMM(8, 2);          pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 17);      pc += 4;
+    *c++ = A_ADD_REG(9, 9, 8);       pc += 4;
+    *c++ = A_ADD_REG(9, 9, 6);       pc += 4;
+    *c++ = A_STR(9, 9, 0);           pc += 4;   /* vend = size */
+    /* Clear the freshly selected mode's screen memory. */
+    *c++ = A_LDR(0, 4, 32);          pc += 4;
+    *c++ = A_LDR(1, 4, 48);          pc += 4;
+    *c++ = A_LSR_IMM(1, 1, 2);       pc += 4;
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    uint32_t wc22_clear = pc;
+    *c++ = A_STR_POST(2, 0, 4);      pc += 4;
+    *c++ = A_SUBS_IMM(1, 1, 1);      pc += 4;
+    *c++ = A_BNE(pc, wc22_clear);    pc += 4;
+    uint32_t wc22_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_branch(&ra, "i_wc22_exit", 0xEA000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_wc22_done", wc22_done_pc);
+
     /* VDU 8: cursor left, clamped to the window's left edge. */
     uint32_t wc_c8_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
@@ -6679,18 +7019,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
     *c++ = A_LDR(9, 3, 20);          pc += 4;   /* top */
-    *c++ = A_MOV_LSL(0, 9, 9);       pc += 4;
-    *c++ = A_MOV_LSL(1, 9, 7);       pc += 4;
-    *c++ = A_ADD_REG(0, 0, 1);       pc += 4;   /* top*640 */
-    *c++ = A_MOV_IMM(1, 2);          pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 24);      pc += 4;   /* 0x02000000 */
-    *c++ = A_ADD_REG(0, 1, 0);       pc += 4;   /* destination */
+    *c++ = A_LDR(12, 3, 40);         pc += 4;   /* bytes per row */
+    *c++ = A_LDR(0, 3, 32);          pc += 4;   /* screen base */
+    *c++ = A_MOV_LSL(1, 9, 3);       pc += 4;   /* top * 8 pixels */
+    *c++ = A_MUL(1, 1, 12);          pc += 4;
+    *c++ = A_ADD_REG(0, 0, 1);       pc += 4;   /* destination */
     *c++ = A_LDR(10, 3, 12);         pc += 4;   /* bottom */
     *c++ = A_SUB_REG(10, 10, 9);     pc += 4;
     *c++ = A_ADD_IMM(10, 10, 1);     pc += 4;   /* rows */
-    *c++ = A_MOV_LSL(12, 10, 9);     pc += 4;
-    *c++ = A_MOV_LSL(1, 10, 7);      pc += 4;
-    *c++ = A_ADD_REG(12, 12, 1);     pc += 4;   /* bytes */
+    *c++ = A_MOV_LSL(12, 10, 3);     pc += 4;
+    *c++ = A_LDR(1, 3, 40);          pc += 4;   /* bpr */
+    *c++ = A_MUL(12, 12, 1);         pc += 4;   /* bytes */
     *c++ = A_MOV_IMM(2, 0);          pc += 4;
     uint32_t wc12_loop = pc;
     *c++ = A_STR_POST(2, 0, 4);      pc += 4;
@@ -6732,22 +7071,29 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t wc127_erase_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(2, 0x74);       pc += 4;
     *c++ = A_LDRB(1, 2, 0);          pc += 4;   /* pixel y */
-    *c++ = A_MOV_LSL(12, 1, 6);      pc += 4;
-    *c++ = A_MOV_LSL(5, 1, 4);       pc += 4;
-    *c++ = A_ADD_REG(12, 12, 5);     pc += 4;   /* y*80 */
-    *c++ = A_MOV_IMM(5, 2);          pc += 4;
-    *c++ = A_MOV_LSL(5, 5, 24);      pc += 4;
-    *c++ = A_ADD_REG(12, 5, 12);     pc += 4;
+    *c++ = A_LDR(10, 3, 40);         pc += 4;   /* bytes per row */
+    *c++ = A_MUL(1, 1, 10);          pc += 4;
+    *c++ = A_LDR(12, 3, 32);         pc += 4;   /* screen base */
+    *c++ = A_ADD_REG(12, 12, 1);     pc += 4;
     *c++ = A_MOV_IMM(2, 0x70);       pc += 4;
     *c++ = A_LDRB(0, 2, 0);          pc += 4;
+    *c++ = A_LDR(2, 3, 44);          pc += 4;   /* depth shift */
+    *c++ = A_MOV_LSL_REG(0, 0, 2);   pc += 4;   /* column * bytes/pixel */
     *c++ = A_ADD_REG(12, 12, 0);     pc += 4;   /* cell address */
-    *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    *c++ = A_MOV_IMM(1, 8);          pc += 4;
+    *c++ = A_MOV_IMM(1, 1);          pc += 4;
+    *c++ = A_LDR(2, 3, 44);          pc += 4;
+    *c++ = A_MOV_LSL_REG(1, 1, 2);   pc += 4;   /* cell bytes */
+    *c++ = A_MOV_IMM(0, 8);          pc += 4;   /* eight pixel rows */
     uint32_t wc127_loop = pc;
-    *c++ = A_STR(0, 12, 0);          pc += 4;
-    *c++ = A_STR(0, 12, 4);          pc += 4;
-    *c++ = A_ADD_IMM(12, 12, 80);    pc += 4;
-    *c++ = A_SUBS_IMM(1, 1, 1);      pc += 4;
+    *c++ = A_MOV_REG(2, 1);          pc += 4;
+    uint32_t wc127_byte = pc;
+    *c++ = A_MOV_IMM(9, 0);          pc += 4;
+    *c++ = A_STRB_POST(9, 12, 1);    pc += 4;
+    *c++ = A_SUBS_IMM(2, 2, 1);      pc += 4;
+    *c++ = A_BNE(pc, wc127_byte);    pc += 4;
+    *c++ = A_SUB_REG(2, 10, 1);      pc += 4;
+    *c++ = A_ADD_REG(12, 12, 2);     pc += 4;
+    *c++ = A_SUBS_IMM(0, 0, 1);      pc += 4;
     *c++ = A_BNE(pc, wc127_loop);    pc += 4;
     ra_branch(&ra, "i_wc127_done", 0xEA000000u, rom, &c, &pc);
     uint32_t wc_draw_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -6798,6 +7144,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_wc_ap19", wc_ap19_pc);
     ra_patch_val(&ra, "i_wc_ret19arm", wc_ret_pc);
     ra_patch_val(&ra, "i_wc19_exit", wc_ret_pc);
+    ra_patch_val(&ra, "i_wc_v22", wc_v22_arm_pc);
+    ra_patch_val(&ra, "i_wc_ap22", wc_ap22_pc);
+    ra_patch_val(&ra, "i_wc_ret22arm", wc_ret_pc);
+    ra_patch_val(&ra, "i_wc22_exit", wc_ret_pc);
     ra_patch_val(&ra, "i_wc23_done", wc23_done_pc);
     ra_patch_val(&ra, "i_wc23_exit", wc_ret_pc);
     ra_patch_val(&ra, "i_wc8_done", wc8_done_pc);
@@ -6822,9 +7172,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* OS_WriteS / OS_Write0: r0 points at a NUL-terminated string. */
     uint32_t writes_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_REG(4, 0);         pc += 4;
+    *c++ = A_MOV_REG(11, 0);        pc += 4;
     uint32_t writes_loop = pc;
-    *c++ = A_LDRB_POST(0, 4, 1);    pc += 4;
+    *c++ = A_LDRB_POST(0, 11, 1);   pc += 4;
     *c++ = A_CMP_IMM(0, 0);         pc += 4;
     ra_branch(&ra, "i_writes_done", 0x0A000000u, rom, &c, &pc);
     emit_draw_char(&c, &pc);
@@ -12700,6 +13050,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_osb_read", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 118);        pc += 4;
     ra_branch(&ra, "i_osb_write", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 112);        pc += 4;
+    ra_branch(&ra, "i_osb_wbank", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 113);        pc += 4;
+    ra_branch(&ra, "i_osb_dbank", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 250);        pc += 4;
+    ra_branch(&ra, "i_osb_rbank", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 251);        pc += 4;
+    ra_branch(&ra, "i_osb_rdbank", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 135);        pc += 4;
+    ra_branch(&ra, "i_osb_mode", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 166);        pc += 4;
     ra_branch(&ra, "i_osb_wl", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 167);        pc += 4;
@@ -12769,6 +13129,90 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(4, 0x74);       pc += 4;
     *c++ = A_STRB(3, 4, 0);          pc += 4;
     ra_branch(&ra, "i_osb_ydone", 0xEA000000u, rom, &c, &pc);
+    /* OS_Byte 112: select the VDU driver screen bank.  R1 is the bank
+     * number (0 = default); the previous bank is returned in R1.  Banks are
+     * ModeSize apart inside screen memory, and the VDU screen base follows
+     * the selected bank so text is drawn into it. */
+    uint32_t osb_wbank_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;   /* VDU block */
+    *c++ = A_MOV_IMM(4, 0x7E);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 4);       pc += 4;   /* bank state 0x7E0 */
+    *c++ = A_MOV_REG(5, 1);          pc += 4;
+    *c++ = A_LDR(6, 3, 48);          pc += 4;   /* mode size */
+    *c++ = A_MUL(7, 5, 6);           pc += 4;   /* bank offset */
+    *c++ = A_LDR(8, 4, 0);           pc += 4;   /* previous bank */
+    *c++ = A_ADD_REG(9, 7, 6);       pc += 4;
+    *c++ = A_CMP_IMM(9, 0x80000);    pc += 4;   /* 512K screen arena */
+    ra_branch(&ra, "i_osb_wbank_bad", 0x8A000000u, rom, &c, &pc);
+    *c++ = A_STR(5, 4, 0);           pc += 4;
+    *c++ = A_MOV_REG(1, 8);          pc += 4;   /* return previous */
+    *c++ = A_MOV_IMM(6, 2);          pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, R2_SCREEN_OFF); pc += 4;
+    *c++ = A_ADD_REG(6, 6, 7);       pc += 4;
+    *c++ = A_STR(6, 3, 32);          pc += 4;   /* screen base */
+    ra_branch(&ra, "i_osb_wbank_done", 0xEA000000u, rom, &c, &pc);
+    uint32_t osb_wbank_bad_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(1, 4, 0);           pc += 4;   /* unchanged */
+    ra_branch(&ra, "i_osb_wbank_bad_done", 0xEA000000u, rom, &c, &pc);
+    /* OS_Byte 113: select the display hardware bank and reprogram MEMC
+     * video DMA start/end.  R1 returns the previous display bank. */
+    uint32_t osb_dbank_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
+    *c++ = A_MOV_IMM(4, 0x7E);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 4);       pc += 4;
+    *c++ = A_MOV_REG(5, 1);          pc += 4;
+    *c++ = A_LDR(6, 3, 48);          pc += 4;   /* mode size */
+    *c++ = A_MUL(7, 5, 6);           pc += 4;
+    *c++ = A_LDR(8, 4, 4);           pc += 4;   /* previous */
+    *c++ = A_ADD_REG(9, 7, 6);       pc += 4;
+    *c++ = A_CMP_IMM(9, 0x80000);    pc += 4;
+    ra_branch(&ra, "i_osb_dbank_bad", 0x8A000000u, rom, &c, &pc);
+    *c++ = A_STR(5, 4, 4);           pc += 4;
+    *c++ = A_MOV_REG(1, 8);          pc += 4;
+    *c++ = A_MOV_IMM(6, 0x36);       pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 20);      pc += 4;   /* MEMC base */
+    *c++ = A_LSR_IMM(10, 7, 2);      pc += 4;   /* start / 16 * 4 */
+    *c++ = A_MOV_IMM(8, 1);          pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 17);      pc += 4;
+    *c++ = A_ADD_REG(10, 10, 8);     pc += 4;
+    *c++ = A_ADD_IMM(10, 10, R2_SCREEN_OFF / 4); pc += 4;
+    *c++ = A_ADD_REG(10, 10, 6);     pc += 4;
+    *c++ = A_STR(10, 10, 0);         pc += 4;   /* vstart */
+    *c++ = A_LSR_IMM(10, 9, 2);      pc += 4;   /* end / 16 * 4 */
+    *c++ = A_MOV_IMM(8, 2);          pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 17);      pc += 4;
+    *c++ = A_ADD_REG(10, 10, 8);     pc += 4;
+    *c++ = A_ADD_IMM(10, 10, R2_SCREEN_OFF / 4); pc += 4;
+    *c++ = A_ADD_REG(10, 10, 6);     pc += 4;
+    *c++ = A_STR(10, 10, 0);         pc += 4;   /* vend */
+    ra_branch(&ra, "i_osb_dbank_done", 0xEA000000u, rom, &c, &pc);
+    uint32_t osb_dbank_bad_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_LDR(1, 4, 4);           pc += 4;
+    ra_branch(&ra, "i_osb_dbank_bad_done", 0xEA000000u, rom, &c, &pc);
+    /* OS_Byte 250/251: read the VDU and display banks. */
+    uint32_t osb_rbank_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x7E);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
+    *c++ = A_LDR(1, 3, 0);           pc += 4;
+    *c++ = A_LDR(2, 3, 4);           pc += 4;
+    ra_branch(&ra, "i_osb_rbank_done", 0xEA000000u, rom, &c, &pc);
+    uint32_t osb_rdbank_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x7E);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
+    *c++ = A_LDR(1, 3, 4);           pc += 4;
+    *c++ = A_LDR(2, 3, 0);           pc += 4;
+    ra_branch(&ra, "i_osb_rdbank_done", 0xEA000000u, rom, &c, &pc);
+    /* OS_Byte 135: return the screen mode in R2 (R1 = character under the
+     * cursor; this console has no readable glyph buffer, so 0). */
+    uint32_t osb_mode_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
+    *c++ = A_LDR(2, 3, 36);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0);          pc += 4;
+    ra_branch(&ra, "i_osb_mode_done", 0xEA000000u, rom, &c, &pc);
     uint32_t osb_wl_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
@@ -13089,6 +13533,20 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_osb_x_done", osb_done_pc);
     ra_patch_val(&ra, "i_osb_y_ok", osb_y_ok_pc);
     ra_patch_val(&ra, "i_osb_ydone", osb_done_pc);
+    ra_patch_val(&ra, "i_osb_wbank", osb_wbank_pc);
+    ra_patch_val(&ra, "i_osb_wbank_bad", osb_wbank_bad_pc);
+    ra_patch_val(&ra, "i_osb_wbank_done", osb_done_pc);
+    ra_patch_val(&ra, "i_osb_wbank_bad_done", osb_done_pc);
+    ra_patch_val(&ra, "i_osb_dbank", osb_dbank_pc);
+    ra_patch_val(&ra, "i_osb_dbank_bad", osb_dbank_bad_pc);
+    ra_patch_val(&ra, "i_osb_dbank_done", osb_done_pc);
+    ra_patch_val(&ra, "i_osb_dbank_bad_done", osb_done_pc);
+    ra_patch_val(&ra, "i_osb_rbank", osb_rbank_pc);
+    ra_patch_val(&ra, "i_osb_rbank_done", osb_done_pc);
+    ra_patch_val(&ra, "i_osb_rdbank", osb_rdbank_pc);
+    ra_patch_val(&ra, "i_osb_rdbank_done", osb_done_pc);
+    ra_patch_val(&ra, "i_osb_mode", osb_mode_pc);
+    ra_patch_val(&ra, "i_osb_mode_done", osb_done_pc);
 
     /* OS_Word 0: read a VDU variable into [R1+4]. */
     uint32_t osword_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -13661,6 +14119,25 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint8_t *rombytes = (uint8_t *)rom;
     for (unsigned i = 0; i < sizeof r2_font; i++)
         rombytes[R2_FONT_OFF + i] = ((const uint8_t *)r2_font)[i];
+    /* Per-depth glyph expansion cache.  Entry [depth][g] holds eight bytes;
+     * only the first (1<<depth) bytes are meaningful.  Each source font bit
+     * becomes a pen value of 1 in its packed position, so the text driver can
+     * blit the same glyph into 1/2/4/8bpp screens without runtime bit work. */
+    for (int depth = 0; depth < 4; depth++) {
+        for (int g = 0; g < 256; g++) {
+            uint8_t *row = &rombytes[R2_FONT_EXP_OFF + depth * 0x800 + g * 8];
+            for (int i = 0; i < 8; i++) {
+                int bit = (g >> i) & 1;
+                if (!bit) continue;
+                if (depth == 0) row[0] |= (uint8_t)(1u << i);
+                else if (depth == 1) row[i >> 2] |= (uint8_t)(1u << ((i & 3) * 2));
+                else if (depth == 2) row[i >> 1] |= (uint8_t)(1u << ((i & 1) * 4));
+                else row[i] = 1;
+            }
+        }
+    }
+    for (unsigned i = 0; i < sizeof r2_mode_table; i++)
+        rombytes[R2_MODE_TABLE_OFF + i] = ((const uint8_t *)r2_mode_table)[i];
     for (unsigned i = 0; i <= strlen(banner); i++)
         rombytes[R2_BANNER_OFF + i] = (uint8_t)banner[i];
     for (unsigned i = 0; i < sizeof r2_module_title; i++)

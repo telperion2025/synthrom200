@@ -115,6 +115,29 @@ check "G01 variable persists across commands" sh -c "printf '%s\n' \"$markers\" 
 check "G01 <Var> expansion (*SET EW <EV>)" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1d8\]=0000002a'"
 check "G01 | escape keeps < literal" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1d4\]=00000000'"
 
+# R200-C02: numbered-mode geometry, screen banks and banked drawing.
+#   [540]=initial mode 0, [544]=mode 13, [548]=columns 40, [54c]=bytes/row
+#   320, [550]=depth shift 3, [554]=screen size 0x14000, [558]=x pixels 320.
+#   [55c]/[568]=old banks 0, [560]/[56c]=selected banks 2,
+#   [564]=bank-2 screen base 0x0204a000, [570]='A' row 0 written into bank 2,
+#   [574]/[578]=invalid bank rejected (still 2), [57c]=restored mode 0.
+check "C02 VDU 22 selects mode 13"       sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[544\]=0000000d'"
+check "C02 mode 13 columns"              sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[548\]=00000028'"
+check "C02 mode 13 bytes per row"        sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[54c\]=00000140'"
+check "C02 mode 13 colour depth"         sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[550\]=00000003'"
+check "C02 mode 13 screen size"          sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[554\]=00014000'"
+check "C02 mode 13 x pixels"             sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[558\]=00000140'"
+check "C02 8bpp glyph rendering"         sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[580\]=01010100'"
+check "C02 OS_Byte 112 returns old bank" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[55c\]=00000000'"
+check "C02 OS_Byte 250 reads VDU bank"   sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[560\]=00000002'"
+check "C02 bank 2 screen base"           sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[564\]=0204a000'"
+check "C02 OS_Byte 113 returns old bank" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[568\]=00000000'"
+check "C02 OS_Byte 251 reads display bank" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[56c\]=00000002'"
+check "C02 text drawn into selected bank" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[570\]=0000000e'"
+check "C02 invalid bank rejected"        sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[574\]=00000002' && printf '%s\n' \"$markers\" | grep -q 'marker\[578\]=00000002'"
+check "C02 mode restored to 0"           sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[57c\]=00000000'"
+check "C02 display bank programmed in MEMC" sh -c "printf '%s\n' \"$markers\" | grep -q 'vidstart=00040000'"
+
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
 #   marker[170]=original word at 0x10, [174]=claim result, [178]=word after
 #   claim, [17c]=release result, [180]=word after release, [184]=chain count.

@@ -1,4 +1,4 @@
-# Project status (verified 2026-12-08)
+# Project status (verified 2026-12-09)
 
 This file records what is **actually verified in this repository**, so a
 successor does not have to infer it from the vendored backlog (which is
@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 55 passed, 0 failed |
+| `sh rom/acceptance.sh` | 71 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `ba17647c74cab1cecf7b18ba0f0ca22fdfe8826752a3a27656d4da821b2818af` |
+| generated ROM sha256 | `97baa863fd538298c3fa6866af2cd9c1ae7facc6df18fb264759c166ea84679e` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -56,6 +56,30 @@ The remaining ~37 sites are uncaptured placeholders, aliased indices,
 `rom[i_x + 1]` compounds, raw data-word writes, and one helper-scope case. They
 are low value to migrate and are left deliberately.
 
+## Recent change: R200-C02 mode changes and screen banking
+
+- `VDU 22` now accepts numbered modes 0–15 using the public RISC OS 2 mode
+  table (text resolution, pixel resolution, colour depth, bytes per row and
+  screen size). It programs the VIDC control/CRTC registers, MEMC video
+  start/end, resets the text window and clears the new screen.
+- `OS_Byte 135` returns the current mode in `R2`; `OS_Byte 112`/`113` select
+  the VDU and display screen banks (returning the previous bank), and
+  `OS_Byte 250`/`251` read them back. Each bank is `ModeSize` bytes apart;
+  out-of-range banks are rejected without changing the selection.
+- The console text driver now honours the VDU block's screen base, bytes per
+  row and colour depth. Glyph rows are expanded through a 4-depth ROM table,
+  so 1/2/4/8bpp screens render the same 8x8 console font (including `VDU 23`
+  redefinitions, which are expanded on the fly).
+- Screen memory was moved from physical `0x02000000` to `0x02040000`
+  (`vidstart = 0x40000`). The old base overlaps the logical pages the ROM maps
+  at physical `0x8000`; clearing a 64K/160K mode there wiped the stack and
+  font cache. Bank 0 is the default and `OS_Byte 113` reprograms MEMC.
+- Verified by 17 new boot-acceptance checks: mode 13 geometry (40x32,
+  320x256, 8bpp, `0x14000` bytes), bank selection/readback, a glyph drawn into
+  bank 2, rejection of an invalid bank, MEMC `vidstart`, and 8bpp glyph
+  expansion (`marker[580]=01010100`). Text rendering in every depth is
+  exercised by the 8bpp probe; the longer RDF/Wimp path is still out of scope.
+
 ## What is genuinely open
 
 The repository is **not** a finished ROM200 replacement. The near-term target
@@ -64,6 +88,7 @@ programme.
 
 | Area | Item | State |
 | --- | --- | --- |
+| Console | `R200-C02` mode changes and screen banking | **Implemented (subset)** — numbered modes 0–15, `VDU 22`, `OS_Byte` 112/113/250/251 and 135, MEMC video start/end, banked drawing, and 1/2/4/8bpp console glyph expansion. Screen memory moved to `0x02040000` so large modes do not overlap mapped low RAM. Real mode timings/monitor selection and the desktop's use of multiple banks remain open. |
 | Filing | `R200-I02` FDC write/format model | Write-sector **implemented and tested** (`emu/mach/fdc.c`, `fdc_test` write-sector case); format-track deliberately streams/discards for data-only images. The vendored backlog marks this Open — that is stale. |
 | Input | `R200-D03` mouse driver (`OS_Word 21`) | **Implemented (subset)** — get/set position, read buttons, get/set active at 0x1A80; quadrature/pointer shape not modelled (R200-I01/I04). 5 acceptance checks. |
 | Input | `R200-D05` input IRQs/event dispatch | **Implemented (subset)** — IRQ prologue saves/restores r0-r12,lr; `OS_Byte 13/14` event enable/disable + `OS_GenerateEvent` (SWI 34) with mask at `0x1AA0` and dispatch counter `0x1AA4`; 2 acceptance checks. Real hardware IRQ exception delivery (IRQ-mode stack, level-sensitive timer) still deferred. |
