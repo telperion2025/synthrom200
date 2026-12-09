@@ -16,7 +16,7 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 46 passed, 0 failed |
+| `sh rom/acceptance.sh` | 50 passed, 0 failed |
 | `make verify-rom` | OK |
 | generated ROM sha256 | `ba17647c74cab1cecf7b18ba0f0ca22fdfe8826752a3a27656d4da821b2818af` |
 
@@ -84,6 +84,8 @@ programme.
 | `R200-I06` ROM layout/ID | **Aligned + checked**: `make oracle` asserts size and reset vector (`0xEAE03535`) match the real ROM; code origin `0xD4DC`; `OS_ReadSysInfo 9` reports `RISC OS 2.00` / `05 Oct 1988`. No global checksum exists (oracle sums non-zero); none invented. |
 | `R200-I07` automated acceptance | **`make rcf`** (`scripts/rcf-acceptance.sh`): runs build + unit tests + rom tests + boot acceptance + verify-rom, then reports Arculator availability honestly. |
 | `R200-I08` deterministic regeneration | Done. |
+
+| CLI | `R200-G04` `*IF`/`*ELSE`/`*ENDIF` | **Implemented (subset)** — single level, numeric truthiness (`*IF 0` false, otherwise true), gate state at `0x1A90`; commands are skipped while a block is inactive. 4 acceptance checks. Full expression parsing remains open. |
 
 ### Correction to earlier claims
 

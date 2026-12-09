@@ -95,7 +95,13 @@ check "C03 tail palette 161/162/163" sh -c "printf '%s\n' \"$markers\" | grep -q
 check "C03 tail CMOS moved to 164/165" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[148\]=00000055'"
 check "H07 stub *DESKTOP sets desktop flag" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[150\]=00000001'"
 check "G03 *SET var via OS_ReadVarVal"  sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[154\]=0000002a'"
-check "G04 *ERROR raises error"          sh -c "b=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[15c\]=\\([0-9a-f]*\\).*/\\1/p'); a=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[160\]=\\([0-9a-f]*\\).*/\\1/p'); test -n \"\$b\" -a -n \"\$a\" -a \$(printf '%d' 0x\$a) -gt \$(printf '%d' 0x\$b)"
+check "G04 *ERROR raises error"          sh -c "b=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[15c\]=\([0-9a-f]*\).*/\1/p'); a=\$(printf '%s\n' \"$markers\" | sed -n 's/.*marker\[160\]=\([0-9a-f]*\).*/\1/p'); test -n \"\$b\" -a -n \"\$a\" -a \$(printf '%d' 0x\$a) -gt \$(printf '%d' 0x\$b)"
+#   G04: *IF/*ELSE/*ENDIF gate *ERROR; error-raise counter deltas at
+#   markers 1e4(before)/1e8(IF 0)/1ec(IF 1)/1f0(ELSE).
+check "G04 *SET sanity (CNDY=9)"   sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1e4\]=00000009'"
+check "G04 *IF 0 skips command"    sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1e8\]=00000000'"
+check "G04 *IF 1 runs command"     sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1ec\]=00000007'"
+check "G04 *ELSE runs command"     sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1f0\]=00000008'"
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
 #   marker[170]=original word at 0x10, [174]=claim result, [178]=word after

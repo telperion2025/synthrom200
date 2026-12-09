@@ -815,6 +815,234 @@ static void emit_adfs_open_try(uint32_t **cpp, uint32_t *pcp, uint32_t *rom,
     *pcp = pc;
 }
 
+
+/* Read a system variable via OS_ReadVarVal into a probe marker: copy the
+ * name to [R5+0x60], zero [R5+0x70], call SWI 22, store the value word at
+ * marker offset `off` from the R4 marker base (0 means absent/unset). */
+static void emit_read_var(uint32_t **cpp, uint32_t *pcp, const char *name, int off)
+{
+    uint32_t *c = *cpp;
+    uint32_t pc = *pcp;
+    unsigned n = (unsigned)strlen(name);
+    for (unsigned k = 0; k <= n; k++) {
+        *c++ = A_MOV_IMM(0, (uint8_t)name[k]); pc += 4;
+        *c++ = A_STRB(0, 5, (int)(0x60 + k)); pc += 4;
+    }
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_STR(0, 5, 0x70);        pc += 4;   /* zero value buffer */
+    *c++ = A_ADD_IMM(0, 5, 0x60);    pc += 4;
+    *c++ = A_ADD_IMM(1, 5, 0x70);    pc += 4;
+    *c++ = A_MOV_IMM(12, 22);        pc += 4;
+    *c++ = A_SWI(22);                pc += 4;   /* OS_ReadVarVal */
+    *c++ = A_ADD_IMM(6, 5, 0x70);    pc += 4;
+    *c++ = A_LDR(0, 6, 0);           pc += 4;
+    *c++ = A_STR(0, 4, off);         pc += 4;
+    *cpp = c;
+    *pcp = pc;
+}
+
+/* Emit OS_CLI("s") from the boot probe: copy the string to [R5+0x40]
+ * (NUL-terminated) and SWI 5.  R5 is the boot scratch base; R4 is the marker
+ * base and is preserved across the SWI. */
+static void emit_cli_oscli(uint32_t **cpp, uint32_t *pcp, const char *s)
+{
+    uint32_t *c = *cpp;
+    uint32_t pc = *pcp;
+    unsigned n = (unsigned)strlen(s);
+    for (unsigned k = 0; k <= n; k++) {
+        *c++ = A_MOV_IMM(0, (uint8_t)s[k]); pc += 4;
+        *c++ = A_STRB(0, 5, (int)(0x40 + k)); pc += 4;
+    }
+    *c++ = A_ADD_IMM(0, 5, 0x40); pc += 4;
+    *c++ = A_MOV_IMM(12, 5);      pc += 4;
+    *c++ = A_SWI(5);              pc += 4;
+    *cpp = c;
+    *pcp = pc;
+}
+/* Emit the *IF / *ELSE / *ENDIF conditional preamble for the CLI handler
+ * (R200-G04).  Single level, numeric truthiness: `*IF 0` is false and any
+ * other argument is true.  State lives at logical 0x1A90..0x1A9B:
+ *   +0 in_if, +4 active, +8 else_seen.
+ * The preamble runs on every OS_CLI after the leading '*' is stripped.  It
+ * handles the three keywords, otherwise gates the command on `active` only
+ * when inside an IF.  Default state (in_if=0) means normal commands are
+ * never gated, so a matching bug cannot break ordinary CLI use.
+ *
+ * Branches to cli_matcher_start and done_pc are left to the caller to patch
+ * (sites "cc_b_run" / "cc_b_done"). */
+static uint32_t emit_cli_cond(uint32_t **cpp, uint32_t *pcp, uint32_t *rom,
+                              rom_asm *ra)
+{
+    uint32_t *c = *cpp;
+    uint32_t pc = *pcp;
+#define CC_HERE() (ROM_BASE_ADDR + (uint32_t)(c - rom) * 4)
+    uint32_t start = CC_HERE();
+    uint32_t L_if, L_ee, L_if_ok, L_if_skip, L_if_eval, L_if_false, L_if_store;
+    uint32_t L_else, L_else_ok, L_endif, L_endif_ok, L_gate, L_run, L_done;
+
+    /* R3 = 0x1A90 (conditional state base) */
+    *c++ = A_MOV_IMM(3, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;   /* 0x1A00 */
+    *c++ = A_ADD_IMM(3, 3, 0x90);   pc += 4;   /* 0x1A90 conditional state */
+
+    /* first char, lowercased */
+    *c++ = A_LDRB(0, 4, 0);         pc += 4;
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
+    *c++ = A_CMP_IMM(0, 'i');       pc += 4;
+    ra_branch(ra, "cc_beq_if", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 'e');       pc += 4;
+    ra_branch(ra, "cc_beq_ee", 0x0A000000u, rom, &c, &pc);
+    ra_branch(ra, "cc_b_gate", 0xEA000000u, rom, &c, &pc);
+
+    L_if = CC_HERE();
+    *c++ = A_LDRB(0, 4, 1);         pc += 4;   /* 'f'? */
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
+    *c++ = A_CMP_IMM(0, 'f');       pc += 4;
+    ra_branch(ra, "cc_bne_g1", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 4, 2);         pc += 4;   /* word end? */
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    ra_branch(ra, "cc_beq_ifok", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0x20);      pc += 4;
+    ra_branch(ra, "cc_bne_g2", 0x1A000000u, rom, &c, &pc);
+    L_if_ok = CC_HERE();
+    *c++ = A_MOV_REG(1, 4);         pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 2);      pc += 4;   /* ptr after "if" */
+    L_if_skip = CC_HERE();
+    *c++ = A_LDRB(0, 1, 0);         pc += 4;
+    *c++ = A_CMP_IMM(0, 0x20);      pc += 4;
+    ra_branch(ra, "cc_bne_eval", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_ADD_IMM(1, 1, 1);      pc += 4;
+    ra_branch(ra, "cc_b_skip", 0xEA000000u, rom, &c, &pc);
+    L_if_eval = CC_HERE();
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    ra_branch(ra, "cc_beq_ifalse", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, '0');       pc += 4;
+    ra_branch(ra, "cc_beq_ifalse2", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    ra_branch(ra, "cc_b_ifstore", 0xEA000000u, rom, &c, &pc);
+    L_if_false = CC_HERE();
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    L_if_store = CC_HERE();
+    *c++ = A_STRB(0, 3, 4);         pc += 4;   /* active */
+    *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    *c++ = A_STRB(0, 3, 0);         pc += 4;   /* in_if = 1 */
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB(0, 3, 8);         pc += 4;   /* else_seen = 0 */
+    ra_branch(ra, "cc_b_done_if", 0xEA000000u, rom, &c, &pc);
+
+    L_ee = CC_HERE();
+    *c++ = A_LDRB(0, 4, 1);         pc += 4;
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
+    *c++ = A_CMP_IMM(0, 'l');       pc += 4;
+    ra_branch(ra, "cc_beq_else", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 'n');       pc += 4;
+    ra_branch(ra, "cc_beq_endif", 0x0A000000u, rom, &c, &pc);
+    ra_branch(ra, "cc_b_gate2", 0xEA000000u, rom, &c, &pc);
+
+    L_else = CC_HERE();
+    *c++ = A_LDRB(0, 4, 2);         pc += 4;   /* 's' */
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
+    *c++ = A_CMP_IMM(0, 's');       pc += 4;
+    ra_branch(ra, "cc_bne_e1", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 4, 3);         pc += 4;   /* 'e' */
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
+    *c++ = A_CMP_IMM(0, 'e');       pc += 4;
+    ra_branch(ra, "cc_bne_e2", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 4, 4);         pc += 4;   /* word end */
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    ra_branch(ra, "cc_beq_eok", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0x20);      pc += 4;
+    ra_branch(ra, "cc_bne_e3", 0x1A000000u, rom, &c, &pc);
+    L_else_ok = CC_HERE();
+    *c++ = A_LDRB(0, 3, 8);         pc += 4;   /* else_seen */
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    ra_branch(ra, "cc_bne_done_e1", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 3, 0);         pc += 4;   /* in_if */
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    ra_branch(ra, "cc_beq_done_e2", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 3, 4);         pc += 4;   /* active */
+    *c++ = A_EOR_IMM(0, 0, 1);      pc += 4;
+    *c++ = A_STRB(0, 3, 4);         pc += 4;
+    *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    *c++ = A_STRB(0, 3, 8);         pc += 4;   /* else_seen = 1 */
+    ra_branch(ra, "cc_b_done_e3", 0xEA000000u, rom, &c, &pc);
+
+    L_endif = CC_HERE();
+    *c++ = A_LDRB(0, 4, 2);         pc += 4;   /* 'd' */
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
+    *c++ = A_CMP_IMM(0, 'd');       pc += 4;
+    ra_branch(ra, "cc_bne_n1", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 4, 3);         pc += 4;   /* 'i' */
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
+    *c++ = A_CMP_IMM(0, 'i');       pc += 4;
+    ra_branch(ra, "cc_bne_n2", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 4, 4);         pc += 4;   /* 'f' */
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
+    *c++ = A_CMP_IMM(0, 'f');       pc += 4;
+    ra_branch(ra, "cc_bne_n3", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 4, 5);         pc += 4;   /* word end */
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    ra_branch(ra, "cc_beq_nok", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0x20);      pc += 4;
+    ra_branch(ra, "cc_bne_n4", 0x1A000000u, rom, &c, &pc);
+    L_endif_ok = CC_HERE();
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB(0, 3, 0);         pc += 4;   /* in_if = 0 */
+    *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    *c++ = A_STRB(0, 3, 4);         pc += 4;   /* active = 1 */
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB(0, 3, 8);         pc += 4;   /* else_seen = 0 */
+    ra_branch(ra, "cc_b_done_n", 0xEA000000u, rom, &c, &pc);
+
+    L_gate = CC_HERE();
+    *c++ = A_LDRB(0, 3, 0);         pc += 4;   /* in_if */
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    ra_branch(ra, "cc_beq_run", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 3, 4);         pc += 4;   /* active */
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    ra_branch(ra, "cc_beq_done_g", 0x0A000000u, rom, &c, &pc);
+    L_run = CC_HERE();
+    ra_branch(ra, "cc_b_run", 0xEA000000u, rom, &c, &pc);
+    L_done = CC_HERE();
+    ra_branch(ra, "cc_b_done", 0xEA000000u, rom, &c, &pc);
+
+    ra_patch_val(ra, "cc_beq_if", L_if);
+    ra_patch_val(ra, "cc_beq_ee", L_ee);
+    ra_patch_val(ra, "cc_b_gate", L_gate);
+    ra_patch_val(ra, "cc_bne_g1", L_gate);
+    ra_patch_val(ra, "cc_beq_ifok", L_if_ok);
+    ra_patch_val(ra, "cc_bne_g2", L_gate);
+    ra_patch_val(ra, "cc_bne_eval", L_if_eval);
+    ra_patch_val(ra, "cc_b_skip", L_if_skip);
+    ra_patch_val(ra, "cc_beq_ifalse", L_if_false);
+    ra_patch_val(ra, "cc_beq_ifalse2", L_if_false);
+    ra_patch_val(ra, "cc_b_ifstore", L_if_store);
+    ra_patch_val(ra, "cc_b_done_if", L_done);
+    ra_patch_val(ra, "cc_beq_else", L_else);
+    ra_patch_val(ra, "cc_beq_endif", L_endif);
+    ra_patch_val(ra, "cc_b_gate2", L_gate);
+    ra_patch_val(ra, "cc_bne_e1", L_gate);
+    ra_patch_val(ra, "cc_bne_e2", L_gate);
+    ra_patch_val(ra, "cc_beq_eok", L_else_ok);
+    ra_patch_val(ra, "cc_bne_e3", L_gate);
+    ra_patch_val(ra, "cc_bne_done_e1", L_done);
+    ra_patch_val(ra, "cc_beq_done_e2", L_done);
+    ra_patch_val(ra, "cc_b_done_e3", L_done);
+    ra_patch_val(ra, "cc_bne_n1", L_gate);
+    ra_patch_val(ra, "cc_bne_n2", L_gate);
+    ra_patch_val(ra, "cc_bne_n3", L_gate);
+    ra_patch_val(ra, "cc_beq_nok", L_endif_ok);
+    ra_patch_val(ra, "cc_bne_n4", L_gate);
+    ra_patch_val(ra, "cc_b_done_n", L_done);
+    ra_patch_val(ra, "cc_beq_run", L_run);
+    ra_patch_val(ra, "cc_beq_done_g", L_done);
+
+    *cpp = c;
+    *pcp = pc;
+    return start;
+#undef CC_HERE
+}
+
 static void build_rom200_boot(uint32_t *rom, const char *banner)
 {
     memset(rom, 0, R2_WORDS * 4);
@@ -1321,6 +1549,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(0, 4, 8);           pc += 4;   /* y = 0 */
     *c++ = A_MOV_IMM(0, 1);          pc += 4;
     *c++ = A_STR(0, 4, 12);          pc += 4;   /* active = 1 */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_STR(0, 4, 16);          pc += 4;   /* 0x1A90 cond in_if = 0 */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_STR(0, 4, 20);          pc += 4;   /* 0x1A94 cond active = 1 */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_STR(0, 4, 24);          pc += 4;   /* 0x1A98 cond else_seen = 0 */
 
     /* Seed a 256-byte CMOS RAM file with the *Configure defaults; the clock
      * registers mirror the seeded date so a raw read is self-consistent. */
@@ -1605,6 +1839,25 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(6, 5, 0x70);   pc += 4;
     *c++ = A_LDR(0, 6, 0);          pc += 4;   /* value */
     *c++ = A_STR(0, 4, 0x54);       pc += 4;   /* marker[0x154] = 42 */
+    /* G04 verify: gate *SET with *IF/*ELSE/*ENDIF and read the variables
+     * back (no console output).  CNDY sanity=9, CNDA gated=0, CNDB=7,
+     * CNDC (ELSE branch)=8; markers 0x1E4/0x1E8/0x1EC/0x1F0. */
+    emit_cli_oscli(&c, &pc, "SET CNDY 9");
+    emit_read_var(&c, &pc, "CNDY", 0xE4);
+    emit_cli_oscli(&c, &pc, "IF 0");
+    emit_cli_oscli(&c, &pc, "SET CNDA 5");
+    emit_read_var(&c, &pc, "CNDA", 0xE8);    /* read before ENDIF */
+    emit_cli_oscli(&c, &pc, "ENDIF");
+    emit_cli_oscli(&c, &pc, "IF 1");
+    emit_cli_oscli(&c, &pc, "SET CNDB 7");
+    emit_read_var(&c, &pc, "CNDB", 0xEC);
+    emit_cli_oscli(&c, &pc, "ENDIF");
+    emit_cli_oscli(&c, &pc, "IF 0");
+    emit_cli_oscli(&c, &pc, "ELSE");
+    emit_cli_oscli(&c, &pc, "SET CNDC 8");
+    emit_read_var(&c, &pc, "CNDC", 0xF0);
+    emit_cli_oscli(&c, &pc, "ENDIF");
+
     /* G04: *ERROR must raise through the error path (count at 0x1A08). */
     *c++ = A_MOV_IMM(6, 0x1A);      pc += 4;
     *c++ = A_MOV_LSL(6, 6, 8);      pc += 4;
@@ -6545,7 +6798,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_B(pc, 0);              pc += 4;   /* no star: straight to matcher */
     uint32_t cli_after_star = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;   /* skip the '*' */
+    uint32_t cli_cond_start = emit_cli_cond(&c, &pc, rom, &ra);
     cli_matcher_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "cc_b_run", cli_matcher_start);
     /* *DESKTOP (R200-H07 stub): switch to the desktop shell. */
     {
         static const char kw[] = "desktop";
@@ -13000,7 +13255,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_noop_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_noop_done * 4, done_pc);
     rom[i_err_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_err_done * 4, done_pc);
     rom[i_cli_star] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_star * 4, cli_after_star);
-    rom[i_cli_star + 1] = A_B(ROM_BASE_ADDR + (uint32_t)(i_cli_star + 1) * 4, cli_matcher_start);
+    rom[i_cli_star + 1] = A_B(ROM_BASE_ADDR + (uint32_t)(i_cli_star + 1) * 4, cli_cond_start);
     ra_patch_val(&ra, "i_cli_t15", done_pc);
     ra_patch_val(&ra, "i_cli_e1", cli_try_rename_pc);
     ra_patch_val(&ra, "i_cli_e2", cli_try_rename_pc);
@@ -13008,6 +13263,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_cli_e4", cli_map_pc);
     ra_patch_val(&ra, "i_cli_e5", cli_try_rename_pc);
     ra_patch_val(&ra, "i_cli_not_done", done_pc);
+    ra_patch_val(&ra, "cc_b_done", done_pc);
     rom[i_fileinfo_finish] = A_B(ROM_BASE_ADDR + (uint32_t)i_fileinfo_finish * 4, done_pc);
     rom[i_fileinfo_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_fileinfo_done * 4, done_pc);
     ra_patch_val(&ra, "i_args_extent", args_extent_pc);
