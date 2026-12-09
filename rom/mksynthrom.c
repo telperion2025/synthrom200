@@ -724,6 +724,7 @@ static void check_layout(void)
         { "error block",     0x1A00u, 0x40u },
         { "mouse state",     0x1A80u, 0x20u },
         { "event state",     0x1AA0u, 0x10u },
+        { "var names",       0x9004u, 0x100u },
         { "ADFS handle state",0x1440u, 0x40u },
         { "ADFS scratch",    0x5C0u, 0x40u },
         { "ADFS test bytes", 0x600u, 0x40u },
@@ -1897,6 +1898,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         *c++ = A_LDR(0, 6, 0); pc += 4;
         *c++ = A_STR(0, 4, 0xFC); pc += 4;        /* after disable (1) */
     }
+    /* G01: variables persist across CLI commands.  Set PV=55, overwrite the
+     * command buffer with *SET Q 1, then read PV (expect 55, marker 0x1E0). */
+    emit_cli_oscli(&c, &pc, "SET PV 55");
+    emit_cli_oscli(&c, &pc, "SET Q 1");
+    emit_read_var(&c, &pc, "PV", 0xE0);
 
 
     /* G04: *ERROR must raise through the error path (count at 0x1A08). */
@@ -8637,9 +8643,26 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t sv_new_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_CMP_IMM(8, 8);          pc += 4;
     ra_branch(&ra, "i_sv_full", 0xAA000000u, rom, &c, &pc);
+    /* Copy the name into a persistent pool (0x2204 + index*32) so the
+     * variable survives after the command buffer is reused. */
+    *c++ = A_MOV_IMM(10, 0x90);      pc += 4;
+    *c++ = A_MOV_LSL(10, 10, 8);     pc += 4;   /* 0x9000 */
+    *c++ = A_ADD_IMM(10, 10, 0x04);  pc += 4;   /* 0x9004 */
+    *c++ = A_MOV_LSL(9, 8, 5);       pc += 4;   /* index*32 */
+    *c++ = A_ADD_REG(10, 10, 9);     pc += 4;   /* slot base */
+    *c++ = A_MOV_REG(9, 10);         pc += 4;   /* cursor */
+    uint32_t sv_copy_loop = pc;
+    *c++ = A_LDRB(0, 4, 0);          pc += 4;
+    *c++ = A_STRB(0, 9, 0);          pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 1);       pc += 4;
+    *c++ = A_ADD_IMM(9, 9, 1);       pc += 4;
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    ra_branch(&ra, "i_sv_copy_more", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_REG(4, 10);         pc += 4;   /* R4 = persistent name */
+    ra_patch_val(&ra, "i_sv_copy_more", sv_copy_loop);
     *c++ = A_MOV_LSL(6, 8, 3);       pc += 4;
     *c++ = A_ADD_IMM(6, 6, 0x1980u); pc += 4;
-    *c++ = A_STR(4, 6, 0);           pc += 4;   /* name */
+    *c++ = A_STR(4, 6, 0);           pc += 4;   /* name (persistent) */
     *c++ = A_STR(5, 6, 4);           pc += 4;   /* value */
     *c++ = A_ADD_IMM(8, 8, 1);       pc += 4;
     *c++ = A_STR(8, 7, 0);           pc += 4;   /* count */

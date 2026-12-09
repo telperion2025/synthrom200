@@ -16,7 +16,7 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 52 passed, 0 failed |
+| `sh rom/acceptance.sh` | 53 passed, 0 failed |
 | `make verify-rom` | OK |
 | generated ROM sha256 | `ba17647c74cab1cecf7b18ba0f0ca22fdfe8826752a3a27656d4da821b2818af` |
 
@@ -86,6 +86,8 @@ programme.
 | `R200-I08` deterministic regeneration | Done. |
 
 | CLI | `R200-G04` `*IF`/`*ELSE`/`*ENDIF` | **Implemented (subset)** — single level, numeric truthiness (`*IF 0` false, otherwise true), gate state at `0x1A90`; commands are skipped while a block is inactive. 4 acceptance checks. Full expression parsing remains open. |
+
+| CLI | `R200-G01` system variables | **Partial** — variables now persist across CLI commands (persistent name pool `0x2204`); `<Var$>` expansion still open. |
 
 ### Correction to earlier claims
 

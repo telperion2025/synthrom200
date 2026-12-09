@@ -75,7 +75,11 @@ check "supervisor prompt on second line" test "$prompt" -ge 2
 # Keyboard echo: typing a char at the prompt must change the frame.
 outkeys=$(./emu/tools/sophie "$rom" 1500 --ppm "$tmpdir/keys.ppm" --keys 'a\n' --keys-at 800)
 nb_keys=$(printf '%s\n' "$outkeys" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
-check "keyboard echo changes screen" test -n "$nb_keys" -a -n "$nonblack" -a "$nb_keys" -gt "$nonblack"
+# Same boot, same frame, only difference is the typed 'a' (robust echo test:
+# the old '*help' comparison was sensitive to unrelated screen content).
+outbase=$(./emu/tools/sophie "$rom" 1500 --ppm "$tmpdir/base.ppm")
+nbase=$(printf '%s\n' "$outbase" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
+check "keyboard echo changes screen" test -n "$nb_keys" -a -n "$nbase" -a "$nb_keys" -gt "$nbase"
 
 # Backlog probes B04/B05/C03 (RAM markers written by the boot probe block):
 #   marker[100]=00000101 escape set/read/clear, [104]=000004d2 ReadUnsigned
@@ -106,6 +110,8 @@ check "G04 *ELSE runs command"     sh -c "printf '%s\n' \"$markers\" | grep -q '
 #   increments the counter; OS_Byte 13 disable suppresses it.
 check "D05 event generate enabled" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1f8\]=00000001'"
 check "D05 event generate disabled" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1fc\]=00000001' && printf '%s\n' \"$markers\" | grep -q 'marker\[1f4\]=00000000'"
+#   G01: a variable set by *SET survives after the command buffer is reused.
+check "G01 variable persists across commands" sh -c "printf '%s\n' \"$markers\" | grep -q 'marker\[1e0\]=00000037'"
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
 #   marker[170]=original word at 0x10, [174]=claim result, [178]=word after
