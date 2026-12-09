@@ -709,6 +709,7 @@ static void check_layout(void)
         { "dir check block", 0x4800u, 0x500u },
         { "font cache",      0x9400u, 0x700u },
         { "FS op table",     0x70E00u, 0xC0u },
+        { "pow10 table",     0x7F000u, 0x28u },
         { "workspace desc",  0x71010u, 0x60u },
         { "KERN workspace",  0x1F10u, 0x10u },
         { "service probe",   0xBF8u, 0x08u },
@@ -725,6 +726,7 @@ static void check_layout(void)
         { "mouse state",     0x1A80u, 0x20u },
         { "event state",     0x1AA0u, 0x10u },
         { "var names",       0x9004u, 0x100u },
+        { "expand buffer",   0x9104u, 0x100u },
         { "ADFS handle state",0x1440u, 0x40u },
         { "ADFS scratch",    0x5C0u, 0x40u },
         { "ADFS test bytes", 0x600u, 0x40u },
@@ -1045,6 +1047,153 @@ static uint32_t emit_cli_cond(uint32_t **cpp, uint32_t *pcp, uint32_t *rom,
 #undef CC_HERE
 }
 
+/* Emit the OS_CLI variable-expansion pass (R200-G01).  It copies the command
+ * string (R4) into a scratch buffer at 0x9104, replacing each <Name> with the
+ * decimal value of the integer variable Name (table at 0x1980, names now
+ * persistent).  Unmatched <Name> is copied literally.  Then R4 is set to the
+ * expanded buffer so the conditional preamble and command matcher see it.
+ * Single pass, no recursion, no quoting (documented subset).
+ * Uses the pow10 table at 0x70EC0 (index 0 = 1e9 ... 9 = 1). */
+static void emit_cli_expand(uint32_t **cpp, uint32_t *pcp, uint32_t *rom)
+{
+    uint32_t *c = *cpp;
+    uint32_t pc = *pcp;
+#define EH() (ROM_BASE_ADDR + (uint32_t)(c - rom) * 4)
+    struct { int idx; uint32_t base; uint32_t *label; } pend[48];
+    int npend = 0;
+#define EB(baseop, lblvar) do { \
+        int _i = (int)(c - rom); *c++ = enc_branch((baseop), pc, 0); pc += 4; \
+        pend[npend].idx = _i; pend[npend].base = (baseop); \
+        pend[npend].label = &(lblvar); npend++; \
+    } while (0)
+    uint32_t Lcopy, Lexp, Lfind, Lhave, Llookup, Lnext, Lcmp, Lcondend;
+    uint32_t Lsub, Lsubdone, Lemit, Lnextd, Ldloop, Ldone, Llit, Lcopydone;
+
+    /* R5 = 0x9104 scratch */
+    *c++ = A_MOV_IMM(5, 0x91);  pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 8);  pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 0x04); pc += 4;
+Lcopy = EH();
+    *c++ = A_LDRB(0, 4, 0);     pc += 4;
+    *c++ = A_CMP_IMM(0, 0);     pc += 4;
+    EB(0x0A000000u, Lcopydone);
+    *c++ = A_CMP_IMM(0, '<');   pc += 4;
+    EB(0x0A000000u, Lexp);
+    *c++ = A_STRB(0, 5, 0);     pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);  pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 1);  pc += 4;
+    EB(0xEA000000u, Lcopy);
+Lexp = EH();                    /* R4 at '<' */
+    *c++ = A_ADD_IMM(6, 4, 1);  pc += 4;   /* R6 = name start */
+    *c++ = A_MOV_REG(7, 6);     pc += 4;
+Lfind = EH();
+    *c++ = A_LDRB(0, 7, 0);     pc += 4;
+    *c++ = A_CMP_IMM(0, 0);     pc += 4;
+    EB(0x0A000000u, Llit);      /* no '>' -> literal */
+    *c++ = A_CMP_IMM(0, '>');   pc += 4;
+    EB(0x0A000000u, Lhave);
+    *c++ = A_ADD_IMM(7, 7, 1);  pc += 4;
+    EB(0xEA000000u, Lfind);
+Lhave = EH();                   /* R7 at '>' */
+    *c++ = A_MOV_IMM(8, 0x19);  pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 8);  pc += 4;
+    *c++ = A_ADD_IMM(8, 8, 0x80); pc += 4; /* table 0x1980 */
+    *c++ = A_MOV_IMM(9, 0x19);  pc += 4;
+    *c++ = A_MOV_LSL(9, 9, 8);  pc += 4;
+    *c++ = A_ADD_IMM(9, 9, 0xC0); pc += 4; /* count 0x19C0 */
+    *c++ = A_LDR(9, 9, 0);      pc += 4;
+    *c++ = A_MOV_IMM(10, 0);    pc += 4;
+Llookup = EH();
+    *c++ = A_CMP_R(10, 9);      pc += 4;
+    EB(0xAA000000u, Llit);
+    *c++ = A_MOV_LSL(0, 10, 3); pc += 4;
+    *c++ = A_ADD_REG(0, 0, 8);  pc += 4;
+    *c++ = A_LDR(1, 0, 0);      pc += 4;   /* table name */
+    *c++ = A_MOV_REG(2, 6);     pc += 4;
+Lcmp = EH();
+    *c++ = A_LDRB(0, 2, 0);     pc += 4;
+    *c++ = A_LDRB(3, 1, 0);     pc += 4;
+    *c++ = A_CMP_IMM(0, '>');   pc += 4;
+    EB(0x0A000000u, Lcondend);
+    *c++ = A_CMP_IMM(3, 0);     pc += 4;
+    EB(0x0A000000u, Lnext);
+    *c++ = A_ORR_IMM(0, 0, 0x20); pc += 4;
+    *c++ = A_ORR_IMM(3, 3, 0x20); pc += 4;
+    *c++ = A_CMP_R(0, 3);       pc += 4;
+    EB(0x1A000000u, Lnext);
+    *c++ = A_ADD_IMM(2, 2, 1);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 1);  pc += 4;
+    EB(0xEA000000u, Lcmp);
+Lcondend = EH();
+    *c++ = A_CMP_IMM(3, 0);     pc += 4;
+    EB(0x1A000000u, Lnext);
+    /* match: value = entry->value; save '>' ptr; append decimal */
+    *c++ = A_MOV_LSL(0, 10, 3); pc += 4;
+    *c++ = A_ADD_REG(0, 0, 8);  pc += 4;
+    *c++ = A_LDR(0, 0, 4);      pc += 4;
+    *c++ = A_MOV_REG(10, 7);    pc += 4;   /* R10 = '>' ptr */
+    *c++ = A_MOV_IMM(1, 0x38);  pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20); pc += 4;   /* 0x03800000 */
+    *c++ = A_MOV_IMM(6, 0x7F);  pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 12); pc += 4;   /* 0x7F000 */
+    *c++ = A_ADD_REG(1, 1, 6);  pc += 4;   /* 0x0387F000 pow10 (ROM) */
+    *c++ = A_MOV_IMM(2, 0);     pc += 4;   /* digit index */
+    *c++ = A_MOV_IMM(3, 0);     pc += 4;   /* leading flag */
+Ldloop = EH();
+    *c++ = A_CMP_IMM(2, 10);    pc += 4;
+    EB(0xAA000000u, Ldone);
+    *c++ = A_MOV_LSL(6, 2, 2);  pc += 4;
+    *c++ = A_LDR_REG(6, 1, 6);  pc += 4;   /* power */
+    *c++ = A_MOV_IMM(7, 0);     pc += 4;   /* digit */
+Lsub = EH();
+    *c++ = A_CMP_R(0, 6);       pc += 4;
+    EB(0xBA000000u, Lsubdone);
+    *c++ = A_SUB_REG(0, 0, 6);  pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 1);  pc += 4;
+    EB(0xEA000000u, Lsub);
+Lsubdone = EH();
+    *c++ = A_CMP_IMM(7, 0);     pc += 4;
+    EB(0x1A000000u, Lemit);
+    *c++ = A_CMP_IMM(3, 0);     pc += 4;
+    EB(0x1A000000u, Lemit);
+    *c++ = A_CMP_IMM(2, 9);     pc += 4;
+    EB(0xBA000000u, Lnextd);    /* suppress leading zero */
+Lemit = EH();
+    *c++ = A_MOV_IMM(3, 1);     pc += 4;
+    *c++ = A_ADD_IMM(7, 7, '0'); pc += 4;
+    *c++ = A_STRB(7, 5, 0);     pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);  pc += 4;
+Lnextd = EH();
+    *c++ = A_ADD_IMM(2, 2, 1);  pc += 4;
+    EB(0xEA000000u, Ldloop);
+Ldone = EH();
+    *c++ = A_ADD_IMM(4, 10, 1); pc += 4;   /* R4 = after '>' */
+    EB(0xEA000000u, Lcopy);
+Lnext = EH();
+    *c++ = A_ADD_IMM(10, 10, 1); pc += 4;
+    EB(0xEA000000u, Llookup);
+Llit = EH();
+    *c++ = A_MOV_IMM(0, '<');   pc += 4;
+    *c++ = A_STRB(0, 5, 0);     pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 1);  pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 1);  pc += 4;   /* copy '<', continue */
+    EB(0xEA000000u, Lcopy);
+Lcopydone = EH();
+    *c++ = A_MOV_IMM(0, 0);     pc += 4;
+    *c++ = A_STRB(0, 5, 0);     pc += 4;   /* NUL */
+    *c++ = A_MOV_IMM(4, 0x91);  pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 8);  pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x04); pc += 4; /* R4 = 0x9104 */
+
+    for (int k = 0; k < npend; k++)
+        rom[pend[k].idx] = enc_branch(pend[k].base,
+                                      ROM_BASE_ADDR + (uint32_t)pend[k].idx * 4,
+                                      *pend[k].label);
+    *cpp = c;
+    *pcp = pc;
+#undef EB
+#undef EH
+}
 static void build_rom200_boot(uint32_t *rom, const char *banner)
 {
     memset(rom, 0, R2_WORDS * 4);
@@ -1903,6 +2052,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_cli_oscli(&c, &pc, "SET PV 55");
     emit_cli_oscli(&c, &pc, "SET Q 1");
     emit_read_var(&c, &pc, "PV", 0xE0);
+    emit_cli_oscli(&c, &pc, "SET EV 42");
+    emit_cli_oscli(&c, &pc, "SET EW <EV>");
+    emit_read_var(&c, &pc, "EW", 0xD8);
 
 
     /* G04: *ERROR must raise through the error path (count at 0x1A08). */
@@ -6845,6 +6997,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_B(pc, 0);              pc += 4;   /* no star: straight to matcher */
     uint32_t cli_after_star = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;   /* skip the '*' */
+    uint32_t cli_expand_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    emit_cli_expand(&c, &pc, rom);
     uint32_t cli_cond_start = emit_cli_cond(&c, &pc, rom, &ra);
     cli_matcher_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "cc_b_run", cli_matcher_start);
@@ -13347,7 +13501,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_noop_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_noop_done * 4, done_pc);
     rom[i_err_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_err_done * 4, done_pc);
     rom[i_cli_star] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_star * 4, cli_after_star);
-    rom[i_cli_star + 1] = A_B(ROM_BASE_ADDR + (uint32_t)(i_cli_star + 1) * 4, cli_cond_start);
+    rom[i_cli_star + 1] = A_B(ROM_BASE_ADDR + (uint32_t)(i_cli_star + 1) * 4, cli_expand_start);
     ra_patch_val(&ra, "i_cli_t15", done_pc);
     ra_patch_val(&ra, "i_cli_e1", cli_try_rename_pc);
     ra_patch_val(&ra, "i_cli_e2", cli_try_rename_pc);
@@ -13485,6 +13639,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     for (unsigned i = 0; i < sizeof r300_vidc_table / sizeof r300_vidc_table[0]; i++)
         rom[R2_VIDEO_TABLE_OFF / 4 + i] = r300_vidc_table[i];
+    { static const uint32_t pw[10] = {1000000000u,100000000u,10000000u,1000000u,
+        100000u,10000u,1000u,100u,10u,1u};
+      for (unsigned i=0;i<10;i++) rom[0x7F000u/4+i]=pw[i]; }
     for (unsigned i = 0; i < sizeof r2_blank_table / sizeof r2_blank_table[0]; i++)
         rom[R2_FILL_TABLE_OFF / 4 + i] = r2_blank_table[i];
 
