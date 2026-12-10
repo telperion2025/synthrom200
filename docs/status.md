@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 85 passed, 0 failed |
+| `sh rom/acceptance.sh` | 87 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `6b3e86f0d95b0d9d859c5937aecc67f516979da1e20b1879ad8895c2e3a949d7` |
+| generated ROM sha256 | `cbbfc98fe88a560393c63ebb501ee9777ce5516de95dafa80e8f0d707290cd86` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -130,9 +130,12 @@ are low value to migrate and are left deliberately.
   Two fixes were needed: read the object start sector from entry bytes
   22–24 (it was using the entry length), and inspect the fifth directory
   sector where the `"Hugo"` signature lives at offset 1275.
-- Honest limit: `*CDIR` end-to-end and broader F03/F04/F05/F10 file
-  operations (save/delete/rename/CSD paths) remain open. The mount, create,
-  and read-info path is now verified end-to-end.
+- `*CDIR` is now verified end-to-end: the CLI path returns normally and
+  creates a directory that `OS_File 0` reports as type 2
+  (markers `[608]=aa`, `[60c]=1`, `[610]=2`).
+- Honest limit: broader F03/F04/F05/F10 operations (save, delete, rename,
+  append, CSD-relative paths) remain open. Mount, create, `*CDIR`, and
+  read-info are verified end-to-end.
 
 ## What is genuinely open
 

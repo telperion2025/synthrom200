@@ -2706,6 +2706,28 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(0, 7, 0x78);        pc += 4;   /* marker[5f8] = OS_File 8 */
     *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
     *c++ = A_STR(0, 7, 0x7C);        pc += 4;   /* marker[5fc] = returned */
+    /* *CDIR C1DIR through the CLI, then OS_File 0 reads it back. */
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x70);    pc += 4;   /* "CDIR C1DIR" */
+    *c++ = A_MOV_IMM(12, 5);         pc += 4;
+    *c++ = A_SWI(5);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
+    *c++ = A_STR(0, 7, 0x88);        pc += 4;   /* marker[608] = CDIR returned */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x75);    pc += 4;   /* "C1DIR" */
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_STR(0, 7, 0x8C);        pc += 4;   /* marker[60c] = OS_File 0 */
+    *c++ = A_MOV_IMM(8, 0x5C0);      pc += 4;
+    *c++ = A_LDR(0, 8, 0);           pc += 4;
+    *c++ = A_STR(0, 7, 0x90);        pc += 4;   /* marker[610] = type */
     *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
     *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
@@ -14710,6 +14732,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char d2[] = "DIR $"; for (unsigned i = 0; i < sizeof d2; i++) rb[R2_DIRCMD_OFF + 0x10 + i] = (uint8_t)d2[i]; }
         { static const char l1[] = "LIB $"; for (unsigned i = 0; i < sizeof l1; i++) rb[R2_LIBROOT_OFF + i] = (uint8_t)l1[i]; }
         { static const char e2[] = "E2EDIR"; for (unsigned i = 0; i < sizeof e2; i++) rb[0x71368u + i] = (uint8_t)e2[i]; }
+        { static const char c1[] = "CDIR C1DIR"; for (unsigned i = 0; i < sizeof c1; i++) rb[0x71370u + i] = (uint8_t)c1[i]; }
         { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
         { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
         { static const char es[] = "StubError"; for (unsigned i = 0; i < sizeof es; i++) rb[R2_ERRSTR2_OFF + i] = (uint8_t)es[i]; }

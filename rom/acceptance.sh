@@ -159,6 +159,8 @@ if [ -x ./emu/tools/mkadfs ]; then
     check "F04 OS_File 8 creates through FS dispatch" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5f8\]=00000001'"
     check "F04 OS_File 8 returns through SWI epilogue" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5fc\]=000000aa'"
     check "F04 OS_File 0 reports created directory (type 2)" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[600\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[604\]=00000002'"
+    check "F04 *CDIR returns through CLI" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[608\]=000000aa'"
+    check "F04 *CDIR creates readable directory" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[60c\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[610\]=00000002'"
 fi
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
