@@ -18,7 +18,7 @@ Green output today:
 | `make -C rom test` (`asm_test`) | all passed |
 | `sh rom/acceptance.sh` | 78 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `390494c7fddfaa454c004072a532d52d8713d0f349f154a7dcd0e87e3b7b06ad` |
+| generated ROM sha256 | `a6761966d4d82dfb1502e4701df036824d463c8318ac2b5d32b0f57d7f0b7294` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -90,6 +90,9 @@ are low value to migrate and are left deliberately.
   prefix semantics. This is the real CSD-relative path behaviour.
 - Verified without a disc by two boot-acceptance checks: `DIR $` sets
   `CSDSEC=2` (`marker[588]`) and `LIB $` sets `LIBSEC=2` (`marker[58c]`).
+- Command-chain order corrected: after adding `*DIR`/`*LIB`, their
+  no-match paths now continue to `*CDIR` (and `*CDIR` to `*REMOVE`), so
+  `*CDIR` remains reachable.
 - Honest limit: the ADFS active-FS word is still zero in the late boot path
   (the mount pass lives after the infinite prompt loop), so named/relative
   path resolution and the guarded disc probes cannot yet be exercised
@@ -108,9 +111,11 @@ are low value to migrate and are left deliberately.
 - Boot acceptance now checks: mount count 2, select result 1, active FS 3,
   and — in a second `romboot --disc` run with a generated blank image — a
   non-zero free-byte total read from the disc.
-- Honest limit: directory create/lookup (`OS_File 8/0`) still returns 0 on
-  the blank image, and the disc probe does not yet create files. The mount
-  and map-read path is fixed; the write/lookup tail remains open.
+- Honest limit: directory create/lookup (`OS_File 8/0`) still fails
+  end-to-end. Direct instrumentation showed `adfs_mkdir` reaching its
+  allocate/write/add-entry steps and returning success, but a subsequent
+  resolve returns 0; the mount and map-read path is fixed, while the
+  directory-buffer/lookup tail remains open.
 
 ## What is genuinely open
 
