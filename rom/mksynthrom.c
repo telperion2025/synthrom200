@@ -12012,6 +12012,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(3, 2, 0);           pc += 4;
     *c++ = A_MOV_IMM(2, 0x580);      pc += 4;
     *c++ = A_STR(6, 2, 0);           pc += 4;
+    *c++ = A_LDRB(6, 8, 22);         pc += 4;   /* object start sector */
+    *c++ = A_LDRB(0, 8, 23);         pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 8);       pc += 4;
+    *c++ = A_ORR_REG(6, 6, 0);       pc += 4;
+    *c++ = A_LDRB(0, 8, 24);         pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 16);      pc += 4;
+    *c++ = A_ORR_REG(6, 6, 0);       pc += 4;
+    *c++ = A_MOV_REG(5, 6);          pc += 4;   /* object sector */
+    *c++ = A_ADD_IMM(5, 5, 4);       pc += 4;   /* fifth sector holds "Hugo" */
     *c++ = A_MOV_IMM(7, 0x37);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;
     *c++ = A_BL(pc, adfs_read_pc);   pc += 4;
@@ -12019,16 +12028,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_afl_rd_fail", 0x0A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(2, 0x37);       pc += 4;
     *c++ = A_MOV_LSL(2, 2, 8);       pc += 4;
-    *c++ = A_LDRB(0, 2, 1);          pc += 4;
+    *c++ = A_LDRB(0, 2, 251);        pc += 4;
     *c++ = A_CMP_IMM(0, 0x48);       pc += 4;
     ra_branch(&ra, "i_afl_h", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_LDRB(0, 2, 2);          pc += 4;
+    *c++ = A_LDRB(0, 2, 252);        pc += 4;
     *c++ = A_CMP_IMM(0, 0x75);       pc += 4;
     ra_branch(&ra, "i_afl_u", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_LDRB(0, 2, 3);          pc += 4;
+    *c++ = A_LDRB(0, 2, 253);        pc += 4;
     *c++ = A_CMP_IMM(0, 0x67);       pc += 4;
     ra_branch(&ra, "i_afl_g", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_LDRB(0, 2, 4);          pc += 4;
+    *c++ = A_LDRB(0, 2, 254);        pc += 4;
     *c++ = A_CMP_IMM(0, 0x6F);       pc += 4;
     ra_branch(&ra, "i_afl_o", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(3, 2);          pc += 4;   /* directory */
