@@ -114,8 +114,11 @@ are low value to migrate and are left deliberately.
 - Honest limit: directory create/lookup (`OS_File 8/0`) still fails
   end-to-end. Direct instrumentation showed `adfs_mkdir` reaching its
   allocate/write/add-entry steps and returning success, but a subsequent
-  resolve returns 0; the mount and map-read path is fixed, while the
-  directory-buffer/lookup tail remains open.
+  resolve returns 0. A concrete defect was found in `adfs_mkdir`: it writes
+  the `"Hugo"` directory signature at offsets 1–4 of the new directory
+  buffer instead of the documented 1275–1278. That fix is **not yet
+  shipped/verified**; it is the next F04/F10 step together with the resolver
+  read-back. The mount and map-read path is fixed.
 
 ## What is genuinely open
 
