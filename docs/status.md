@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 82 passed, 0 failed |
+| `sh rom/acceptance.sh` | 84 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `799fc9c39a66e809999ab3d9de684d253d2ad7e971e4c3d38f3adecd5de58c36` |
+| generated ROM sha256 | `dab7f05e6614b5d85313ca99f18c57690fdc0dcd73ab16315d2990ad45bc3ba1` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -117,9 +117,19 @@ are low value to migrate and are left deliberately.
   resolves to a non-zero sector, and a `$` control resolves to sector 2.
 - `adfs_mkdir` no longer writes the spurious `"Hugo"` bytes at offsets 1–4;
   the canonical signature is written only at 1275–1278.
-- Honest limit: `OS_File 8/0` and `*CDIR` end-to-end still fail (the FS
-  dispatcher path derails); the verified scope is the underlying ADFS
-  create/resolve primitives plus the early mount/map read.
+- The FS dispatcher had a stale three-instruction sequence that overwrote
+  the table-entry pointer with `0x5E8` before loading the handler. Removing
+  it makes FileSwitch routing work.
+- `OS_File` reason arms now **call** their ADFS handlers (mkdir has a
+  call/return stub) and return through the SWI handler's common epilogue
+  instead of bypassing it with `MOV pc,lr`.
+- End-to-end verified: `OS_File 8` creates `E2EDIR` through FileSwitch and
+  returns normally (markers `[5f8]=1`, `[5fc]=aa`). The underlying direct
+  mkdir/resolve checks still pass.
+- Honest limit: `OS_File 0` read-back still reports type 1 rather than 2;
+  the directory type check needs to read the fifth directory sector (the
+  `"Hugo"` signature is at offset 1275, not in the first sector). That and
+  `*CDIR` end-to-end remain open.
 
 ## What is genuinely open
 

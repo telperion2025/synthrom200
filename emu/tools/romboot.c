@@ -97,13 +97,14 @@ int main(int argc, char **argv)
     printf("cmos: ctrl=%02x clock=%02x %02x:%02x:%02x date=%02x mon/wd=%02x (regs 0x00-0x06)\n",
            m.cmos.data[0x00], m.cmos.data[0x01], m.cmos.data[0x02], m.cmos.data[0x03],
            m.cmos.data[0x04], m.cmos.data[0x05], m.cmos.data[0x06]);
+    printf("romtable=%08x\n", mem_rd32(&m.bus, 0x03870E80));
     if (markers) {
         for (int off = 0x100; off < 0x200; off += 4) {
             uint32_t w;
             memcpy(&w, ram + off, 4);
             printf("marker[%02x]=%08" PRIx32 "\n", off, w);
         }
-        for (int off = 0x540; off < 0x5F8; off += 4) {
+        for (int off = 0x540; off < 0x660; off += 4) {
             uint32_t w;
             memcpy(&w, ram + off, 4);
             printf("marker[%03x]=%08" PRIx32 "\n", off, w);
