@@ -1584,7 +1584,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t adfs_map_compact_pc; /* forward */
     uint32_t adfs_resolve_pc;     /* forward */
     uint32_t adfs_mkdir_fwd;      /* forward: OS_File 8 / *CDIR */
-    uint32_t adfs_delete_fwd;     /* forward: OS_File 6 / *REMOVE */
     uint32_t adfs_append_pc;      /* forward: OS_File 7 */
     uint32_t relocate_ws_pc;      /* forward: workspace descriptor pass */
     uint32_t servicecall_pc;      /* forward: service call dispatch */
@@ -12501,7 +12500,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_ap_ok", ap_done);
 
     uint32_t adfs_delete_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    adfs_delete_fwd = adfs_delete_pc;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 32); pc += 4;
     *c++ = A_STR(1, 13, 0); pc += 4;
