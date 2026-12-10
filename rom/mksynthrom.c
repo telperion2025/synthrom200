@@ -2706,6 +2706,22 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(0, 7, 0x78);        pc += 4;   /* marker[5f8] = OS_File 8 */
     *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
     *c++ = A_STR(0, 7, 0x7C);        pc += 4;   /* marker[5fc] = returned */
+    /* OS_File 0 reads E2EDIR back. */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x68);    pc += 4;
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0x80);        pc += 4;   /* marker[600] = OS_File 0 */
+    *c++ = A_MOV_IMM(8, 0x5C0);      pc += 4;
+    *c++ = A_LDR(0, 8, 0);           pc += 4;
+    *c++ = A_STR(0, 7, 0x84);        pc += 4;   /* marker[604] = type */
     /* *CDIR C1DIR through the CLI, then OS_File 0 reads it back. */
     *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
@@ -2728,20 +2744,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(8, 0x5C0);      pc += 4;
     *c++ = A_LDR(0, 8, 0);           pc += 4;
     *c++ = A_STR(0, 7, 0x90);        pc += 4;   /* marker[610] = type */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x68);    pc += 4;
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0x80);        pc += 4;   /* marker[600] = OS_File 0 */
-    *c++ = A_MOV_IMM(8, 0x5C0);      pc += 4;
-    *c++ = A_LDR(0, 8, 0);           pc += 4;
-    *c++ = A_STR(0, 7, 0x84);        pc += 4;   /* marker[604] = type */
     *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
     *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
@@ -2775,6 +2777,41 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
     *c++ = A_STR(0, 7, 0x6C);        pc += 4;   /* marker[5ec] = root resolve */
     *c++ = A_STR(5, 7, 0x70);        pc += 4;   /* marker[5f0] = root sector */
+    /* OS_File 1 save F1FILE, read info, delete, confirm gone. */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0xC0);    pc += 4;   /* "F1FILE" */
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(3, 0);          pc += 4;
+    *c++ = A_MOV_IMM(4, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 20);      pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0xD0);    pc += 4;   /* data */
+    *c++ = A_ADD_IMM(5, 4, 8);       pc += 4;   /* end */
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_STR(0, 7, 0x94);        pc += 4;   /* marker[614] = save */
+    /* read info */
+    *c++ = A_MOV_IMM(0, 0);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0xC0);    pc += 4;
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_STR(0, 7, 0x98);        pc += 4;   /* marker[618] = info */
+    *c++ = A_MOV_IMM(8, 0x5C0);      pc += 4;
+    *c++ = A_LDR(0, 8, 0);           pc += 4;
+    *c++ = A_STR(0, 7, 0x9C);        pc += 4;   /* marker[61c] = type */
+    *c++ = A_MOV_IMM(8, 0x580);      pc += 4;
+    *c++ = A_LDR(0, 8, 0);           pc += 4;
+    *c++ = A_STR(0, 7, 0xA0);        pc += 4;   /* marker[620] = length */
+
     uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
 
@@ -12427,9 +12464,18 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_ad_zero_loop", ad_zero);
     ra_patch_val(&ra, "i_ad_wr_fail", ad_fail);
     ra_patch_val(&ra, "i_ad_ok", ad_done);
-    ra_patch_val(&ra, "i_afl_save", adfs_save_pc);
-    ra_patch_val(&ra, "i_afl_del", adfs_delete_pc);
-    ra_patch_val(&ra, "i_afl_app", adfs_append_pc);
+    uint32_t afl_save_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_BL(pc, adfs_save_pc); pc += 4;
+    ra_branch(&ra, "i_afl_save_ret", 0xEA000000u, rom, &c, &pc);
+    uint32_t afl_del_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_BL(pc, adfs_delete_pc); pc += 4;
+    ra_branch(&ra, "i_afl_del_ret", 0xEA000000u, rom, &c, &pc);
+    uint32_t afl_app_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_BL(pc, adfs_append_pc); pc += 4;
+    ra_branch(&ra, "i_afl_app_ret", 0xEA000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_afl_save", afl_save_stub);
+    ra_patch_val(&ra, "i_afl_del", afl_del_stub);
+    ra_patch_val(&ra, "i_afl_app", afl_app_stub);
     /* ADFS rename: resolve the old name, rewrite the entry name in place,
      * preserve the access bits and write the directory back.  R1 = old,
      * R2 = new, returns R0 = 1 on success. */
@@ -12669,7 +12715,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_wl_res_fail", wl_fail);
     ra_patch_val(&ra, "i_wl_wr_fail", wl_fail);
     ra_patch_val(&ra, "i_wl_ok", wl_done);
-    ra_patch_val(&ra, "i_afl_wrlea", adfs_wrlea_pc);
+    uint32_t afl_wrlea_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_BL(pc, adfs_wrlea_pc); pc += 4;
+    ra_branch(&ra, "i_afl_wrlea_ret", 0xEA000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_afl_wrlea", afl_wrlea_stub);
     uint32_t adfs_wrattr_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 8); pc += 4;
@@ -12726,8 +12775,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_wa_loop", wa_loop);
     ra_patch_val(&ra, "i_wa_wr_fail", wa_fail);
     ra_patch_val(&ra, "i_wa_ok", wa_done2);
-    ra_patch_val(&ra, "i_afl_wrattr", adfs_wrattr_pc);
-    ra_patch_val(&ra, "i_afl_wrdate", adfs_wrlea_pc);
+    uint32_t afl_wrattr_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_BL(pc, adfs_wrattr_pc); pc += 4;
+    ra_branch(&ra, "i_afl_wrattr_ret", 0xEA000000u, rom, &c, &pc);
+    uint32_t afl_wrdate_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_BL(pc, adfs_wrlea_pc); pc += 4;
+    ra_branch(&ra, "i_afl_wrdate_ret", 0xEA000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_afl_wrattr", afl_wrattr_stub);
+    ra_patch_val(&ra, "i_afl_wrdate", afl_wrdate_stub);
 
     /* ADFS BGet: reload the sector holding the current position. */
     uint32_t adfs_bget_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -14317,6 +14372,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_ab_eof_done", done_pc);
     ra_patch_val(&ra, "i_afl_ok", done_pc);
     ra_patch_val(&ra, "i_afl_mkdir_ret", done_pc);
+    ra_patch_val(&ra, "i_afl_save_ret", done_pc);
+    ra_patch_val(&ra, "i_afl_del_ret", done_pc);
+    ra_patch_val(&ra, "i_afl_app_ret", done_pc);
+    ra_patch_val(&ra, "i_afl_wrlea_ret", done_pc);
+    ra_patch_val(&ra, "i_afl_wrattr_ret", done_pc);
+    ra_patch_val(&ra, "i_afl_wrdate_ret", done_pc);
     ra_patch_val(&ra, "i_afl_fail_done", done_pc);
     ra_patch_val(&ra, "i_ag_ok_done", ag_return_pc);
     ra_patch_val(&ra, "i_adi_done_b", gbpb_return_pc);
@@ -14733,6 +14794,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char l1[] = "LIB $"; for (unsigned i = 0; i < sizeof l1; i++) rb[R2_LIBROOT_OFF + i] = (uint8_t)l1[i]; }
         { static const char e2[] = "E2EDIR"; for (unsigned i = 0; i < sizeof e2; i++) rb[0x71368u + i] = (uint8_t)e2[i]; }
         { static const char c1[] = "CDIR C1DIR"; for (unsigned i = 0; i < sizeof c1; i++) rb[0x71370u + i] = (uint8_t)c1[i]; }
+        { static const char f1[] = "F1FILE"; for (unsigned i = 0; i < sizeof f1; i++) rb[0x713C0u + i] = (uint8_t)f1[i]; }
+        { static const char fd[] = "ADFSDATA"; for (unsigned i = 0; i < sizeof fd; i++) rb[0x713D0u + i] = (uint8_t)fd[i]; }
         { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
         { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
         { static const char es[] = "StubError"; for (unsigned i = 0; i < sizeof es; i++) rb[R2_ERRSTR2_OFF + i] = (uint8_t)es[i]; }

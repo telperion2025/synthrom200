@@ -28,9 +28,9 @@ run() {
 }
 
 run "build (emu + rom)"      make -s
-run "unit tests (191)"       make -s test
+run "unit tests"             make -s test
 run "generator tests (asm)"  make -s rom-test
-run "boot acceptance (45)"   make -s acceptance
+run "boot acceptance"        make -s acceptance
 run "byte-identical ROM"     make -s verify-rom
 
 # Locate Arculator without pretending it exists.
@@ -41,8 +41,11 @@ done
 
 printf '== visual boot (R200-I04)\n'
 if [ -n "$arc" ]; then
-    printf '   SKIP: Arculator found at %s but automated visual boot is not\n' "$arc"
-    printf '         implemented; capture R200-I04 manually.\n'
+    printf '   Arculator: %s\n' "$arc"
+    printf '   MANUAL: configure an A3000 with roms/synthrom200, boot it, and\n'
+    printf '           check: banner, Supervisor prompt, keyboard echo, *HELP,\n'
+    printf '           and an ADFS image create/read/delete cycle.\n'
+    printf '   Automated desktop capture is intentionally not performed.\n'
 else
     printf '   SKIP: Arculator not found; visual RCF not run (R200-I04).\n'
 fi

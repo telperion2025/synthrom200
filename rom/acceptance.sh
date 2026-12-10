@@ -149,7 +149,7 @@ check "F04 ADFS is the active filing system" sh -c "printf '%s\n' \"$markers\" |
 discimg="$tmpdir/blank.adl"
 if [ -x ./emu/tools/mkadfs ]; then
     ./emu/tools/mkadfs "$discimg" TESTDISC >/dev/null 2>&1
-    discmarkers=$(./emu/tools/romboot "$rom" 8000000 --disc 0="$discimg" --markers)
+    discmarkers=$(./emu/tools/romboot "$rom" 25000000 --disc 0="$discimg" --markers)
     check "F04 ADFS map read from attached disc" sh -c "f=\$(printf '%s\n' \"$discmarkers\" | sed -n 's/.*marker\[5c8\]=\([0-9a-f]*\).*/\1/p'); test -n \"\$f\" -a \"\$f\" != 00000000"
     check "F04 ADFS remains active with disc" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5bc\]=00000003'"
     check "F04 ADFS mkdir succeeds" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5e0\]=00000001'"
@@ -161,6 +161,8 @@ if [ -x ./emu/tools/mkadfs ]; then
     check "F04 OS_File 0 reports created directory (type 2)" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[600\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[604\]=00000002'"
     check "F04 *CDIR returns through CLI" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[608\]=000000aa'"
     check "F04 *CDIR creates readable directory" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[60c\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[610\]=00000002'"
+    check "F04 OS_File 1 saves a file" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[614\]=00000001'"
+    check "F04 OS_File 0 sees saved file info" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[618\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[61c\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[620\]=00000008'"
 fi
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
