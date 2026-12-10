@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 95 passed, 0 failed |
+| `sh rom/acceptance.sh` | 97 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `8b3375db29bcea4c7bb34de4d14844a0fd0c935f9bae94e557f88ba94bef239d` |
+| generated ROM sha256 | `dd6a534041302d9bbad2f26d7c3e9539c0d472ba6039e395e0607333e1fa74c3` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -140,8 +140,14 @@ are low value to migrate and are left deliberately.
   file is gone, and the free map still allocates a new directory afterwards.
 - `*RENAME` is verified end-to-end: the CLI returns, the old name is gone,
   and the new name resolves.
-- Honest limit: append and CSD-relative paths remain open. Mount, create,
-  `*CDIR`, read-info, save, delete, and rename are verified end-to-end.
+- Named `*DIR` now sets the CSD: the non-`$` path was incorrectly falling
+  through to the `*LIB` handler before reaching the resolver. Directory
+  creation/save pass the CSD as the parent sector, and rename derives its
+  parent from the CSD instead of an uninitialised register.
+- Honest limit: save **inside** a non-root CSD still does not appear on
+  read-back, so CSD-relative save and append remain open. Mount, create,
+  `*CDIR`, read-info, save, delete, rename, and named `*DIR` are verified
+  at the root/CSD-selection level.
 - RCF target is now explicitly **green boot on Arculator**: `make rcf`
   reports the deterministic gates and prints the manual visual checklist;
   automated desktop capture remains intentionally disabled.

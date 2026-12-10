@@ -1591,8 +1591,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t adfs_read_dir_pc;    /* forward */
     /* BL fixups: CLI code emitted before the ADFS routine addresses are
      * known records the instruction index here; patched once assigned. */
-    int bl_fix_idx[16];
-    uint32_t *bl_fix_target[16];
+    int bl_fix_idx[64];
+    uint32_t *bl_fix_target[64];
     int n_bl_fix = 0;
 #define BL_FWD(var) do { \
         bl_fix_idx[n_bl_fix] = (int)(c - rom); \
@@ -2878,8 +2878,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(0, 0, 0x10);    pc += 4;   /* "RENAME F2FILE G2FILE" */
     *c++ = A_MOV_IMM(12, 5);         pc += 4;
     *c++ = A_SWI(5);                 pc += 4;
-    *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
-    *c++ = A_STR(0, 7, 0xBC);        pc += 4;   /* marker[63c] = rename returned */
+    *c++ = A_STR(0, 7, 0xBC);        pc += 4;   /* marker[63c] = rename result */
     /* old name gone */
     *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
@@ -2901,6 +2900,43 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
     *c++ = A_STR(0, 7, 0xC4);        pc += 4;   /* marker[644] = new present */
+    /* CSD-relative: create D1DIR, *DIR into it, save D1FILE, then look it up
+     * from the root as D1DIR.D1FILE. */
+    *c++ = A_MOV_IMM(0, 8);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x30);    pc += 4;   /* D1DIR */
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_STR(0, 7, 0xC8);        pc += 4;   /* marker[648] = mkdir */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x30);    pc += 4;   /* D1DIR */
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xE8);        pc += 4;   /* marker[668] = D1DIR resolve */
+    /* *DIR D1DIR */
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x40);    pc += 4;   /* "DIR D1DIR" */
+    *c++ = A_MOV_IMM(12, 5);         pc += 4;
+    *c++ = A_SWI(5);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
+    *c++ = A_STR(0, 7, 0xCC);        pc += 4;   /* marker[64c] = DIR returned */
+    *c++ = A_MOV_IMM(8, 0x1F);       pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 8);       pc += 4;
+    *c++ = A_ADD_IMM(8, 8, 0x90);    pc += 4;
+    *c++ = A_LDR(0, 8, 0);           pc += 4;
+    *c++ = A_STR(0, 7, 0xD0);        pc += 4;   /* marker[650] = CSD */
+
 
     uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
@@ -8148,6 +8184,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, 1); pc += 4;
     int i_cli_dir_root_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;
     /* named directory: resolve. */
+    uint32_t cli_dir_named_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     BL_FWD(adfs_resolve_pc);
     *c++ = A_CMP_IMM(0, 0); pc += 4;
     int i_cli_dir_fail = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
@@ -11498,7 +11535,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_IMM(5, 2); pc += 4;
+    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_STR(4, 13, 0); pc += 4;
@@ -11588,13 +11625,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t adfs_dir_add_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 28); pc += 4;
+    *c++ = A_MOV_REG(11, 8); pc += 4;   /* parent directory sector */
     *c++ = A_STR(4, 13, 0); pc += 4;
     *c++ = A_STR(2, 13, 4); pc += 4;
     *c++ = A_STR(3, 13, 8); pc += 4;
     *c++ = A_STR(5, 13, 12); pc += 4;
     *c++ = A_STR(6, 13, 16); pc += 4;
     *c++ = A_STR(7, 13, 24); pc += 4;
-    *c++ = A_MOV_IMM(5, 2); pc += 4;
+    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_BL(pc, adfs_read_dir_pc); pc += 4;
@@ -12288,6 +12326,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDR(3, 13, 8); pc += 4;
     *c++ = A_LDR(5, 13, 12); pc += 4;
     *c++ = A_LDR(6, 13, 16); pc += 4;
+    *c++ = A_MOV_IMM(8, 0x1F); pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 8); pc += 4;
+    *c++ = A_ADD_IMM(8, 8, 0x90); pc += 4;
+    *c++ = A_LDR(8, 8, 0); pc += 4;    /* CSD */
+    *c++ = A_CMP_IMM(8, 0); pc += 4;
+    ra_branch(&ra, "i_as_parent_ok", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(8, 2); pc += 4;
+    uint32_t as_parent_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "i_as_parent_ok", as_parent_ok);
     *c++ = A_MOV_IMM(7, 0); pc += 4;
     *c++ = A_BL(pc, adfs_dir_add_pc); pc += 4;
     *c++ = A_CMP_IMM(0, 0); pc += 4;
@@ -12577,6 +12624,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t adfs_rename_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 16); pc += 4;
+    *c++ = A_MOV_IMM(11, 0x1F); pc += 4;
+    *c++ = A_MOV_LSL(11, 11, 8); pc += 4;
+    *c++ = A_ADD_IMM(11, 11, 0x90); pc += 4;
+    *c++ = A_LDR(11, 11, 0); pc += 4;   /* CSD parent */
+    *c++ = A_CMP_IMM(11, 0); pc += 4;
+    ra_branch(&ra, "i_rn_parent_ok", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(11, 2); pc += 4;
+    uint32_t rn_parent_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "i_rn_parent_ok", rn_parent_ok);
     *c++ = A_STR(2, 13, 4); pc += 4;
     *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
     *c++ = A_CMP_IMM(0, 0); pc += 4;
@@ -12643,7 +12699,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_IMM(5, 2); pc += 4;
+    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
@@ -12736,6 +12792,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, 0); pc += 4;
     *c++ = A_MOV_IMM(5, 0x500); pc += 4;
     *c++ = A_LDR(6, 13, 4); pc += 4;
+    *c++ = A_MOV_IMM(8, 0x1F); pc += 4;
+    *c++ = A_MOV_LSL(8, 8, 8); pc += 4;
+    *c++ = A_ADD_IMM(8, 8, 0x90); pc += 4;
+    *c++ = A_LDR(8, 8, 0); pc += 4;    /* CSD */
+    *c++ = A_CMP_IMM(8, 0); pc += 4;
+    ra_branch(&ra, "i_mk_parent_ok", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(8, 2); pc += 4;
+    uint32_t mk_parent_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "i_mk_parent_ok", mk_parent_ok);
     *c++ = A_MOV_IMM(7, 1); pc += 4;
     *c++ = A_BL(pc, adfs_dir_add_pc); pc += 4;
     *c++ = A_CMP_IMM(0, 0); pc += 4;
@@ -12793,7 +12858,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_IMM(5, 2); pc += 4;
+    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
@@ -12849,7 +12914,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_IMM(5, 2); pc += 4;
+    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
@@ -14280,8 +14345,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_cli_dir_1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_1 * 4, cli_try_lib_pc);
     rom[i_cli_dir_2] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_2 * 4, cli_try_lib_pc);
     rom[i_cli_dir_3] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_3 * 4, cli_try_lib_pc);
-    rom[i_cli_dir_root0] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_root0 * 4, cli_try_lib_pc);
-    rom[i_cli_dir_root1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_root1 * 4, cli_try_lib_pc);
+    rom[i_cli_dir_root0] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_root0 * 4, cli_dir_named_pc);
+    rom[i_cli_dir_root1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_root1 * 4, cli_dir_named_pc);
     rom[i_cli_dir_root_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_dir_root_done * 4, done_pc);
     rom[i_cli_dir_fail] = A_BEQ(ROM_BASE_ADDR + (uint32_t)i_cli_dir_fail * 4, done_pc);
     rom[i_cli_dir_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_cli_dir_done * 4, done_pc);
@@ -14895,6 +14960,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char r1[] = "F2FILE"; for (unsigned i = 0; i < sizeof r1; i++) rb[0x72200u + i] = (uint8_t)r1[i]; }
         { static const char r2[] = "G2FILE"; for (unsigned i = 0; i < sizeof r2; i++) rb[0x72208u + i] = (uint8_t)r2[i]; }
         { static const char rc[] = "RENAME F2FILE G2FILE"; for (unsigned i = 0; i < sizeof rc; i++) rb[0x72210u + i] = (uint8_t)rc[i]; }
+        { static const char d1[] = "D1DIR"; for (unsigned i = 0; i < sizeof d1; i++) rb[0x72230u + i] = (uint8_t)d1[i]; }
+        { static const char df[] = "D1FILE"; for (unsigned i = 0; i < sizeof df; i++) rb[0x72238u + i] = (uint8_t)df[i]; }
+        { static const char dc[] = "DIR D1DIR"; for (unsigned i = 0; i < sizeof dc; i++) rb[0x72240u + i] = (uint8_t)dc[i]; }
+        { static const char dp[] = "D1DIR.D1FILE"; for (unsigned i = 0; i < sizeof dp; i++) rb[0x72250u + i] = (uint8_t)dp[i]; }
         { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
         { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
         { static const char es[] = "StubError"; for (unsigned i = 0; i < sizeof es; i++) rb[R2_ERRSTR2_OFF + i] = (uint8_t)es[i]; }
