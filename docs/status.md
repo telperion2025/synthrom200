@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 92 passed, 0 failed |
+| `sh rom/acceptance.sh` | 95 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `043ca6ae136e611ee55a6a61eb72258d8e3fd6f72d52aa52c85ce2d243532f5a` |
+| generated ROM sha256 | `8b3375db29bcea4c7bb34de4d14844a0fd0c935f9bae94e557f88ba94bef239d` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -138,8 +138,10 @@ are low value to migrate and are left deliberately.
   FDC write takes roughly 10M cycles, so the disc acceptance run uses 25M).
 - `OS_File 6` delete is verified end-to-end: delete returns success, the
   file is gone, and the free map still allocates a new directory afterwards.
-- Honest limit: rename, append, and CSD-relative paths remain open. Mount,
-  create, `*CDIR`, read-info, save, and delete are verified end-to-end.
+- `*RENAME` is verified end-to-end: the CLI returns, the old name is gone,
+  and the new name resolves.
+- Honest limit: append and CSD-relative paths remain open. Mount, create,
+  `*CDIR`, read-info, save, delete, and rename are verified end-to-end.
 - RCF target is now explicitly **green boot on Arculator**: `make rcf`
   reports the deterministic gates and prints the manual visual checklist;
   automated desktop capture remains intentionally disabled.

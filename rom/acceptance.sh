@@ -149,7 +149,7 @@ check "F04 ADFS is the active filing system" sh -c "printf '%s\n' \"$markers\" |
 discimg="$tmpdir/blank.adl"
 if [ -x ./emu/tools/mkadfs ]; then
     ./emu/tools/mkadfs "$discimg" TESTDISC >/dev/null 2>&1
-    discmarkers=$(./emu/tools/romboot "$rom" 25000000 --disc 0="$discimg" --markers)
+    discmarkers=$(./emu/tools/romboot "$rom" 45000000 --disc 0="$discimg" --markers)
     check "F04 ADFS map read from attached disc" sh -c "f=\$(printf '%s\n' \"$discmarkers\" | sed -n 's/.*marker\[5c8\]=\([0-9a-f]*\).*/\1/p'); test -n \"\$f\" -a \"\$f\" != 00000000"
     check "F04 ADFS remains active with disc" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5bc\]=00000003'"
     check "F04 ADFS mkdir succeeds" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5e0\]=00000001'"
@@ -166,6 +166,9 @@ if [ -x ./emu/tools/mkadfs ]; then
     check "F04 OS_File 6 deletes the file" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[624\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[62c\]=00000001'"
     check "F04 deleted file is gone" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[628\]=00000000'"
     check "F04 map allocates after delete" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[630\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[634\]=00000001'"
+    check "F04 *RENAME returns through CLI" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[63c\]=000000aa'"
+    check "F04 rename removes old name" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[640\]=00000000'"
+    check "F04 rename creates new name" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[644\]=00000001'"
 fi
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):

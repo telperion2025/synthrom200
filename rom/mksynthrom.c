@@ -2853,6 +2853,54 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
     *c++ = A_STR(0, 7, 0xB4);        pc += 4;   /* marker[634] = post-delete resolve */
+    /* Save F2FILE, rename it to G2FILE, confirm old gone/new present. */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;   /* "F2FILE" */
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(3, 0);          pc += 4;
+    *c++ = A_MOV_IMM(4, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 20);      pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0xD0);    pc += 4;   /* data */
+    *c++ = A_ADD_IMM(5, 4, 8);       pc += 4;
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_STR(0, 7, 0xB8);        pc += 4;   /* marker[638] = save2 */
+    /* *RENAME F2FILE G2FILE */
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x10);    pc += 4;   /* "RENAME F2FILE G2FILE" */
+    *c++ = A_MOV_IMM(12, 5);         pc += 4;
+    *c++ = A_SWI(5);                 pc += 4;
+    *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
+    *c++ = A_STR(0, 7, 0xBC);        pc += 4;   /* marker[63c] = rename returned */
+    /* old name gone */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;   /* "F2FILE" */
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xC0);        pc += 4;   /* marker[640] = old gone */
+    /* new name present */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x08);    pc += 4;   /* "G2FILE" */
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xC4);        pc += 4;   /* marker[644] = new present */
 
     uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
@@ -14844,6 +14892,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char f1[] = "F1FILE"; for (unsigned i = 0; i < sizeof f1; i++) rb[0x713C0u + i] = (uint8_t)f1[i]; }
         { static const char fd[] = "ADFSDATA"; for (unsigned i = 0; i < sizeof fd; i++) rb[0x713D0u + i] = (uint8_t)fd[i]; }
         { static const char t2[] = "T2DIR"; for (unsigned i = 0; i < sizeof t2; i++) rb[0x713E0u + i] = (uint8_t)t2[i]; }
+        { static const char r1[] = "F2FILE"; for (unsigned i = 0; i < sizeof r1; i++) rb[0x72200u + i] = (uint8_t)r1[i]; }
+        { static const char r2[] = "G2FILE"; for (unsigned i = 0; i < sizeof r2; i++) rb[0x72208u + i] = (uint8_t)r2[i]; }
+        { static const char rc[] = "RENAME F2FILE G2FILE"; for (unsigned i = 0; i < sizeof rc; i++) rb[0x72210u + i] = (uint8_t)rc[i]; }
         { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
         { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
         { static const char es[] = "StubError"; for (unsigned i = 0; i < sizeof es; i++) rb[R2_ERRSTR2_OFF + i] = (uint8_t)es[i]; }
