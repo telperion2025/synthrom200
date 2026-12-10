@@ -1584,6 +1584,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t adfs_map_compact_pc; /* forward */
     uint32_t adfs_resolve_pc;     /* forward */
     uint32_t adfs_mkdir_fwd;      /* forward: OS_File 8 / *CDIR */
+    uint32_t adfs_read_fwd;       /* forward: directory readback */
     uint32_t adfs_append_pc;      /* forward: OS_File 7 */
     uint32_t relocate_ws_pc;      /* forward: workspace descriptor pass */
     uint32_t servicecall_pc;      /* forward: service call dispatch */
@@ -2935,8 +2936,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(8, 8, 0x90);    pc += 4;
     *c++ = A_LDR(0, 8, 0);           pc += 4;
     *c++ = A_STR(0, 7, 0xD0);        pc += 4;   /* marker[650] = CSD */
-
-
     uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
 
@@ -10640,6 +10639,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* Read one ADFS sector: R5 = logical sector, R7 = destination. */
     adfs_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    adfs_read_fwd = adfs_read_pc;
     *c++ = A_LSR_IMM(8, 5, 5);      pc += 4;   /* track */
     *c++ = A_MOV_LSL(9, 5, 27);     pc += 4;
     *c++ = A_LSR_IMM(9, 9, 27);     pc += 4;   /* rem */
@@ -11731,7 +11731,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0x38); pc += 4;
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_IMM(5, 2); pc += 4;
+    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
@@ -12502,6 +12502,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t adfs_delete_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 32); pc += 4;
+    *c++ = A_MOV_IMM(11, 0x1F); pc += 4;
+    *c++ = A_MOV_LSL(11, 11, 8); pc += 4;
+    *c++ = A_ADD_IMM(11, 11, 0x90); pc += 4;
+    *c++ = A_LDR(11, 11, 0); pc += 4;   /* CSD parent */
+    *c++ = A_CMP_IMM(11, 0); pc += 4;
+    ra_branch(&ra, "i_ad_parent_ok", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(11, 2); pc += 4;
+    uint32_t ad_parent_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "i_ad_parent_ok", ad_parent_ok);
     *c++ = A_STR(1, 13, 0); pc += 4;
     *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
     *c++ = A_CMP_IMM(0, 0); pc += 4;
@@ -12573,7 +12582,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0x38); pc += 4;
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_IMM(5, 2); pc += 4;
+    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;

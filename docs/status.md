@@ -18,7 +18,7 @@ Green output today:
 | `make -C rom test` (`asm_test`) | all passed |
 | `sh rom/acceptance.sh` | 97 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `dd6a534041302d9bbad2f26d7c3e9539c0d472ba6039e395e0607333e1fa74c3` |
+| generated ROM sha256 | `1687bd9570047662ddb1e6a06cc1df4b6caf426b32316f17c44be0349b149b92` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -144,6 +144,9 @@ are low value to migrate and are left deliberately.
   through to the `*LIB` handler before reaching the resolver. Directory
   creation/save pass the CSD as the parent sector, and rename derives its
   parent from the CSD instead of an uninitialised register.
+- Directory **write** now uses the parent sector too (the read path was
+  already fixed); `adfs_delete` also derives its parent from the CSD
+  instead of an uninitialised register.
 - Honest limit: save **inside** a non-root CSD still does not appear on
   read-back, so CSD-relative save and append remain open. Mount, create,
   `*CDIR`, read-info, save, delete, rename, and named `*DIR` are verified
