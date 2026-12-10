@@ -152,6 +152,10 @@ if [ -x ./emu/tools/mkadfs ]; then
     discmarkers=$(./emu/tools/romboot "$rom" 5000000 --disc 0="$discimg" --markers)
     check "F04 ADFS map read from attached disc" sh -c "f=\$(printf '%s\n' \"$discmarkers\" | sed -n 's/.*marker\[5c8\]=\([0-9a-f]*\).*/\1/p'); test -n \"\$f\" -a \"\$f\" != 00000000"
     check "F04 ADFS remains active with disc" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5bc\]=00000003'"
+    check "F04 ADFS mkdir succeeds" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5e0\]=00000001'"
+    check "F04 ADFS resolve finds created dir" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5e4\]=00000001'"
+    check "F04 ADFS created dir sector" sh -c "f=\$(printf '%s\n' \"$discmarkers\" | sed -n 's/.*marker\[5e8\]=\([0-9a-f]*\).*/\1/p'); test -n \"\$f\" -a \"\$f\" != 00000000"
+    check "F04 ADFS root resolve control" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5ec\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[5f0\]=00000002'"
 fi
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):

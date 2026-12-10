@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 78 passed, 0 failed |
+| `sh rom/acceptance.sh` | 82 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `a6761966d4d82dfb1502e4701df036824d463c8318ac2b5d32b0f57d7f0b7294` |
+| generated ROM sha256 | `799fc9c39a66e809999ab3d9de684d253d2ad7e971e4c3d38f3adecd5de58c36` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -111,14 +111,15 @@ are low value to migrate and are left deliberately.
 - Boot acceptance now checks: mount count 2, select result 1, active FS 3,
   and — in a second `romboot --disc` run with a generated blank image — a
   non-zero free-byte total read from the disc.
-- Honest limit: directory create/lookup (`OS_File 8/0`) still fails
-  end-to-end. Direct instrumentation showed `adfs_mkdir` reaching its
-  allocate/write/add-entry steps and returning success, but a subsequent
-  resolve returns 0. A concrete defect was found in `adfs_mkdir`: it writes
-  the `"Hugo"` directory signature at offsets 1–4 of the new directory
-  buffer instead of the documented 1275–1278. That fix is **not yet
-  shipped/verified**; it is the next F04/F10 step together with the resolver
-  read-back. The mount and map-read path is fixed.
+- ADFS directory primitives are now verified on a generated blank image:
+  the early probe calls `adfs_mkdir` and `adfs_resolve` directly (avoiding
+  the CLI error path) and asserts mkdir succeeds, the created `TSTDIR`
+  resolves to a non-zero sector, and a `$` control resolves to sector 2.
+- `adfs_mkdir` no longer writes the spurious `"Hugo"` bytes at offsets 1–4;
+  the canonical signature is written only at 1275–1278.
+- Honest limit: `OS_File 8/0` and `*CDIR` end-to-end still fail (the FS
+  dispatcher path derails); the verified scope is the underlying ADFS
+  create/resolve primitives plus the early mount/map read.
 
 ## What is genuinely open
 

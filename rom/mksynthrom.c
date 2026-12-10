@@ -1583,6 +1583,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      */
     uint32_t adfs_map_compact_pc; /* forward */
     uint32_t adfs_resolve_pc;     /* forward */
+    uint32_t adfs_mkdir_fwd;      /* forward: OS_File 8 / *CDIR */
     uint32_t adfs_append_pc;      /* forward: OS_File 7 */
     uint32_t relocate_ws_pc;      /* forward: workspace descriptor pass */
     uint32_t servicecall_pc;      /* forward: service call dispatch */
@@ -2686,6 +2687,45 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, 29);        pc += 4;
     *c++ = A_SWI(29);                pc += 4;
     *c++ = A_STR(0, 7, 0x48);        pc += 4;   /* marker[5c8] = free bytes */
+    /* With a disc present, create TSTDIR and resolve it directly (no CLI
+     * error path): mkdir result, resolve result, resolved sector. */
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    ra_branch(&ra, "i_f04b_nodisc", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x24);    pc += 4;   /* "TSTDIR" */
+    BL_FWD(adfs_mkdir_fwd);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0x60);        pc += 4;   /* marker[5e0] = mkdir */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x24);    pc += 4;
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0x64);        pc += 4;   /* marker[5e4] = resolve */
+    *c++ = A_STR(5, 7, 0x68);        pc += 4;   /* marker[5e8] = sector */
+    /* Control: resolve the bare root "$". */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x34);    pc += 4;   /* "$" */
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0x6C);        pc += 4;   /* marker[5ec] = root resolve */
+    *c++ = A_STR(5, 7, 0x70);        pc += 4;   /* marker[5f0] = root sector */
+    uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
 
     /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
@@ -12431,6 +12471,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_rn_wr_fail", rn_fail);
     ra_patch_val(&ra, "i_rn_ok", rn_done);
     uint32_t adfs_mkdir_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    adfs_mkdir_fwd = adfs_mkdir_pc;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 16); pc += 4;
     *c++ = A_STR(1, 13, 0); pc += 4;
@@ -12451,14 +12492,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_STRB(0, 1, 1227); pc += 4;
-    *c++ = A_MOV_IMM(0, 0x48); pc += 4;
-    *c++ = A_STRB(0, 1, 1); pc += 4;
-    *c++ = A_MOV_IMM(0, 0x75); pc += 4;
-    *c++ = A_STRB(0, 1, 2); pc += 4;
-    *c++ = A_MOV_IMM(0, 0x67); pc += 4;
-    *c++ = A_STRB(0, 1, 3); pc += 4;
-    *c++ = A_MOV_IMM(0, 0x6F); pc += 4;
-    *c++ = A_STRB(0, 1, 4); pc += 4;
+    *c++ = A_MOV_IMM(0, 0); pc += 4;
+    *c++ = A_STRB(0, 1, 5); pc += 4;   /* first entry starts after the header */
     *c++ = A_LDR(4, 13, 0); pc += 4;
     *c++ = A_ADD_IMM(5, 1, 0x4C0); pc += 4;
     *c++ = A_ADD_IMM(5, 5, 0x0C); pc += 4;
