@@ -2936,6 +2936,54 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(8, 8, 0x90);    pc += 4;
     *c++ = A_LDR(0, 8, 0);           pc += 4;
     *c++ = A_STR(0, 7, 0xD0);        pc += 4;   /* marker[650] = CSD */
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x38);    pc += 4;   /* D1FILE */
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(3, 0);          pc += 4;
+    *c++ = A_MOV_IMM(4, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 20);      pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0xD0);    pc += 4;
+    *c++ = A_ADD_IMM(5, 4, 8);       pc += 4;
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xD4);        pc += 4;   /* marker[654] = CSD save */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x38);    pc += 4;
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xD8);        pc += 4;   /* marker[658] = relative resolve */
+    /* Back to root, resolve nested D1DIR.D1FILE. */
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x0030);  pc += 4;   /* "DIR $" */
+    *c++ = A_MOV_IMM(12, 5);         pc += 4;
+    *c++ = A_SWI(5);                 pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x50);    pc += 4;   /* D1DIR.D1FILE */
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xE0);        pc += 4;   /* marker[660] = nested resolve */
     uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
 
@@ -11817,16 +11865,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_af_rd_fail", 0x0A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(2, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(2, 2, 8);       pc += 4;   /* r2 = 0x3800 */
-    *c++ = A_LDRB(0, 2, 1);       pc += 4;   /* "Hugo" */
+    *c++ = A_LDRB(0, 2, 1275);    pc += 4;   /* "Hugo" at 5th sector + 251 */
     *c++ = A_CMP_IMM(0, 0x48);       pc += 4;
     ra_branch(&ra, "i_af_dh", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_LDRB(0, 2, 2);       pc += 4;
+    *c++ = A_LDRB(0, 2, 1276);    pc += 4;
     *c++ = A_CMP_IMM(0, 0x75);       pc += 4;
     ra_branch(&ra, "i_af_du", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_LDRB(0, 2, 3);       pc += 4;
+    *c++ = A_LDRB(0, 2, 1277);    pc += 4;
     *c++ = A_CMP_IMM(0, 0x67);       pc += 4;
     ra_branch(&ra, "i_af_dg", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_LDRB(0, 2, 4);       pc += 4;
+    *c++ = A_LDRB(0, 2, 1278);    pc += 4;
     *c++ = A_CMP_IMM(0, 0x6F);       pc += 4;
     ra_branch(&ra, "i_af_do", 0x1A000000u, rom, &c, &pc);
 

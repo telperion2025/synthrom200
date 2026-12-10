@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 97 passed, 0 failed |
+| `sh rom/acceptance.sh` | 100 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `1687bd9570047662ddb1e6a06cc1df4b6caf426b32316f17c44be0349b149b92` |
+| generated ROM sha256 | `a07d65484c951fd86899261db686e6efb77d3721d330737cfb2502a684f1acf9` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -147,10 +147,15 @@ are low value to migrate and are left deliberately.
 - Directory **write** now uses the parent sector too (the read path was
   already fixed); `adfs_delete` also derives its parent from the CSD
   instead of an uninitialised register.
-- Honest limit: save **inside** a non-root CSD still does not appear on
-  read-back, so CSD-relative save and append remain open. Mount, create,
-  `*CDIR`, read-info, save, delete, rename, and named `*DIR` are verified
-  at the root/CSD-selection level.
+- The resolver's directory check now looks for `"Hugo"` at byte 1275
+  (fifth sector + 251), matching `mkdir` and `OS_File 0`. It previously
+  checked bytes 1–4, which only the root directory happens to carry, so
+  resolving any name inside a newly created directory failed.
+- Saving inside a non-root CSD is verified: the save returns success, a
+  plain relative name resolves, and `D1DIR.D1FILE` resolves from the root.
+  Mount, create, `*CDIR`, read-info, save, delete, rename, named `*DIR`,
+  and CSD-relative save/resolve are all verified end-to-end.
+- Honest limit: append (`OS_File 7`) is still unimplemented/unverified.
 - RCF target is now explicitly **green boot on Arculator**: `make rcf`
   reports the deterministic gates and prints the manual visual checklist;
   automated desktop capture remains intentionally disabled.

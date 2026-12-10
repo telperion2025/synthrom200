@@ -171,6 +171,9 @@ if [ -x ./emu/tools/mkadfs ]; then
     check "F04 rename creates new name" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[644\]=00000001'"
     check "F04 *DIR named changes CSD" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[64c\]=000000aa'; c=\$(printf '%s\n' \"$discmarkers\" | sed -n 's/.*marker\[650\]=\([0-9a-f]*\).*/\1/p'); test -n \"\$c\" -a \"\$c\" != 00000000 -a \"\$c\" != 00000002"
     check "F04 named directory resolves" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[668\]=00000001'"
+    check "F04 save inside CSD succeeds" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[654\]=00000001'"
+    check "F04 CSD-relative file resolves" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[658\]=00000001'"
+    check "F04 nested CSD path resolves" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[660\]=00000001'"
 fi
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):
