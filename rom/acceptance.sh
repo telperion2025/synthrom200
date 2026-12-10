@@ -174,6 +174,9 @@ if [ -x ./emu/tools/mkadfs ]; then
     check "F04 save inside CSD succeeds" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[654\]=00000001'"
     check "F04 CSD-relative file resolves" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[658\]=00000001'"
     check "F04 nested CSD path resolves" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[660\]=00000001'"
+    check "F04 OS_File 7 appends" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[664\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[66c\]=00000001'"
+    check "F04 append updates length" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[670\]=00000018'"
+    check "F04 appended bytes read back" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[678\]=00000001'"
 fi
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):

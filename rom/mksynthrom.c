@@ -2984,6 +2984,87 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
     *c++ = A_STR(0, 7, 0xE0);        pc += 4;   /* marker[660] = nested resolve */
+    /* Re-enter the CSD, then append to D1FILE. */
+    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(0, 0, 0x40);    pc += 4;   /* "DIR D1DIR" */
+    *c++ = A_MOV_IMM(12, 5);         pc += 4;
+    *c++ = A_SWI(5);                 pc += 4;
+    /* Fill 16 bytes at 0x3F40 and append them to D1FILE via OS_File 7. */
+    *c++ = A_MOV_IMM(1, 0x3F);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 8);       pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x40);    pc += 4;
+    *c++ = A_MOV_IMM(2, 0x80);       pc += 4;
+    *c++ = A_MOV_IMM(3, 16);         pc += 4;
+    uint32_t ap_fill = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_STRB_POST(2, 1, 1);     pc += 4;
+    *c++ = A_ADD_IMM(2, 2, 1);       pc += 4;
+    *c++ = A_SUBS_IMM(3, 3, 1);      pc += 4;
+    ra_branch(&ra, "i_f04ap_fill", 0x1A000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_f04ap_fill", ap_fill);
+    *c++ = A_MOV_IMM(0, 7);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x38);    pc += 4;   /* D1FILE */
+    *c++ = A_MOV_IMM(2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(3, 0);          pc += 4;
+    *c++ = A_MOV_IMM(4, 0x3F);       pc += 4;
+    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;
+    *c++ = A_ADD_IMM(4, 4, 0x40);    pc += 4;
+    *c++ = A_ADD_IMM(5, 4, 16);      pc += 4;
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x660);   pc += 4;
+    *c++ = A_STR(0, 7, 4);           pc += 4;   /* marker[664] = append */
+    /* Resolve relative D1FILE and read its length. */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x38);    pc += 4;
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x660);   pc += 4;
+    *c++ = A_STR(0, 7, 0x0C);        pc += 4;   /* marker[66c] = resolve */
+    *c++ = A_LDR(0, 8, 18);          pc += 4;   /* entry length */
+    *c++ = A_STR(0, 7, 0x10);        pc += 4;   /* marker[670] = length */
+    /* Read the file's first sector and check the 16 appended bytes. */
+    *c++ = A_MOV_IMM(7, 0x36);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;
+    BL_FWD(adfs_read_fwd);
+    *c++ = A_CMP_IMM(0, 0);          pc += 4;
+    ra_branch(&ra, "i_f04ap_rd_fail", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(2, 0x36);       pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 8);       pc += 4;
+    *c++ = A_MOV_IMM(0, 1);          pc += 4;   /* match default */
+    {
+        int bad_idx[16];
+        for (int bi = 0; bi < 16; bi++) {
+            *c++ = A_LDRB(1, 2, (uint32_t)(8 + bi)); pc += 4;
+            *c++ = A_CMP_IMM(1, (uint32_t)(0x80 + bi)); pc += 4;
+            bad_idx[bi] = (int)(c - rom);
+            *c++ = A_BNE(pc, 0); pc += 4;
+        }
+        ra_branch(&ra, "i_f04ap_good", 0xEA000000u, rom, &c, &pc);
+        uint32_t ap_bad = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+        *c++ = A_MOV_IMM(0, 0);      pc += 4;
+        uint32_t ap_store_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+        *c++ = A_MOV_IMM(7, 2);      pc += 4;
+        *c++ = A_MOV_LSL(7, 7, 24);  pc += 4;
+        *c++ = A_ADD_IMM(7, 7, 0x670); pc += 4;
+        *c++ = A_STR(0, 7, 8);       pc += 4;   /* marker[678] = content match */
+        for (int bi = 0; bi < 16; bi++)
+            rom[bad_idx[bi]] = A_BNE(ROM_BASE_ADDR + (uint32_t)bad_idx[bi] * 4, ap_bad);
+        ra_patch_val(&ra, "i_f04ap_good", ap_store_pc);
+        ra_patch_val(&ra, "i_f04ap_rd_fail", ap_bad);
+    }
     uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
 
@@ -12470,12 +12551,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_REG(5, 5, 0);      pc += 4;   /* sector */
     *c++ = A_STR(5, 13, 44);         pc += 4;
     *c++ = A_AND_IMM(9, 10, 255);   pc += 4;   /* offset in sector */
+    *c++ = A_STR(9, 13, 16);         pc += 4;   /* adfs_read clobbers r9 */
     *c++ = A_MOV_REG(6, 5);          pc += 4;
     *c++ = A_MOV_IMM(7, 0x36);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* 0x3600 */
     *c++ = A_BL(pc, adfs_read_pc);  pc += 4;
     *c++ = A_CMP_IMM(0, 0);          pc += 4;
     ra_branch(&ra, "i_ap_rd_fail", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_LDR(9, 13, 16);         pc += 4;   /* restore offset */
     /* n = min(remaining, 256 - offset) */
     *c++ = A_MOV_IMM(3, 256);        pc += 4;
     *c++ = A_SUB_REG(3, 3, 9);      pc += 4;
@@ -12497,12 +12580,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SUBS_IMM(3, 3, 1);      pc += 4;
     ra_branch(&ra, "i_ap_copy_loop", 0x1A000000u, rom, &c, &pc);
     *c++ = A_STR(4, 13, 12);         pc += 4;
+    *c++ = A_STR(1, 13, 8);          pc += 4;   /* save n (write clobbers r1) */
     *c++ = A_LDR(5, 13, 44);         pc += 4;   /* sector */
     *c++ = A_MOV_IMM(7, 0x36);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;
     *c++ = A_BL(pc, adfs_write_pc); pc += 4;
     *c++ = A_CMP_IMM(0, 0);          pc += 4;
     ra_branch(&ra, "i_ap_wr_fail", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_LDR(1, 13, 8);          pc += 4;   /* restore n */
     *c++ = A_LDR(0, 13, 36);         pc += 4;
     *c++ = A_ADD_REG(0, 0, 1);      pc += 4;
     *c++ = A_STR(0, 13, 36);         pc += 4;   /* filepos += n */
@@ -12523,7 +12608,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(1, 8, 20);         pc += 4;
     *c++ = A_LSR_IMM(1, 0, 24);      pc += 4;
     *c++ = A_STRB(1, 8, 21);         pc += 4;
-    *c++ = A_MOV_IMM(5, 2);          pc += 4;   /* root dir sector */
+    *c++ = A_MOV_IMM(11, 0x1F);      pc += 4;
+    *c++ = A_MOV_LSL(11, 11, 8);     pc += 4;
+    *c++ = A_ADD_IMM(11, 11, 0x90);  pc += 4;
+    *c++ = A_LDR(11, 11, 0);         pc += 4;   /* CSD parent */
+    *c++ = A_CMP_IMM(11, 0);         pc += 4;
+    ra_branch(&ra, "i_ap_parent_ok", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(11, 2);         pc += 4;
+    uint32_t ap_parent_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_patch_val(&ra, "i_ap_parent_ok", ap_parent_ok);
+    *c++ = A_MOV_REG(5, 11);         pc += 4;
     *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* 0x3800 */
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
