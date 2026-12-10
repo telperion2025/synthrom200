@@ -163,6 +163,9 @@ if [ -x ./emu/tools/mkadfs ]; then
     check "F04 *CDIR creates readable directory" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[60c\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[610\]=00000002'"
     check "F04 OS_File 1 saves a file" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[614\]=00000001'"
     check "F04 OS_File 0 sees saved file info" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[618\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[61c\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[620\]=00000008'"
+    check "F04 OS_File 6 deletes the file" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[624\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[62c\]=00000001'"
+    check "F04 deleted file is gone" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[628\]=00000000'"
+    check "F04 map allocates after delete" sh -c "printf '%s\n' \"$discmarkers\" | grep -q 'marker\[630\]=00000001' && printf '%s\n' \"$discmarkers\" | grep -q 'marker\[634\]=00000001'"
 fi
 
 # Backlog probe A05 (vector claim/release/add-to-vector on spare vector 0x10):

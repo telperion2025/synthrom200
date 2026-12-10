@@ -1584,6 +1584,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t adfs_map_compact_pc; /* forward */
     uint32_t adfs_resolve_pc;     /* forward */
     uint32_t adfs_mkdir_fwd;      /* forward: OS_File 8 / *CDIR */
+    uint32_t adfs_delete_fwd;     /* forward: OS_File 6 / *REMOVE */
     uint32_t adfs_append_pc;      /* forward: OS_File 7 */
     uint32_t relocate_ws_pc;      /* forward: workspace descriptor pass */
     uint32_t servicecall_pc;      /* forward: service call dispatch */
@@ -2811,6 +2812,47 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(8, 0x580);      pc += 4;
     *c++ = A_LDR(0, 8, 0);           pc += 4;
     *c++ = A_STR(0, 7, 0xA0);        pc += 4;   /* marker[620] = length */
+    /* OS_File 6 deletes the saved F1FILE, then confirm it is gone. */
+    *c++ = A_MOV_IMM(0, 6);          pc += 4;
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0xC0);    pc += 4;   /* "F1FILE" */
+    *c++ = A_MOV_IMM(12, 8);         pc += 4;
+    *c++ = A_SWI(8);                 pc += 4;
+    *c++ = A_STR(0, 7, 0xA4);        pc += 4;   /* marker[624] = delete */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0xC0);    pc += 4;
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xA8);        pc += 4;   /* marker[628] = gone */
+    /* The map must still allocate after a delete. */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0xE0);    pc += 4;   /* "T2DIR" */
+    BL_FWD(adfs_mkdir_fwd);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xB0);        pc += 4;   /* marker[630] = post-delete mkdir */
+    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
+    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, 0xE0);    pc += 4;
+    BL_FWD(adfs_resolve_pc);
+    *c++ = A_MOV_IMM(7, 2);          pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
+    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
+    *c++ = A_STR(0, 7, 0xB4);        pc += 4;   /* marker[634] = post-delete resolve */
 
     uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
@@ -12364,6 +12406,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_ap_ok", ap_done);
 
     uint32_t adfs_delete_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    adfs_delete_fwd = adfs_delete_pc;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 32); pc += 4;
     *c++ = A_STR(1, 13, 0); pc += 4;
@@ -12469,6 +12512,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_afl_save_ret", 0xEA000000u, rom, &c, &pc);
     uint32_t afl_del_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_BL(pc, adfs_delete_pc); pc += 4;
+    *c++ = A_MOV_IMM(9, 2); pc += 4;
+    *c++ = A_MOV_LSL(9, 9, 24); pc += 4;
+    *c++ = A_ADD_IMM(9, 9, 0x620); pc += 4;
+    *c++ = A_STR(0, 9, 0xC); pc += 4;   /* marker[62c] = OS_File 6 result */
     ra_branch(&ra, "i_afl_del_ret", 0xEA000000u, rom, &c, &pc);
     uint32_t afl_app_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_BL(pc, adfs_append_pc); pc += 4;
@@ -14796,6 +14843,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char c1[] = "CDIR C1DIR"; for (unsigned i = 0; i < sizeof c1; i++) rb[0x71370u + i] = (uint8_t)c1[i]; }
         { static const char f1[] = "F1FILE"; for (unsigned i = 0; i < sizeof f1; i++) rb[0x713C0u + i] = (uint8_t)f1[i]; }
         { static const char fd[] = "ADFSDATA"; for (unsigned i = 0; i < sizeof fd; i++) rb[0x713D0u + i] = (uint8_t)fd[i]; }
+        { static const char t2[] = "T2DIR"; for (unsigned i = 0; i < sizeof t2; i++) rb[0x713E0u + i] = (uint8_t)t2[i]; }
         { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
         { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
         { static const char es[] = "StubError"; for (unsigned i = 0; i < sizeof es; i++) rb[R2_ERRSTR2_OFF + i] = (uint8_t)es[i]; }
