@@ -1,0 +1,112 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# arculator-test.sh - boot synthrom200 headless in Arculator and check it
+#
+# Run from the synthrom200 repository root:   sh scripts/arculator-test.sh [seconds]
+# Needs (Debian/Ubuntu): git build-essential autoconf automake libtool
+#   libsdl2-dev libwxgtk3.2-dev zlib1g-dev xvfb xdotool imagemagick python3
+#
+# What it does:
+#   1. builds roms/synthrom200 (make rom);
+#   2. clones Arculator (pinned commit) into .arculator/, adds a small test hook
+#      (ARC_TRACE=1: log PC/mode every emulated second and dump the same
+#      physical RAM marker words that emu/tools/romboot --markers prints),
+#      and builds it;
+#   3. boots the ROM as a 1 MB and a 4 MB A3000 under Xvfb, captures the
+#      emulator window, and diffs the markers against
+#      scripts/arculator-markers.expected (marker 0x1a4 is a timer count and
+#      is not compared).
+# Exit status is non-zero if any marker differs or the screen is blank.
+# Arculator is the reference for this ROM; SOPHIE is not used here.
+# The pixel check only catches a blank screen; look at the PNGs as well.
+# Note: the hook prints Arculator's internal PC, which is the real address + 4.
+set -eu
+
+secs=${1:-25}
+root=$(pwd)
+arc=$root/.arculator
+out=$root/arculator-out
+ARC_COMMIT=03685ef4f2487e337731832e580357e0e883439d
+mkdir -p "$out"
+
+make -s rom
+
+if [ ! -x "$arc/arculator" ]; then
+    rm -rf "$arc"
+    git clone -q https://github.com/sarah-walker-pcem/arculator "$arc"
+    git -C "$arc" checkout -q "$ARC_COMMIT"
+    python3 - "$arc/src/main.c" <<'EOF'
+import sys
+p = sys.argv[1]; s = open(p, newline='').read()
+nl = '\r\n' if '\r\n' in s else '\n'
+hook = '''	frameco++;
+	{ /* synthrom200 test hook */
+		static int tr_n = 0; extern uint32_t *ram;
+		if (getenv("ARC_TRACE") && ++tr_n % 100 == 0) {
+			int o;
+			fprintf(stderr, "trace t=%ds pc=%08x mode=%d\\n", tr_n / 100, armregs[15] & 0x3fffffc, armregs[15] & 3);
+			for (o = 0x100; o < 0x200; o += 4) fprintf(stderr, "marker[%02x]=%08x\\n", o, ram[o >> 2]);
+			for (o = 0x540; o < 0x680; o += 4) fprintf(stderr, "marker[%03x]=%08x\\n", o, ram[o >> 2]);
+			fflush(stderr);
+		}
+	}
+'''.replace('\n', nl)
+s = s.replace('\tframeco++;' + nl, hook, 1)
+s = s.replace('#include "arc.h"', '#include "arc.h"' + nl + '#include "arm.h"', 1)
+if '#include <stdlib.h>' not in s:
+    s = '#include <stdlib.h>' + nl + s
+open(p, 'w', newline='').write(s)
+EOF
+    (cd "$arc" && autoreconf -fi >/dev/null 2>&1 &&
+     ./configure --enable-release-build --disable-podules \
+         CFLAGS='-O2 -DSO_EXT=\".so\"' >"$out/arculator-build.log" 2>&1 &&
+     make -j"$(nproc)" >>"$out/arculator-build.log" 2>&1) ||
+        { echo "Arculator build failed; see $out/arculator-build.log"; exit 2; }
+fi
+
+rm -f "$arc"/roms/riscos200/*[!t]   # keep roms.txt, drop old images
+cp roms/synthrom200 "$arc/roms/riscos200/synthrom200"
+for m in 1024 4096; do
+    cat > "$arc/configs/synth200_${m}k.cfg" <<EOF
+machine = a3000
+cpu_type = 0
+memc_type = 1
+mem_size = $m
+rom_set = riscos200
+monitor_type = standard
+fdc_type = 0
+support_rom_enabled = 0
+renderer_driver = software
+EOF
+done
+
+fail=0
+for m in 1024 4096; do
+    cfg=synth200_${m}k
+    log=$out/$cfg.log
+    export DISPLAY=:97 SDL_AUDIODRIVER=dummy ARC_TRACE=1
+    Xvfb :97 -screen 0 1024x768x24 >/dev/null 2>&1 & X=$!
+    sleep 1
+    (cd "$arc" && exec ./arculator "$cfg") 2>"$log" >/dev/null & A=$!
+    sleep "$secs"
+    w=$(xdotool search --name 'Arculator v2' | head -1)
+    import -window "$w" "$out/$cfg.png"
+    kill -9 $A; kill $X; wait 2>/dev/null || true
+
+    last=$(grep -c '^trace' "$log")
+    awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" | grep -v '^marker\[1a4\]' > "$out/$cfg.markers"
+    ndiff=$(diff scripts/arculator-markers.expected "$out/$cfg.markers" | grep -c '^<' || true)
+    mean=$(convert "$out/$cfg.png" -format '%[fx:mean]' info:)
+    nonblack=$(convert "$out/$cfg.png" -threshold 1% -format '%[fx:mean*w*h]' info:)
+
+    echo "== $cfg ($secs s emulated)"
+    grep '^trace' "$log" | tail -3 | sed 's/^/   /'
+    echo "   markers differing from expected: $ndiff / $(wc -l < scripts/arculator-markers.expected)"
+    echo "   lit pixels in window: $nonblack (mean $mean)"
+    [ "$ndiff" -eq 0 ] || fail=1
+    [ "${nonblack%.*}" -gt 50 ] || fail=1
+done
+
+echo "screenshots and logs: $out/"
+[ $fail -eq 0 ] && echo "ARCULATOR: PASS" || echo "ARCULATOR: FAIL"
+exit $fail

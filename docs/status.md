@@ -18,10 +18,44 @@ Green output today:
 | `make -C rom test` (`asm_test`) | all passed |
 | `sh rom/acceptance.sh` | 103 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `a63790b1f55d3312f5beafd0eebbacd8806dfedda3fddb6cf66935ca79d2be31` |
+| generated ROM sha256 | `d9b3fee5a7ec2b0bf82d3b5616c20041f746a225aa68b7d0eae625d27d28c1f3` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
+
+## Arculator (reference emulator)
+
+Arculator is the reference for the synthetic ROM. `sh scripts/arculator-test.sh`
+builds Arculator (pinned commit) with a small trace hook, boots the ROM headless
+as a 1 MB and a 4 MB A3000, captures the screen and compares the RAM markers
+with `scripts/arculator-markers.expected`.
+
+Status (2026-12-11):
+
+- **4 MB A3000: boots.** Banner `ROM200 M3` and `*` prompt on screen, no
+  aborts, all 143 compared markers as expected.
+- **1 MB A3000: fails (black screen).** The ROM always programs 32 KB MEMC
+  pages, but MEMC page size must be RAM/128 (8 KB on 1 MB). Arculator models
+  the resulting DRAM address scrambling. Needs RAM sizing at boot and a
+  page-size-aware memory map.
+
+Fixed for Arculator in this change:
+
+- ARM2 `MUL Rd,Rm,Rs` with Rd == Rm is unpredictable; `A_MUL` now swaps the
+  operands and fails the build if it cannot avoid the clash.
+- MEMC Vinit is now set to the screen start wherever Vstart is set (it was
+  always 0, so the display showed low RAM).
+- Glyph bits follow the RISC OS convention (bit 7 = leftmost pixel) and are
+  reversed for VIDC, which shows bit 0 leftmost (text was mirrored).
+- Stopgap: the boot path no longer drops to USR mode. Its probes write the
+  physically addressed RAM window and MEMC/IO, which abort in USR mode on real
+  MEMC. Proper fix: do privileged work before entering USR mode or via SWIs.
+
+Still open: the vector table routes prefetch abort to the SWI handler, FIQ to
+the IRQ handler, and leaves undefined/data abort/address exception as zero
+words, so faults fall into the IRQ handler and are silently skipped. They need
+real handlers. (Arculator's source stores PC as address + 4 internally; its
+`exception(0x0c, ...)` is the architectural SWI vector 0x08.)
 
 ## What the ROM does at runtime
 

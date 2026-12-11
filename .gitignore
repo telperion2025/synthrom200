@@ -24,3 +24,5 @@ emu/tools/sophie
 emu/tools/mkadfs
 rom/mksynthrom
 rom/asm_test
+.arculator/
+arculator-out/

@@ -105,7 +105,15 @@ static uint32_t A_STRB_POST(int rd, int rn, int off) { if (off < 0) enc_fail("ST
 static uint32_t A_STRNE_POST(int rd, int rn, int off){return 0x14800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | (off & 0xFFFu); }
 static uint32_t A_MOV_REG(int rd, int rm)            { return 0xE1A00000u | ((uint32_t)rd << 12) | (uint32_t)rm; }
 static uint32_t A_ADD_REG(int rd, int rn, int rm)    { return 0xE0800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | (uint32_t)rm; }
-static uint32_t A_MUL(int rd, int rm, int rs)       { return 0xE0000090u | ((uint32_t)rd << 16) | ((uint32_t)rs << 8) | (uint32_t)rm; }
+/* ARM2: MUL Rd,Rm,Rs is unpredictable when Rd == Rm.  Multiplication is
+ * commutative, so swap Rm/Rs when that avoids the clash; fail the build if
+ * it cannot be avoided (Rd == Rm == Rs). */
+static uint32_t A_MUL(int rd, int rm, int rs)
+{
+    if (rd == rm) { int t = rm; rm = rs; rs = t; }
+    if (rd == rm) enc_fail("MUL Rd==Rm (ARM2 restriction)", (uint64_t)rd, (uint64_t)rs);
+    return 0xE0000090u | ((uint32_t)rd << 16) | ((uint32_t)rs << 8) | (uint32_t)rm;
+}
 static uint32_t A_SUB_REG(int rd, int rn, int rm)    { return 0xE0400000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | (uint32_t)rm; }
 static uint32_t A_ADDS_REG(int rd, int rn, int rm)   { return 0xE0900000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | (uint32_t)rm; }
 static uint32_t A_ADC_IMM0(int rd, int rn)           { return 0xE2A00000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12); }
@@ -195,6 +203,8 @@ static void emit_video_setup(uint32_t **cpp, uint32_t *pcp,
     *c++ = A_ADD_REG(10, 9, 10);    pc += 4;
     *c++ = A_ADD_IMM(10, 10, R2_SCREEN_OFF / 4); pc += 4;
     *c++ = A_STR(10, 10, 0);        pc += 4;   /* vstart = screen base */
+    *c++ = A_SUB_IMM(11, 10, 0x20000); pc += 4;
+    *c++ = A_STR(11, 11, 0);        pc += 4;   /* vinit = screen base (MEMC starts each frame here) */
     *c++ = A_MOV_IMM(10, 2);        pc += 4;
     *c++ = A_MOV_LSL(10, 10, 17);   pc += 4;
     *c++ = A_ADD_REG(10, 9, 10);    pc += 4;
@@ -7485,6 +7495,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_REG(7, 7, 8);       pc += 4;
     *c++ = A_ADD_REG(7, 7, 6);       pc += 4;
     *c++ = A_STR(7, 7, 0);           pc += 4;   /* vstart = 0 */
+    *c++ = A_SUB_IMM(8, 7, 0x20000); pc += 4;
+    *c++ = A_STR(8, 8, 0);           pc += 4;   /* vinit = vstart */
     *c++ = A_LDR(9, 4, 48);          pc += 4;
     *c++ = A_LSR_IMM(9, 9, 2);       pc += 4;
     *c++ = A_MOV_IMM(8, 2);          pc += 4;
@@ -13832,6 +13844,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(10, 10, R2_SCREEN_OFF / 4); pc += 4;
     *c++ = A_ADD_REG(10, 10, 6);     pc += 4;
     *c++ = A_STR(10, 10, 0);         pc += 4;   /* vstart */
+    *c++ = A_SUB_IMM(8, 10, 0x20000); pc += 4;
+    *c++ = A_STR(8, 8, 0);           pc += 4;   /* vinit = vstart */
     *c++ = A_LSR_IMM(10, 9, 2);      pc += 4;   /* end / 16 * 4 */
     *c++ = A_MOV_IMM(8, 2);          pc += 4;
     *c++ = A_MOV_LSL(8, 8, 17);      pc += 4;
@@ -14768,7 +14782,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDMIA(13, 0x5FFFu); pc += 4;             /* restore r0-r12, lr */
     *c++ = A_MOVS_PC_R14; pc += 4;
 
-    rom[i_s5_psr_lit] = ((usr_pc - 4) & 0x03FFFFFCu) | (3u << 26); /* I/F set, USR */
+    rom[i_s5_psr_lit] = ((usr_pc - 4) & 0x03FFFFFCu) | (3u << 26) | 3u; /* EXPERIMENT: stay in SVC */
     rom[i_vec08_lit] = A_B(0x08u, swi_pc);
     rom[i_vec0c_lit] = A_B(0x0cu, swi_pc);
     rom[i_vec18_lit] = A_B(0x18u, irq_pc);
@@ -14795,7 +14809,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     uint8_t *rombytes = (uint8_t *)rom;
     for (unsigned i = 0; i < sizeof r2_font; i++)
-        rombytes[R2_FONT_OFF + i] = ((const uint8_t *)r2_font)[i];
+        /* r2_font rows are 5 pixels wide with bit 4 leftmost; store them in
+         * the RISC OS/VDU 23 convention (bit 7 = leftmost pixel). */
+        rombytes[R2_FONT_OFF + i] = (uint8_t)(((const uint8_t *)r2_font)[i] << 2);
     /* Per-depth glyph expansion cache.  Entry [depth][g] holds eight bytes;
      * only the first (1<<depth) bytes are meaningful.  Each source font bit
      * becomes a pen value of 1 in its packed position, so the text driver can
@@ -14804,7 +14820,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         for (int g = 0; g < 256; g++) {
             uint8_t *row = &rombytes[R2_FONT_EXP_OFF + depth * 0x800 + g * 8];
             for (int i = 0; i < 8; i++) {
-                int bit = (g >> i) & 1;
+                /* Glyph bit 7 is the leftmost pixel; VIDC shows the least
+                 * significant pixel of each byte leftmost, so reverse here. */
+                int bit = (g >> (7 - i)) & 1;
                 if (!bit) continue;
                 if (depth == 0) row[0] |= (uint8_t)(1u << i);
                 else if (depth == 1) row[i >> 2] |= (uint8_t)(1u << ((i & 3) * 2));
