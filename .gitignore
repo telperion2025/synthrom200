@@ -14,3 +14,5 @@ rom/mksynthrom
 rom/asm_test
 .arculator/
 arculator-out/
+camp-out/
+scripts/camp/__pycache__/

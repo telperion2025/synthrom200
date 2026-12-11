@@ -15,7 +15,8 @@
 #      and builds it;
 #      The hook also dumps the prompt's line buffer (logical 0x4000), the
 #      error block (logical 0x1A00) and the *HELP name count (logical 0x3A8);
-#      logical L is physical L + 0x8000.
+#      logical L is physical L + 0x8000.  A second patch flushes floppy
+#      image writes at once, so a killed emulator loses none of them.
 #   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
 #      scripts/arculator-markers.expected.  Marker 0x1a4 (a timer count) is
@@ -41,7 +42,7 @@ mkdir -p "$out"
 
 make -s rom
 
-HOOK_VERSION=4
+HOOK_VERSION=5
 if [ ! -x "$arc/arculator" ] || [ "$(cat "$arc/.synthrom200-hook" 2>/dev/null)" != "$HOOK_VERSION" ]; then
     rm -rf "$arc"
     git clone -q https://github.com/sarah-walker-pcem/arculator "$arc"
@@ -72,6 +73,13 @@ s = s.replace('\tframeco++;' + nl, hook, 1)
 s = s.replace('#include "arc.h"', '#include "arc.h"' + nl + '#include "arm.h"', 1)
 if '#include <stdlib.h>' not in s:
     s = '#include <stdlib.h>' + nl + s
+open(p, 'w', newline='').write(s)
+# flush floppy writes at once, so an image read after the emulator is killed
+# holds everything the ROM wrote (stdio would otherwise lose the last buffer)
+p = p.replace('main.c', 'disc_adf.c'); s = open(p, newline='').read()
+a = 'track *  adf[drive].sectors * adf[drive].size, SEEK_SET);'
+i = s.index(a); i = s.index('}', s.index('}', s.index('fwrite', i)) + 1)  # end of adf_writeback
+s = s[:i] + '\tfflush(adf[drive].f);' + nl + s[i:]
 open(p, 'w', newline='').write(s)
 EOF
     (cd "$arc" && autoreconf -fi >/dev/null 2>&1 &&

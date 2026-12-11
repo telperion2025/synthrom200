@@ -1,0 +1,54 @@
+# Boot camp
+
+A behavioural test campaign for synthrom200 in Arculator. It drives the ROM the way a
+user would: it types at the prompt through the emulated keyboard and reads the screen
+back as text. It then reports which known failings are still present.
+
+```sh
+make camp                         # everything, about 30 minutes
+sh scripts/camp/run.sh keys disc  # chosen tests only
+```
+
+Results go to `camp-out/`. `camp-out/report.md` is the summary, with one row per check,
+each tied to a numbered finding. The JSON, PNG screenshots and emulator logs behind
+each check sit in the same folder. `run.sh` exits with status 1 if any check fails, and
+at present many do, because the checks record failings that are not fixed yet.
+
+The harness needs the packages listed in `scripts/arculator-test.sh`. If Arculator has
+not been built yet, `run.sh` builds it by running that script.
+
+## Tests
+
+| Script | What it does |
+|---|---|
+| `matrix.py` | Boots 18 machine configurations (A305 to A5000, ARM2/250/3, MEMC1/1a, 512 KB to 16 MB, standard, multisync, VGA and mono monitors) and runs `*Help` on each |
+| `commands.py` | Types 100 RISC OS 2 command lines in three groups (`kernel`, `filing`, `apps`) and records the output |
+| `keys.py` | Line editing and the keyboard: Backspace, Delete, Ctrl-U, Caps Lock, symbols, a 300-character line, cursor keys, F1 after `*Key`, Tab, auto-repeat, Ctrl-L/G, keypad |
+| `vdu.py` | Text colours and mode changes (modes 1, 2, 8, 9, 12, 15 and back to 0) using VDU codes typed as Ctrl keys |
+| `disc.py` | Builds an ADFS L floppy (`mkadfs.py`) and runs three sessions: boot only (the disc must not change), then a session of filing commands, then a reboot. After each one it checks the directory order and the free-space map |
+| `robust.py` | A 3-minute idle, 30 commands typed ahead, a burst of 60 keys, and Ctrl-Break |
+| `report.py` | Turns the JSON results into `report.md` |
+
+## Library
+
+`camp.py` contains the harness:
+
+- `Session(cfg, disc=None)` boots a configuration from `camp.CFG` under Xvfb.
+- `.type(text)` and `.run(cmd)` type through xdotool, using the key numbers from the ROM's own keymap.
+- `.settle()` waits for the screen to stop changing.
+- `screen_text(png)` decodes a capture into rows of text by matching 8x8 cells against the console font in the built ROM.
+
+Only mode 0 text is decoded.
+
+`mkadfs.py` builds the test disc and reads images back with `list_dir` and `check_disc`. The disc holds:
+
+- `Hello`, a hand-encoded Absolute program that calls OS_Write0, OS_NewLine, OS_WriteC and OS_Exit;
+- the files `ReadMe`, `Data` and `Untyped`;
+- a `Docs` directory.
+
+## Caveats
+
+- The checks detect the specific broken behaviour that was found. When a command starts giving real RISC OS output, a check may need updating. The evidence column shows what was seen.
+- Findings 5 to 7, 11 and 24 are marked MANUAL because they concern the SWI table, other disc formats or documentation, which the harness can't judge.
+- Screen reading assumes mode 0 with the ROM's font. Mode tests only record PNGs, so look at them.
+- Arculator polls the X keyboard every 10 ms. Keys typed faster than that are lost in the emulator, not in the ROM, so the burst test types at 25 ms per key.

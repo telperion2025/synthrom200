@@ -59,12 +59,18 @@ make rom-test    # unit tests for the encoders and the assembler layer
 make verify-rom  # check roms/synthrom200 against rom/synthrom200.sha256
 make arculator   # boot + keyboard test on Arculator (about 2-3 minutes)
 make check       # all of the above
+make camp        # full boot camp: 18 machines, ~100 commands, keyboard, screen, disc (~30 min)
 ```
 
 `make arculator` clones Arculator (pinned commit) into `.arculator/`, builds
 it with a small trace hook, boots the ROM headless under Xvfb, types `HEAP`
 and `help` at the prompt and checks the results. Screenshots and logs go to
 `arculator-out/`.
+
+`make camp` (`scripts/camp/`) drives the ROM in Arculator the way a user
+would. It types at the prompt, reads the screen back as text and checks a
+freshly built ADFS floppy, then reports which known failings are still
+present in `camp-out/report.md`. See `scripts/camp/README.md`.
 
 `rom/synthrom200.sha256` records the expected digest of the generated ROM.
 Intentional generator changes must update it in the same commit; `make

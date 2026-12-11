@@ -7,12 +7,13 @@
 #   make verify-rom check roms/synthrom200 against rom/synthrom200.sha256
 #   make arculator  boot and keyboard test on Arculator (1, 2 and 4 MB A3000)
 #   make check      rom-test + verify-rom + arculator
+#   make camp       full boot camp in Arculator (~30 min); report in camp-out/report.md
 #   make clean
 
 CC      ?= cc
 CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
 
-.PHONY: all rom rom-test verify-rom arculator check clean
+.PHONY: all rom rom-test verify-rom arculator camp check clean
 
 all: rom
 
@@ -27,6 +28,9 @@ verify-rom: rom
 
 arculator: rom
 	sh scripts/arculator-test.sh
+
+camp: rom
+	sh scripts/camp/run.sh
 
 check:
 	$(MAKE) rom-test

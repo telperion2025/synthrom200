@@ -15,6 +15,7 @@ make check      # generator unit tests + ROM hash + Arculator boot/keyboard test
 | `make rom-test` (`asm_test`) | all passed |
 | `make verify-rom` | OK |
 | `make arculator` (1, 2, 4 MB A3000) | PASS on all three |
+| `make camp` (boot camp, `camp-out/report.md`) | 17/18 machines boot; 26 of 27 automated failing-behaviour checks still fail (the ROM is far from complete) |
 
 `make arculator` (scripts/arculator-test.sh) builds Arculator at a pinned
 commit with a trace hook, boots the ROM headless and checks, per machine:
