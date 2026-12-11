@@ -9,21 +9,22 @@
 # What it does:
 #   1. builds roms/synthrom200 (make rom);
 #   2. clones Arculator (pinned commit) into .arculator/, adds a small test hook
-#      (ARC_TRACE=1: log PC/mode every emulated second and dump the same
-#      physical RAM marker words that emu/tools/romboot --markers prints),
+#      (ARC_TRACE=1: log PC/mode every emulated second and dump the ROM's
+#      self-test marker words at physical 0x100-0x1FF and 0x540-0x67F),
 #      and builds it;
-#      The hook also dumps the prompt's line buffer (logical 0x4000,
-#      physical 0xC000).
+#      The hook also dumps the prompt's line buffer (logical 0x4000), the
+#      error block (logical 0x1A00) and the *HELP name count (logical 0x3A8);
+#      logical L is physical L + 0x8000.
 #   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
 #      scripts/arculator-markers.expected.  Marker 0x1a4 (a timer count) is
 #      not compared; marker 0x194 (an installed handler address, which moves
 #      as code grows) only has to be non-zero.
-#   4. types HEAP (Shift held) and Return, and checks that the ROM's line
-#      buffer holds "HEAP\r" (keyboard reset handshake + key protocol).
-# Exit status is non-zero if any marker differs, the screen is blank or the
-# typed line does not arrive.
-# Arculator is the reference for this ROM; SOPHIE is not used here.
+#   4. types HEAP (Shift held) + Return: the line buffer must hold "HEAP" and
+#      the error number must be 6 (Unknown command); then types help +
+#      Return: *HELP must list its 4 command names.
+# Exit status is non-zero if any marker differs, the screen is blank, or a
+# typed command does not behave as above.
 # The pixel check only catches a blank screen; look at the PNGs as well.
 # Note: the hook prints Arculator's internal PC, which is the real address + 4.
 set -eu
@@ -37,7 +38,7 @@ mkdir -p "$out"
 
 make -s rom
 
-HOOK_VERSION=2
+HOOK_VERSION=3
 if [ ! -x "$arc/arculator" ] || [ "$(cat "$arc/.synthrom200-hook" 2>/dev/null)" != "$HOOK_VERSION" ]; then
     rm -rf "$arc"
     git clone -q https://github.com/sarah-walker-pcem/arculator "$arc"
@@ -54,6 +55,7 @@ hook = '''	frameco++;
 			fprintf(stderr, "trace t=%ds pc=%08x mode=%d\\n", tr_n / 100, armregs[15] & 0x3fffffc, armregs[15] & 3);
 			for (o = 0x100; o < 0x200; o += 4) fprintf(stderr, "marker[%02x]=%08x\\n", o, ram[o >> 2]);
 			for (o = 0x540; o < 0x680; o += 4) fprintf(stderr, "marker[%03x]=%08x\\n", o, ram[o >> 2]);
+			fprintf(stderr, "state: help=%x errno=%x\\n", ram[0x83A8 >> 2], ram[0x9A00 >> 2]);
 			fprintf(stderr, "linebuf:");
 			for (o = 0; o < 16; o++) fprintf(stderr, " %02x", ((const uint8_t *)ram)[0xC000 + o]);
 			fprintf(stderr, "\\n");
@@ -111,10 +113,15 @@ for m in 1024 2048 4096; do
     for k in h e a p; do tap $k; done
     xdotool keyup Shift_L; sleep 0.3
     tap Return; sleep 2
+    n_heap=$(grep -c '^linebuf:' "$log")
+    for k in h e l p; do tap $k; done
+    tap Return; sleep 2
     import -window "$w" "$out/$cfg-typed.png"
     kill -9 $A; kill $X; wait 2>/dev/null || true
 
-    typed=$(grep '^linebuf:' "$log" | tail -1 | cut -d' ' -f2-6)
+    typed=$(grep '^linebuf:' "$log" | sed -n "${n_heap}p" | cut -d' ' -f2-6)
+    heap_err=$(grep '^state:' "$log" | sed -n "${n_heap}p" | sed 's/.*errno=//')
+    help_n=$(grep '^state:' "$log" | tail -1 | sed 's/.*help=\([0-9a-f]*\).*/\1/')
     awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" | grep -Ev '^marker\[(1a4|194)\]' > "$out/$cfg.markers"
     ndiff=$(diff scripts/arculator-markers.expected "$out/$cfg.markers" | grep -c '^<' || true)
     awk -v n="$last" '/^trace/{c++} c==n && /^marker\[194\]=/' "$log" | grep -q '=00000000' && ndiff=$((ndiff+1))
@@ -125,8 +132,11 @@ for m in 1024 2048 4096; do
     grep '^trace' "$log" | tail -3 | sed 's/^/   /'
     echo "   markers differing from expected: $ndiff / $(wc -l < scripts/arculator-markers.expected)"
     echo "   lit pixels in window: $nonblack (mean $mean)"
-    echo "   typed line buffer: $typed (expect 48 45 41 50 0d = HEAP<CR>)"
-    [ "$typed" = "48 45 41 50 0d" ] || fail=1
+    echo "   typed HEAP: line buffer $typed (expect 48 45 41 50 00), error $heap_err (expect 6)"
+    echo "   typed help: $help_n names listed (expect 4)"
+    [ "$typed" = "48 45 41 50 00" ] || fail=1
+    [ "$heap_err" = "6" ] || fail=1
+    [ "$help_n" = "4" ] || fail=1
     [ "$ndiff" -eq 0 ] || fail=1
     [ "${nonblack%.*}" -gt 50 ] || fail=1
 done

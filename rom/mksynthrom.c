@@ -3,10 +3,10 @@
  * boot ROM image for synthrom200.
  *
  * The image is a 512 KB (0x80000 byte) file built by build_rom200_boot():
- * hand-encoded ARM vectors, MEMC CAM program, VIDC/IOC setup, a boot banner
- * emitted through SWI 0 and a stable SVC-mode idle loop, written from public
- * documentation only (see NOTICE).  Ported from SOPHIE
- * (emu/tools/mksynthrom.c, branch vibe/sophie-emulator-wp1-wp3-010867).
+ * hand-encoded ARM vectors and fault handlers, RAM sizing and MEMC paging,
+ * VIDC/IOC setup, the keyboard protocol, a console and a supervisor command
+ * line, written from public documentation (see NOTICE).  Arculator is the
+ * reference emulator; see scripts/arculator-test.sh.
  *
  * Usage:  rom/mksynthrom [path]   (default roms/synthrom200)
  * Licence: Apache-2.0 (see LICENSE).
@@ -145,8 +145,7 @@ static uint32_t A_MOVS_PC(int rn)                    { return 0xE1B0F000u | ((ui
 #define MEMC_CTRL_WORD (0x03600000u | (7u << 17) | (3u << 2) | (1u << 12) | (1u << 10))
 
 /* 640x256, 1bpp, 16 MHz mode.  Palette 0 is black and palette 1 is white;
- * the CRTC values follow the VIDC1 register layout described in
- * docs/reference-manual.md. */
+ * the CRTC values follow the VIDC1 register layout (VIDC datasheet). */
 static const uint32_t r300_vidc_table[] = {
     0x00000000u,                 /* reg 0x00: palette 0 = black */
     0x04000FFFu,                 /* reg 0x04: palette 1 = white */
@@ -242,6 +241,9 @@ static uint32_t emit_module_init(uint32_t **cpp, uint32_t *pcp, uint32_t msg_off
     uint32_t pc = *pcp;
     uint32_t start = pc;
 
+    /* Modules initialise silently (as on RISC OS); the message stays in
+     * ROM for the start-up probe but is not printed. */
+    *c++ = A_MOV_REG(15, 14);       pc += 4;
     *c++ = A_STMDB(13, 0x5010u);    pc += 4;   /* save r4, r12, lr */
     *c++ = A_MOV_IMM(4, 0x38);      pc += 4;
     *c++ = A_MOV_LSL(4, 4, 20);     pc += 4;
@@ -268,7 +270,8 @@ static uint32_t emit_module_init(uint32_t **cpp, uint32_t *pcp, uint32_t msg_off
     return start;
 }
 
-#define R2_FONT_OFF        0x70200u       /* 64 x 8-byte console font */
+#define R2_FONT_OFF        0x74400u       /* 96 x 8-byte console font (0x20-0x7F) */
+#define R2_FAULT_MSG_OFF   0x74700u       /* 4 x 32-byte fault messages */
 
 /* Advance the text cursor one row, clamping at the window bottom.  Emitted
  * inline (no subroutine) so the SWI stack frame is untouched. */
@@ -337,11 +340,7 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
     uint32_t pc = *pcp;
 
     *c++ = A_SUB_IMM(1, 0, 0x20);   pc += 4;
-    /* The console font covers 0x20-0x5F; fold lowercase to uppercase:
-     * if 0x41 <= r1 <= 0x5A then r1 -= 0x20 (single conditional SUBLS). */
-    *c++ = A_SUB_IMM(2, 1, 0x41);   pc += 4;
-    *c++ = A_CMP_IMM(2, 0x19);      pc += 4;
-    *c++ = 0x92400000u | (1u << 16) | (1u << 12) | A_IMM12(0x20); pc += 4; /* SUBLS r1,r1,#0x20 */
+    /* The font covers all of printable ASCII, lowercase included. */
     *c++ = A_MOV_LSL(2, 1, 3);      pc += 4;
     *c++ = A_MOV_IMM(12, 0x94);     pc += 4;
     *c++ = A_MOV_LSL(12, 12, 8);    pc += 4;   /* 0x9400 RAM font */
@@ -584,8 +583,10 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
 #define R2_FS_MOUNT_OFF     0x70900u       /* mounted filing-system table */
 #define R2_RESOURCE1_PREFIX_OFF 0x70920u   /* prefixed resource path */
 
-/* Minimal 8x8 console font.  Unspecific glyphs are blank; bit 0 is the
- * leftmost pixel, matching VIDC 1bpp packing. */
+/* Console font: printable ASCII 0x20-0x7E (0x7F blank), 5x8 cells written
+ * for this project.  Rows are 5 pixels wide with bit 4 leftmost; the image
+ * stores them shifted left by 2 in the RISC OS convention (bit 7 leftmost),
+ * and the expansion table reverses them for VIDC (bit 0 leftmost). */
 /* RISC OS 2 numbered-mode geometry (public mode table).  Each entry is
  * {columns, rows, x pixels, y pixels, bytes per row, depth shift, size,
  * reserved}.  Depth shift is log2(colour bits): 0=1bpp, 1=2bpp, 2=4bpp,
@@ -610,30 +611,103 @@ static const uint32_t r2_mode_table[16][8] = {
     { 80, 32, 640, 256, 640, 3, 163840, 0 } /* 15: 640x256 8bpp */
 };
 
-static const uint8_t r2_font[64][8] = {
-    [' ' - 0x20] = { 0 },
-    ['*' - 0x20] = { 0x00, 0x0A, 0x04, 0x1F, 0x04, 0x0A, 0x00, 0 },
-    ['0' - 0x20] = { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E, 0 },
-    ['2' - 0x20] = { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F, 0 },
-    ['3' - 0x20] = { 0x0E, 0x11, 0x01, 0x06, 0x01, 0x11, 0x0E, 0 },
-    ['A' - 0x20] = { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11, 0 },
-    ['B' - 0x20] = { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E, 0 },
-    ['C' - 0x20] = { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E, 0 },
-    ['D' - 0x20] = { 0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E, 0 },
-    ['E' - 0x20] = { 0x1F, 0x11, 0x10, 0x1E, 0x10, 0x11, 0x1F, 0 },
-    ['F' - 0x20] = { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10, 0 },
-    ['G' - 0x20] = { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0E, 0 },
-    ['H' - 0x20] = { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11, 0 },
-    ['I' - 0x20] = { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x1F, 0 },
-    ['K' - 0x20] = { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11, 0 },
-    ['L' - 0x20] = { 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x1F, 0 },
-    ['M' - 0x20] = { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11, 0 },
-    ['O' - 0x20] = { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E, 0 },
-    ['P' - 0x20] = { 0x1F, 0x11, 0x11, 0x1F, 0x10, 0x10, 0x10, 0 },
-    ['R' - 0x20] = { 0x1F, 0x11, 0x11, 0x1F, 0x15, 0x19, 0x11, 0 },
-    ['S' - 0x20] = { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E, 0 },
-    ['T' - 0x20] = { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0 },
-    ['U' - 0x20] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E, 0 }
+static const uint8_t r2_font[96][8] = {
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* 0x20   */
+    { 0x04, 0x04, 0x04, 0x04, 0x04, 0x00, 0x04, 0x00 }, /* 0x21 ! */
+    { 0x0A, 0x0A, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* 0x22 " */
+    { 0x0A, 0x0A, 0x1F, 0x0A, 0x1F, 0x0A, 0x0A, 0x00 }, /* 0x23 # */
+    { 0x04, 0x0F, 0x14, 0x0E, 0x05, 0x1E, 0x04, 0x00 }, /* 0x24 $ */
+    { 0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03, 0x00 }, /* 0x25 % */
+    { 0x0C, 0x12, 0x14, 0x08, 0x15, 0x12, 0x0D, 0x00 }, /* 0x26 & */
+    { 0x04, 0x04, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* 0x27 ' */
+    { 0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02, 0x00 }, /* 0x28 ( */
+    { 0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08, 0x00 }, /* 0x29 ) */
+    { 0x00, 0x04, 0x15, 0x0E, 0x15, 0x04, 0x00, 0x00 }, /* 0x2A asterisk */
+    { 0x00, 0x04, 0x04, 0x1F, 0x04, 0x04, 0x00, 0x00 }, /* 0x2B + */
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x04, 0x08 }, /* 0x2C , */
+    { 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00, 0x00 }, /* 0x2D - */
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C, 0x00 }, /* 0x2E . */
+    { 0x00, 0x01, 0x02, 0x04, 0x08, 0x10, 0x00, 0x00 }, /* 0x2F slash */
+    { 0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E, 0x00 }, /* 0x30 0 */
+    { 0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E, 0x00 }, /* 0x31 1 */
+    { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F, 0x00 }, /* 0x32 2 */
+    { 0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E, 0x00 }, /* 0x33 3 */
+    { 0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02, 0x00 }, /* 0x34 4 */
+    { 0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E, 0x00 }, /* 0x35 5 */
+    { 0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E, 0x00 }, /* 0x36 6 */
+    { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08, 0x00 }, /* 0x37 7 */
+    { 0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E, 0x00 }, /* 0x38 8 */
+    { 0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C, 0x00 }, /* 0x39 9 */
+    { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x0C, 0x00, 0x00 }, /* 0x3A : */
+    { 0x00, 0x0C, 0x0C, 0x00, 0x0C, 0x04, 0x08, 0x00 }, /* 0x3B ; */
+    { 0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02, 0x00 }, /* 0x3C < */
+    { 0x00, 0x00, 0x1F, 0x00, 0x1F, 0x00, 0x00, 0x00 }, /* 0x3D = */
+    { 0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08, 0x00 }, /* 0x3E > */
+    { 0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04, 0x00 }, /* 0x3F ? */
+    { 0x0E, 0x11, 0x01, 0x0D, 0x15, 0x15, 0x0E, 0x00 }, /* 0x40 @ */
+    { 0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11, 0x00 }, /* 0x41 A */
+    { 0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E, 0x00 }, /* 0x42 B */
+    { 0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E, 0x00 }, /* 0x43 C */
+    { 0x1C, 0x12, 0x11, 0x11, 0x11, 0x12, 0x1C, 0x00 }, /* 0x44 D */
+    { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F, 0x00 }, /* 0x45 E */
+    { 0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10, 0x00 }, /* 0x46 F */
+    { 0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F, 0x00 }, /* 0x47 G */
+    { 0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11, 0x00 }, /* 0x48 H */
+    { 0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E, 0x00 }, /* 0x49 I */
+    { 0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C, 0x00 }, /* 0x4A J */
+    { 0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11, 0x00 }, /* 0x4B K */
+    { 0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F, 0x00 }, /* 0x4C L */
+    { 0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11, 0x00 }, /* 0x4D M */
+    { 0x11, 0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x00 }, /* 0x4E N */
+    { 0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E, 0x00 }, /* 0x4F O */
+    { 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10, 0x00 }, /* 0x50 P */
+    { 0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D, 0x00 }, /* 0x51 Q */
+    { 0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11, 0x00 }, /* 0x52 R */
+    { 0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E, 0x00 }, /* 0x53 S */
+    { 0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x00 }, /* 0x54 T */
+    { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E, 0x00 }, /* 0x55 U */
+    { 0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04, 0x00 }, /* 0x56 V */
+    { 0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A, 0x00 }, /* 0x57 W */
+    { 0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11, 0x00 }, /* 0x58 X */
+    { 0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04, 0x00 }, /* 0x59 Y */
+    { 0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F, 0x00 }, /* 0x5A Z */
+    { 0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E, 0x00 }, /* 0x5B [ */
+    { 0x00, 0x10, 0x08, 0x04, 0x02, 0x01, 0x00, 0x00 }, /* 0x5C backslash */
+    { 0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E, 0x00 }, /* 0x5D ] */
+    { 0x04, 0x0A, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* 0x5E ^ */
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1F }, /* 0x5F _ */
+    { 0x08, 0x04, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* 0x60 ` */
+    { 0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F, 0x00 }, /* 0x61 a */
+    { 0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x1E, 0x00 }, /* 0x62 b */
+    { 0x00, 0x00, 0x0E, 0x10, 0x10, 0x11, 0x0E, 0x00 }, /* 0x63 c */
+    { 0x01, 0x01, 0x0D, 0x13, 0x11, 0x11, 0x0F, 0x00 }, /* 0x64 d */
+    { 0x00, 0x00, 0x0E, 0x11, 0x1F, 0x10, 0x0E, 0x00 }, /* 0x65 e */
+    { 0x06, 0x09, 0x08, 0x1C, 0x08, 0x08, 0x08, 0x00 }, /* 0x66 f */
+    { 0x00, 0x00, 0x0F, 0x11, 0x11, 0x0F, 0x01, 0x0E }, /* 0x67 g */
+    { 0x10, 0x10, 0x16, 0x19, 0x11, 0x11, 0x11, 0x00 }, /* 0x68 h */
+    { 0x04, 0x00, 0x0C, 0x04, 0x04, 0x04, 0x0E, 0x00 }, /* 0x69 i */
+    { 0x02, 0x00, 0x06, 0x02, 0x02, 0x02, 0x12, 0x0C }, /* 0x6A j */
+    { 0x10, 0x10, 0x12, 0x14, 0x18, 0x14, 0x12, 0x00 }, /* 0x6B k */
+    { 0x0C, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E, 0x00 }, /* 0x6C l */
+    { 0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11, 0x00 }, /* 0x6D m */
+    { 0x00, 0x00, 0x16, 0x19, 0x11, 0x11, 0x11, 0x00 }, /* 0x6E n */
+    { 0x00, 0x00, 0x0E, 0x11, 0x11, 0x11, 0x0E, 0x00 }, /* 0x6F o */
+    { 0x00, 0x00, 0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10 }, /* 0x70 p */
+    { 0x00, 0x00, 0x0F, 0x11, 0x11, 0x0F, 0x01, 0x01 }, /* 0x71 q */
+    { 0x00, 0x00, 0x16, 0x19, 0x10, 0x10, 0x10, 0x00 }, /* 0x72 r */
+    { 0x00, 0x00, 0x0F, 0x10, 0x0E, 0x01, 0x1E, 0x00 }, /* 0x73 s */
+    { 0x08, 0x08, 0x1C, 0x08, 0x08, 0x09, 0x06, 0x00 }, /* 0x74 t */
+    { 0x00, 0x00, 0x11, 0x11, 0x11, 0x13, 0x0D, 0x00 }, /* 0x75 u */
+    { 0x00, 0x00, 0x11, 0x11, 0x11, 0x0A, 0x04, 0x00 }, /* 0x76 v */
+    { 0x00, 0x00, 0x11, 0x11, 0x15, 0x15, 0x0A, 0x00 }, /* 0x77 w */
+    { 0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x00 }, /* 0x78 x */
+    { 0x00, 0x00, 0x11, 0x11, 0x11, 0x0F, 0x01, 0x0E }, /* 0x79 y */
+    { 0x00, 0x00, 0x1F, 0x02, 0x04, 0x08, 0x1F, 0x00 }, /* 0x7A z */
+    { 0x02, 0x04, 0x04, 0x08, 0x04, 0x04, 0x02, 0x00 }, /* 0x7B { */
+    { 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x00 }, /* 0x7C | */
+    { 0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08, 0x00 }, /* 0x7D } */
+    { 0x00, 0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00 }, /* 0x7E ~ */
+    { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }, /* 0x7F DEL */
 };
 
 static const uint8_t r2_module_title[] = "CONSOLE";
@@ -703,6 +777,10 @@ static uint32_t r2_cam_word_ps(int code, uint32_t L, uint32_t P)
 
 #define COND_EQ(i) (((i) & 0x0FFFFFFFu) | 0x00000000u)
 #define COND_NE(i) (((i) & 0x0FFFFFFFu) | 0x10000000u)
+#define COND_CS(i) (((i) & 0x0FFFFFFFu) | 0x20000000u)
+#define COND_LO(i) (((i) & 0x0FFFFFFFu) | 0x30000000u)
+#define COND_GE(i) (((i) & 0x0FFFFFFFu) | 0xA0000000u)
+#define COND_LT(i) (((i) & 0x0FFFFFFFu) | 0xB0000000u)
 
 static uint32_t A_LSR_REG(int rd, int rm, int rs)
 { return 0xE1A00030u | ((uint32_t)rd << 12) | ((uint32_t)rs << 8) | (uint32_t)rm; }
@@ -737,7 +815,8 @@ static void check_layout(void)
     static const struct fixed_range rom[] = {
         { "video table",     0x70000u, 0x80u },
         { "fill table",      0x70080u, 0x80u },
-        { "font",            0x70200u, 0x200u },
+        { "font",            0x74400u, 0x300u },
+        { "fault messages",  0x74700u, 0x80u },
         { "banner",          0x70400u, 0x20u },
         { "module headers",  0x70500u, 0x100u },
         { "module titles",   0x70600u, 0x80u },
@@ -1720,28 +1799,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(2, 0x02000000u); pc += 4;
     *c++ = A_STR(1, 2, 0x50); pc += 4;
 
-    /* Install the exception vectors directly into logical low RAM.  Stage 2
-     * attempts to copy them from logical 0x03800000, but Arculator's data
-     * mapping of that window does not return the ROM image, so the copied
-     * vectors are zero there.  Writing them here makes SWI/IRQ delivery work
-     * in both emulators. */
-    *c++ = A_MOV_IMM(2, 0x02000000u); pc += 4;       /* physical RAM base */
-    *c++ = A_B(pc, pc + 8); pc += 4;
-    int i_vec08_lit = (int)(c - rom); *c++ = 0; pc += 4;
-    *c++ = 0xE51F100Cu; pc += 4;                     /* ldr r1,[pc,#-12] */
-    *c++ = A_STR(1, 2, 0x08); pc += 4;
-    *c++ = A_B(pc, pc + 8); pc += 4;
-    int i_vec0c_lit = (int)(c - rom); *c++ = 0; pc += 4;
-    *c++ = 0xE51F100Cu; pc += 4;
-    *c++ = A_STR(1, 2, 0x0c); pc += 4;
-    *c++ = A_B(pc, pc + 8); pc += 4;
-    int i_vec18_lit = (int)(c - rom); *c++ = 0; pc += 4;
-    *c++ = 0xE51F100Cu; pc += 4;
-    *c++ = A_STR(1, 2, 0x18); pc += 4;
-    *c++ = A_B(pc, pc + 8); pc += 4;
-    int i_vec1c_lit = (int)(c - rom); *c++ = 0; pc += 4;
-    *c++ = 0xE51F100Cu; pc += 4;
-    *c++ = A_STR(1, 2, 0x1c); pc += 4;
 
     /* Ack any timer-0 interrupt left over from earlier setup and keep IRQ A
      * masked.  The IRQ handler is exercised once by a direct call below, so
@@ -1763,19 +1820,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(1, 12, 0x28); pc += 4;             /* enable KART IRQ B */
     ra_branch(&ra, "i_irq_call", 0xEB000000u, rom, &c, &pc);
 
-    /* Enter USR mode with MOVS pc,rn and a full 26-bit PSR literal.  Unlike
-     * TEQP, this form reloads the pipeline on both SOPHIE and Arculator.
-     * Arculator adds 4 to the operand before refilling while SOPHIE branches
-     * to the operand directly, so the operand encodes usr_pc-4 and a NOP sits
-     * at that address: Arculator jumps past it, SOPHIE executes it and falls
-     * through.  The CPSR literal lives in the pool after the handlers. */
-    *c++ = A_B(pc, pc + 8); pc += 4;
-    int i_s5_psr_lit = (int)(c - rom); *c++ = 0; pc += 4;
-    *c++ = 0xE51F000Cu; pc += 4;                     /* ldr r0,[pc,#-12] */
-    *c++ = 0xE1A0E000u; pc += 4;                     /* r14 = CPSR image */
-    *c++ = A_MOVS_PC(14); pc += 4;                   /* CPSR := r14, branch */
-    *c++ = 0xE1A00000u; pc += 4;                     /* NOP at operand target */
-    uint32_t usr_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    /* Boot continues in SVC mode: the self-tests below program MEMC/IOC
+     * and write the physical RAM window, which abort in USR mode on a real
+     * MEMC.  The supervisor prompt drops to USR mode itself. */
 
     /* Publish the initial VDU variable block at 0x780. */
     *c++ = A_MOV_IMM(4, 0x78);      pc += 4;
@@ -1892,12 +1939,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(0, 4, 0xD0);      pc += 4;
 
     /* Copy the ROM console glyphs into a 224-cell RAM font at 0x9400 so
-     * VDU 23 can redefine characters. The first 64 cells hold the ROM
-     * glyphs; the rest are blank. */
+     * VDU 23 can redefine characters. The first 96 cells hold the ROM
+     * glyphs (0x20-0x7F); the rest are blank. */
     *c++ = A_MOV_IMM(5, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(5, 5, 20);      pc += 4;
-    *c++ = A_ADD_IMM(5, 5, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(5, 5, 0x000200);pc += 4;   /* 0x03870200 */
+    *c++ = A_ADD_IMM(5, 5, R2_FONT_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(5, 5, R2_FONT_OFF & 0xFF00u);   pc += 4;   /* ROM font */
     *c++ = A_MOV_IMM(4, 0x94);       pc += 4;
     *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;   /* 0x9400 */
     *c++ = A_MOV_IMM(6, 224);        pc += 4;
@@ -1909,7 +1956,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BNE(pc, font_zero_loop);pc += 4;
     *c++ = A_MOV_IMM(4, 0x94);       pc += 4;
     *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;   /* 0x9400 */
-    *c++ = A_MOV_IMM(6, 64);         pc += 4;
+    *c++ = A_MOV_IMM(6, 96);         pc += 4;   /* 0x20-0x7F */
     uint32_t font_copy_loop = pc;
     *c++ = A_LDMIA(5, 0x0003);       pc += 4;
     *c++ = A_STMIA(4, 0x0003);       pc += 4;
@@ -2501,17 +2548,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* A02 stage 1: run the workspace relocation pass, then probe the
      * relocated ROM pointer (physical marker 0x1B8 -> 0x1BC). */
     ra_branch(&ra, "i_a02_rw", 0xEB000000u, rom, &c, &pc);
-    /* R200-A02 stage 2: set workspace descriptor marker 0x564 = {head=0x10000, count=0}
-     * before the supervisor prompt loop takes over. */
-    *c++ = A_MOV_IMM(4, 0x10);       pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;   /* 0x10000 */
-    *c++ = A_ADD_IMM(4, 4, 0x56);    pc += 4;   /* 0x564 */
-    *c++ = A_LDR(0, 4, 0);           pc += 4;
-    *c++ = A_MOV_IMM(5, 0);          pc += 4;
-    *c++ = A_MOV_LSL(5, 5, 24);      pc += 4;   /* 0x00000000 */
-    *c++ = A_ADD_IMM(5, 5, 4);       pc += 4;   /* 0x568 */
-    *c++ = A_STR(0, 5, 0);           pc += 4;
-    *c++ = A_STR(0, 5, 4);           pc += 4;
+    /* (Removed: a block meant to publish the module-list head at 0x564
+     * computed its addresses wrongly and wrote logical 0x04 and 0x08,
+     * erasing the undefined-instruction and SWI vectors.  The kernel
+     * initialisation now publishes 0x564 itself.) */
     /* A02 stage 1: run the workspace relocation pass, then probe the
      * relocated ROM pointer (physical marker 0x1B8 -> 0x1BC). */
     *c++ = A_MOV_IMM(6, 2);          pc += 4;
@@ -2707,6 +2747,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(6, 6, 0xB0);    pc += 4;   /* LIBSEC */
     *c++ = A_LDR(0, 6, 0);           pc += 4;
     *c++ = A_STR(0, 7, 0x0C);        pc += 4;   /* marker[58c] = 2 */
+
+    /* Kernel initialisation (FileSwitch control block, SWI table, heap,
+     * RAM module area and module chain, module init).  It is emitted after
+     * the prompt loop below; run it here and come back, before ADFS is
+     * registered, so the module list exists for OS_CLI and services. */
+    ra_branch(&ra, "kinit_go", 0xEA000000u, rom, &c, &pc);
+    ra_label(&ra, "kinit_ret", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_sym(&ra, "kinit_go", "kinit");
 
     /* R200-F04/F10: mount ADFS early and exercise the CSD-relative path
      * through OS_File.  With no disc the geometry checks fail cleanly; with
@@ -3157,18 +3205,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
 
-    /* Supervisor prompt: emit "* " through OS_WriteC, then idle. */
-    *c++ = A_MOV_IMM(0, '*');       pc += 4;
-    *c++ = A_MOV_IMM(12, 0);        pc += 4;
-    *c++ = A_SWI(0);                pc += 4;
-    *c++ = A_MOV_IMM(0, ' ');       pc += 4;
-    *c++ = A_MOV_IMM(12, 0);        pc += 4;
-    *c++ = A_SWI(0);                pc += 4;
+    /* Supervisor prompt: the loop below prints "* " (it used to be printed
+     * twice, giving "* * " on the first line). */
 
     /* Supervisor prompt loop: print "* ", read a line with echo via
      * OS_ReadC/OS_WriteC, run OS_CLI on RETURN, reprint the prompt.
      * Mask IRQ B so KART Rx is picked up by polling in key_scan, not by the
-     * (boot-time-only) IRQ handler. */
+     * (boot-time-only) IRQ handler.  The fault handlers re-enter here in
+     * SVC mode ("sup_restart"). */
+    ra_label(&ra, "sup_restart", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_MOV_IMM(13, 0x9000);   pc += 4;   /* fresh SVC stack */
     *c++ = A_MOV_IMM(12, R2_IOC_BASE); pc += 4;
     *c++ = A_MOV_IMM(1, 0);         pc += 4;
     *c++ = A_STRB(1, 12, 0x28);     pc += 4;   /* IRQ mask B = none */
@@ -3178,6 +3224,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(1, 2, 0xE0);      pc += 4;   /* KART phase = 0 */
     *c++ = A_MOV_IMM(1, 0xFF);      pc += 4;
     *c++ = A_STRB(1, 12, 4);        pc += 4;   /* send HRST */
+    /* The command line runs in USR mode, as on RISC OS: boot and the kernel
+     * self-tests run in SVC (they touch MEMC, IOC and the physical RAM
+     * window); from here hardware is reached only through SWIs.
+     * TEQP pc,#&0C000000: mode USR, IRQ/FIQ still disabled. */
+    *c++ = 0xE33FF000u | A_IMM12(0x0C000000u); pc += 4;
+    *c++ = 0xE1A00000u;             pc += 4;   /* NOP after mode change */
+    *c++ = A_MOV_IMM(13, 0x7000);   pc += 4;   /* user stack (0x6000-0x6FFF) */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
@@ -3198,13 +3251,36 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(6, 6, 1);      pc += 4;
     *c++ = A_CMP_IMM(0, 13);        pc += 4;
     ra_branch(&ra, "sup_cr", 0x1A000000u, rom, &c, &pc);
+    /* Replace the CR with NUL: the CLI matchers end a word at NUL or space. */
+    *c++ = A_SUB_IMM(6, 6, 1);      pc += 4;
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
     *c++ = A_STRB_REG(0, 5, 6);     pc += 4;   /* NUL-terminate */
     *c++ = A_MOV_IMM(12, 3);        pc += 4;
     *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
+    *c++ = A_CMP_IMM(6, 0);         pc += 4;   /* empty line: nothing to run */
+    ra_branch(&ra, "sup_empty", 0x0A000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "sup_empty", "sup_noerr_pc");
+    *c++ = A_MOV_IMM(3, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;   /* error block 0x1A00 */
+    *c++ = A_LDR(7, 3, 8);          pc += 4;   /* r7 = raise count (kept over SWIs) */
     *c++ = A_MOV_REG(0, 5);         pc += 4;
     *c++ = A_MOV_IMM(12, 5);        pc += 4;
     *c++ = A_SWI(5);                pc += 4;   /* OS_CLI */
+    /* Report an error raised by the command, as the supervisor does. */
+    *c++ = A_MOV_IMM(3, 0x1A);      pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
+    *c++ = A_LDR(0, 3, 8);          pc += 4;
+    *c++ = A_CMP_R(0, 7);           pc += 4;
+    ra_branch(&ra, "sup_noerr", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_LDR(0, 3, 4);          pc += 4;   /* message pointer ... */
+    *c++ = A_CMP_IMM(0, 0x04000000u); pc += 4;
+    *c++ = COND_CS(A_ADD_IMM(0, 3, 4)); pc += 4; /* ... or inline text (OS_GenerateError copy) */
+    *c++ = A_MOV_IMM(12, 1);        pc += 4;
+    *c++ = A_SWI(1);                pc += 4;   /* print message */
+    *c++ = A_MOV_IMM(12, 3);        pc += 4;
+    *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
+    ra_label(&ra, "sup_noerr_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_sym(&ra, "sup_noerr", "sup_noerr_pc");
     *c++ = A_MOV_IMM(6, 0);         pc += 4;
     /* Prompt is "Desk> " in desktop mode (flag 0x16D0), else "* ". */
     *c++ = A_MOV_IMM(3, 0x16);      pc += 4;
@@ -3247,12 +3323,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* E04: ESC aborts the current line - set the escape-pending flag,
      * drop the buffered line, newline and reprint the prompt. */
     uint32_t sup_esc_pc = ra_label(&ra, "sup_esc_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
-    *c++ = A_MOV_IMM(3, 0x16);      pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
-    *c++ = A_ADD_IMM(3, 3, 0xC0);   pc += 4;   /* escape flag 0x16C0 */
-    *c++ = A_MOV_IMM(0, 1);         pc += 4;
-    *c++ = A_STRB(0, 3, 0);         pc += 4;   /* pending = 1 */
-    ra_branch(&ra, "i_sup_escd", 0xEB000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(0, 125);       pc += 4;   /* OS_Byte 125: set escape */
+    *c++ = A_MOV_IMM(12, 6);        pc += 4;   /* (kernel calls the handler) */
+    *c++ = A_SWI(6);                pc += 4;
     *c++ = A_MOV_IMM(6, 0);         pc += 4;   /* drop line buffer */
     *c++ = A_MOV_IMM(12, 3);        pc += 4;
     *c++ = A_SWI(3);                pc += 4;   /* OS_NewLine */
@@ -3267,6 +3340,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_sym(&ra, "sup_esc", "sup_esc_pc");
     ra_patch_sym(&ra, "sup_desk", "sup_desk_pc");
 
+    ra_label(&ra, "kinit", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     /* R200-A02: the zero-page KERN marker/vectors (0x300/0x304/0x308)
      * and the KERN workspace block at 0x1F10 are published by the
      * descriptor pass, not by bespoke stores here.  r2 still needs the
@@ -3391,6 +3465,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(4, 3, 0xD8);       pc += 4;   /* header4 + 24 (help/command keyword table) */
     *c++ = A_MOV_IMM(4, 1);         pc += 4;
     *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;   /* RAM module head */
+    /* Publish the module-list head at logical 0x564; OS_CLI and the
+     * service dispatcher walk the chain from here. */
+    *c++ = A_MOV_IMM(5, 0x56);      pc += 4;
+    *c++ = A_MOV_LSL(5, 5, 4);      pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 4);      pc += 4;   /* 0x564 */
+    *c++ = A_STR(4, 5, 0);          pc += 4;
     /* R200-A02: apply workspace defaults through one descriptor pass
      * (0x564 module-list head = 0x10000; 0x68 module count = 0) instead of
      * bespoke per-field stores. */
@@ -3435,6 +3515,64 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_B(pc, chain_loop);     pc += 4;
     uint32_t chain_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_chain_done", chain_done);
+    /* End of kernel initialisation: return to the boot path. */
+    ra_branch(&ra, "kinit_back", 0xEA000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "kinit_back", "kinit_ret");
+
+    /* Fault handlers (entered in SVC mode with IRQs off).  Each records a
+     * RISC OS-style hardware error (&80000000 + n) through the shared error
+     * path, prints "<message> &<address>", and restarts the supervisor
+     * prompt with a fresh stack.  r14 holds the PSR bits; strip them. */
+    {
+        static const struct { const char *name; uint32_t kind, back; } fh[] = {
+            { "flt_undef", 1, 4 }, { "flt_pabt", 2, 4 },
+            { "flt_dabt", 3, 8 },  { "flt_addrex", 4, 8 },
+        };
+        for (unsigned k = 0; k < 4; k++) {
+            ra_label(&ra, fh[k].name, ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+            *c++ = A_MOV_IMM(7, fh[k].kind);   pc += 4;
+            *c++ = A_SUB_IMM(8, 14, fh[k].back); pc += 4;
+            ra_branch(&ra, fh[k].kind == 4 ? "flt_go4" : fh[k].kind == 3 ? "flt_go3"
+                      : fh[k].kind == 2 ? "flt_go2" : "flt_go1", 0xEA000000u, rom, &c, &pc);
+        }
+        ra_label(&ra, "flt_common", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+        ra_patch_sym(&ra, "flt_go1", "flt_common");
+        ra_patch_sym(&ra, "flt_go2", "flt_common");
+        ra_patch_sym(&ra, "flt_go3", "flt_common");
+        ra_patch_sym(&ra, "flt_go4", "flt_common");
+        *c++ = 0xE3C00000u | (8u << 16) | (8u << 12) | A_IMM12(0xFC000003u); pc += 4; /* bic r8,#PSR */
+        *c++ = A_MOV_IMM(13, 0x9000);      pc += 4;   /* fresh SVC stack */
+        *c++ = A_MOV_IMM(9, 0x38);         pc += 4;
+        *c++ = A_MOV_LSL(9, 9, 20);        pc += 4;
+        *c++ = A_ADD_IMM(9, 9, R2_FAULT_MSG_OFF & 0xFF0000u); pc += 4;
+        *c++ = A_ADD_IMM(9, 9, R2_FAULT_MSG_OFF & 0xFF00u);   pc += 4;
+        *c++ = A_SUB_IMM(0, 7, 1);         pc += 4;
+        *c++ = A_ADD_REG_LSL(9, 9, 0, 5);  pc += 4;   /* message (32 bytes each) */
+        *c++ = A_MOV_IMM(1, 0x80000000u);  pc += 4;
+        *c++ = A_ADD_REG(0, 1, 0);         pc += 4;   /* errno &80000000+n-1 */
+        *c++ = A_MOV_REG(1, 9);            pc += 4;
+        ra_branch(&ra, "flt_raise", 0xEB000000u, rom, &c, &pc);
+        *c++ = A_MOV_IMM(12, 3);           pc += 4;
+        *c++ = A_SWI(3);                   pc += 4;   /* OS_NewLine */
+        *c++ = A_MOV_REG(0, 9);            pc += 4;
+        *c++ = A_MOV_IMM(12, 1);           pc += 4;
+        *c++ = A_SWI(1);                   pc += 4;   /* message */
+        *c++ = A_MOV_IMM(6, 8);            pc += 4;
+        uint32_t flt_hex = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+        *c++ = A_LSR_IMM(0, 8, 28);        pc += 4;
+        *c++ = A_CMP_IMM(0, 10);           pc += 4;
+        *c++ = COND_LT(A_ADD_IMM(0, 0, '0'));      pc += 4;
+        *c++ = COND_GE(A_ADD_IMM(0, 0, 'A' - 10)); pc += 4;
+        *c++ = A_MOV_IMM(12, 0);           pc += 4;
+        *c++ = A_SWI(0);                   pc += 4;   /* OS_WriteC */
+        *c++ = A_MOV_LSL(8, 8, 4);         pc += 4;
+        *c++ = A_SUBS_IMM(6, 6, 1);        pc += 4;
+        *c++ = A_BNE(pc, flt_hex);         pc += 4;
+        *c++ = A_MOV_IMM(12, 3);           pc += 4;
+        *c++ = A_SWI(3);                   pc += 4;   /* OS_NewLine */
+        ra_branch(&ra, "flt_restart", 0xEA000000u, rom, &c, &pc);
+        ra_patch_sym(&ra, "flt_restart", "sup_restart");
+    }
 
     /* Workspace relocation pass: R0 = descriptor table; each entry is
      * { addr, value, flags }; 0xFFFFFFFF addr terminates.  flags bit 0:
@@ -8000,6 +8138,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * command string, and call the command handler. */
     uint32_t cli_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_REG(4, 0);         pc += 4;   /* command string */
+    {   /* skip spaces; a blank command (NUL/CR/LF) does nothing */
+        uint32_t sk = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+        *c++ = A_LDRB(0, 4, 0);         pc += 4;
+        *c++ = A_CMP_IMM(0, 0x20);      pc += 4;
+        *c++ = COND_EQ(A_ADD_IMM(4, 4, 1)); pc += 4;
+        *c++ = A_BEQ(pc, sk);           pc += 4;
+        *c++ = COND_LO(A_MOV_IMM(0, 1)); pc += 4;
+        ra_branch(&ra, "i_cli_blank1", 0x3A000000u, rom, &c, &pc);   /* BLO: done */
+    }
     /* Skip a leading '*' so interactive "*cmd" reaches the matchers. */
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
     *c++ = A_CMP_IMM(0, 0x2A);      pc += 4;
@@ -8007,6 +8154,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_B(pc, 0);              pc += 4;   /* no star: straight to matcher */
     uint32_t cli_after_star = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;   /* skip the '*' */
+    {   /* skip spaces; a blank command (NUL/CR/LF) does nothing */
+        uint32_t sk = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+        *c++ = A_LDRB(0, 4, 0);         pc += 4;
+        *c++ = A_CMP_IMM(0, 0x20);      pc += 4;
+        *c++ = COND_EQ(A_ADD_IMM(4, 4, 1)); pc += 4;
+        *c++ = A_BEQ(pc, sk);           pc += 4;
+        *c++ = COND_LO(A_MOV_IMM(0, 1)); pc += 4;
+        ra_branch(&ra, "i_cli_blank2", 0x3A000000u, rom, &c, &pc);   /* BLO: done */
+    }
     uint32_t cli_expand_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     emit_cli_expand(&c, &pc, rom);
     uint32_t cli_cond_start = emit_cli_cond(&c, &pc, rom, &ra);
@@ -9115,6 +9271,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_cli_ab2", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0);         pc += 4;
     ra_branch(&ra, "i_cli_name_end", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_ORR_IMM(10, 10, 0x20); pc += 4;   /* compare case-insensitively */
+    *c++ = A_ORR_IMM(0, 0, 0x20);   pc += 4;
     *c++ = A_CMP_R(10, 0);          pc += 4;
     ra_branch(&ra, "i_cli_cmp_fail", 0x1A000000u, rom, &c, &pc);
     *c++ = A_B(pc, cli_cmp_loop);   pc += 4;
@@ -14223,6 +14381,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDRB(2, 1, 0); pc += 4;
     *c++ = A_ORR_IMM(2, 2, 1); pc += 4;
     *c++ = A_STRB(2, 1, 0); pc += 4;
+    /* Call the installed escape handler (env slot) in SVC mode. */
+    *c++ = A_STMDB(13, 0x50C0u); pc += 4;           /* r6, r7, r12, lr */
+    *c++ = A_BL(pc, esc_dispatch_pc); pc += 4;
+    *c++ = A_LDMIA(13, 0x50C0u); pc += 4;
     *c++ = A_MOV_IMM(2, 0); pc += 4;
     ra_branch(&ra, "i_osb_eset_done", 0xEA000000u, rom, &c, &pc);
     uint32_t osb_estat_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -14597,6 +14759,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_find_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_find_done * 4, done_pc);
     rom[i_bget_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_bget_done * 4, done_pc);
     ra_patch_val(&ra, "i_cli_finish", done_pc);
+    ra_patch_val(&ra, "i_cli_blank1", done_pc);
+    ra_patch_val(&ra, "i_cli_blank2", done_pc);
     ra_patch_val(&ra, "i_esc_0", cli_no_special_pc);
     ra_patch_val(&ra, "i_esc_1", cli_no_special_pc);
     ra_patch_val(&ra, "i_esc_2", cli_no_special_pc);
@@ -14705,7 +14869,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_b07_ce] = ce_stub_pc;
     rom[i_a06_es] = esc_stub_pc;
     ra_patch_val(&ra, "i_a06_escd", esc_dispatch_pc);
-    ra_patch_val(&ra, "i_sup_escd", esc_dispatch_pc);
     ra_patch_val(&ra, "i_esc_none", esc_done_pc);
     ra_patch_val(&ra, "i_a02_rw", relocate_ws_pc);
     ra_patch_val(&ra, "i_a06_raise", raise_err_pc);
@@ -14920,21 +15083,19 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDMIA(13, 0x5FFFu); pc += 4;             /* restore r0-r12, lr */
     *c++ = A_MOVS_PC_R14; pc += 4;
 
-    rom[i_s5_psr_lit] = ((usr_pc - 4) & 0x03FFFFFCu) | (3u << 26) | 3u; /* EXPERIMENT: stay in SVC */
-    rom[i_vec08_lit] = A_B(0x08u, swi_pc);
-    rom[i_vec0c_lit] = A_B(0x0cu, swi_pc);
-    rom[i_vec18_lit] = A_B(0x18u, irq_pc);
-    rom[i_vec1c_lit] = A_B(0x1cu, irq_pc);
 
-    /* The vector table is copied to logical RAM by Stage 2.  Patch its SWI
-     * and IRQ slots here so the copy installs the Stage 5 handlers. */
-    /* SOPHIE's ARM26 model uses SWI=0x08 and IRQ=0x18; real ARM/Arculator
-     * use SWI=0x0c and IRQ=0x1c.  Populate both pairs so the same ROM boots
-     * in either emulator. */
+    /* Hardware vectors (ARM2): 0x00 reset, 0x04 undefined instruction,
+     * 0x08 SWI, 0x0C prefetch abort, 0x10 data abort, 0x14 address
+     * exception, 0x18 IRQ, 0x1C FIQ.  Stage 2 copies these eight words to
+     * logical 0.  FIQ is unused and returns at once. */
+    rom[1] = A_B(0x00000004u, ra_sym_get(&ra, "flt_undef"));
     rom[2] = A_B(0x00000008u, swi_pc);
-    rom[3] = A_B(0x0000000cu, swi_pc);
+    rom[3] = A_B(0x0000000cu, ra_sym_get(&ra, "flt_pabt"));
+    rom[4] = A_B(0x00000010u, ra_sym_get(&ra, "flt_dabt"));
+    rom[5] = A_B(0x00000014u, ra_sym_get(&ra, "flt_addrex"));
     rom[6] = A_B(0x00000018u, irq_pc);
-    rom[7] = A_B(0x0000001cu, irq_pc);
+    rom[7] = 0xE25EF004u;                       /* SUBS pc, r14, #4 (FIQ) */
+    ra_patch_val(&ra, "flt_raise", raise_err_pc);
     ra_patch_val(&ra, "i_irq_call", irq_pc);
 
     for (unsigned i = 0; i < sizeof r300_vidc_table / sizeof r300_vidc_table[0]; i++)
@@ -14950,6 +15111,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         /* r2_font rows are 5 pixels wide with bit 4 leftmost; store them in
          * the RISC OS/VDU 23 convention (bit 7 = leftmost pixel). */
         rombytes[R2_FONT_OFF + i] = (uint8_t)(((const uint8_t *)r2_font)[i] << 2);
+    {
+        static const char *fm[4] = { "Undefined instruction at &",
+            "Abort on instruction fetch at &", "Abort on data transfer at &",
+            "Address exception at &" };
+        for (unsigned k = 0; k < 4; k++) {
+            if (strlen(fm[k]) >= 32) enc_fail("fault message length", k, 32);
+            memcpy(&rombytes[R2_FAULT_MSG_OFF + k * 32], fm[k], strlen(fm[k]) + 1);
+        }
+    }
     /* Per-depth glyph expansion cache.  Entry [depth][g] holds eight bytes;
      * only the first (1<<depth) bytes are meaningful.  Each source font bit
      * becomes a pen value of 1 in its packed position, so the text driver can
@@ -15033,16 +15203,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     unsigned mh2 = R2_MODULE3_OFF / 4;
     unsigned mh3 = R2_MODULE4_OFF / 4;
     rom[mh0 + 0] = ROM_BASE_ADDR + R2_MODULE2_OFF;       /* next */
-    rom[mh0 + 2] = module_init_pc[0];                   /* init entry */
+    rom[mh0 + 1] = module_init_pc[0];   /* +4 init (RISC OS header layout; +8 finaliser = 0) */                   /* init entry */
     rom[mh0 + 5] = ROM_BASE_ADDR + R2_MODULE_TITLE_OFF; /* title */
     rom[mh1 + 0] = ROM_BASE_ADDR + R2_MODULE3_OFF;
-    rom[mh1 + 2] = module_init_pc[1];
+    rom[mh1 + 1] = module_init_pc[1];   /* +4 init (RISC OS header layout; +8 finaliser = 0) */
     rom[mh1 + 5] = ROM_BASE_ADDR + R2_MODULE2_TITLE_OFF;
     rom[mh2 + 0] = ROM_BASE_ADDR + R2_MODULE4_OFF;
-    rom[mh2 + 2] = module_init_pc[2];
+    rom[mh2 + 1] = module_init_pc[2];   /* +4 init (RISC OS header layout; +8 finaliser = 0) */
     rom[mh2 + 5] = ROM_BASE_ADDR + R2_MODULE3_TITLE_OFF;
     rom[mh3 + 0] = 0;
-    rom[mh3 + 2] = module_init_pc[3];
+    rom[mh3 + 1] = module_init_pc[3];   /* +4 init (RISC OS header layout; +8 finaliser = 0) */
     rom[mh3 + 5] = ROM_BASE_ADDR + R2_MODULE4_TITLE_OFF;
     rom[mh3 + 7] = ROM_BASE_ADDR + R2_MODULE4_CMD_TABLE_OFF;
 
