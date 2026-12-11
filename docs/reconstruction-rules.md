@@ -1,137 +1,73 @@
-> Vendored from SOPHIE (docs/reconstruction-rules.md, branch vibe/sophie-emulator-wp1-wp3-010867) and adopted as the milestone tracker for this repo. Paths refer to synthrom200: the ROM image is `roms/synthrom200`, the generator is `rom/mksynthrom.c`.
-
 # Reconstruction rules
 
-These rules encode hard-won findings from building the clean-room ROM200/ROM300
-images in `rom/mksynthrom.c`. They are mandatory for further kernel,
-module, FileSwitch and ResourceFS work.
+Mandatory rules for work on the synthetic ROM (`rom/mksynthrom.c`, image
+`roms/synthrom200`). Each one comes from a bug that has already happened.
 
-## Targets
+## Target and validation
 
-0. **Priority builds are A3000 and RISC PC.** `roms/synthrom200` is the
-   **26-bit ARM2 / A3000** target and must never require 32-bit-only code.
-   `ROMS/ROM300.synthetic` is the **32-bit RISC PC / StrongARM** target and
-   may embed 32-bit permissive components. The **A7000/ARM7500** profile
-   (`ROM300.a7000.synthetic`) is defined but secondary; do not let it delay
-   the A3000 or RISC PC checkpoints. Arculator `synth200` validates only the
-   26-bit image; the 32-bit images need a 32-bit-capable emulator or a 32-bit
-   SOPHIE core. Do not blur the targets in one build.
+1. **One target: the 26-bit ARM2 A3000.** `roms/synthrom200` must run on
+   ARM2 + MEMC1a + IOC + VIDC1. No 32-bit-only code.
+2. **Arculator is the reference.** A change is done when
+   `make arculator` passes on the 1, 2 and 4 MB A3000. Behaviour that only
+   works on some other emulator does not count.
+3. **Test from the user's side.** Prefer checks a user would see (type a
+   command, look at the result) over self-reported markers. A passing marker
+   only shows that the ROM agrees with itself.
+4. **When a marker changes, explain it before accepting it.** Never
+   regenerate `scripts/arculator-markers.expected` to make a test pass
+   without stating why the new value is correct.
 
-## Scope and sourcing
+## Hardware facts the ROM must respect
 
-1. **Source policy.** Never copy bytes from `ROMS/ROM200`, `ROMS/ROM300`, or
-   their disassemblies into the synthetic images. Real ROMs remain runtime
-   oracles (Arculator desktop, trace comparison). Open-source components may
-   be embedded when their licence is MIT, BSD-2/3 or Apache-2.0 compatible, with
-   notices and provenance retained. GPL/LGPL code must never enter an image.
-   Synthetic images are MIT (`ROMS/LICENSE`); host code remains Apache-2.0.
-   See `third-party-licences.md`.
-2. **ROOL source may be close guidance, including for 26-bit ports.** A 26-bit
-   implementation derived from Apache-2.0 ROOL code remains subject to
-   Apache-2.0 for that derived portion; preserve notices, record the source
-   version/files, and state that the file was modified. Pure behavioural
-   reimplementation remains MIT. Do not target Raspberry Pi: ROOL already
-   covers that platform; the synthetic ROMs target emulator-packaged
-   Archimedes/RPC-class machines.
-2. **State capability truthfully.** ResourceFS is read-only. Writable files and
-   persistence currently belong to RAMFS via OS_BPut (SWI 11). Do not describe
-   ResourceFS as writable until the overlay path is actually validated.
-3. **A passed synthetic test only means the reconstructed subset matches its
-   current expectations.** It is not evidence of real-ROM equivalence.
+5. **Logical is not physical.** Logical L maps to physical L + 0x8000. Code
+   that publishes a value through the physical window (0x02000000+) and
+   reads it back through a logical address (or the reverse) is wrong.
+6. **USR mode cannot touch the physical window, MEMC, IOC or VIDC.** Only
+   the supervisor prompt runs in USR mode; anything privileged it needs goes
+   through a SWI.
+7. **MEMC page size must be RAM/128** (8/16/32 KB for 1/2/4 MB); it also
+   sets DRAM address multiplexing. Probe RAM with 8 KB pages.
+8. **ARM2 `MUL Rd,Rm,Rs` is unpredictable when Rd == Rm.** `A_MUL` swaps
+   the operands or fails the build; do not hand-encode multiplies.
+9. **Set MEMC Vinit** whenever Vstart/Vend change; the display starts each
+   frame at Vinit.
+10. **VIDC shows the least significant pixel of each byte leftmost.** Fonts
+    and VDU 23 definitions use the RISC OS convention (bit 7 leftmost) and are
+    reversed during expansion.
+11. **The keyboard speaks a protocol.** It stays silent until the host
+    completes the HRST/RAK1/RAK2 handshake and enables scanning, then sends
+    two bytes per key and waits for BACK/SACK.
+12. **Vectors:** 0x00 reset, 0x04 undefined, 0x08 SWI, 0x0C prefetch abort,
+    0x10 data abort, 0x14 address exception, 0x18 IRQ, 0x1C FIQ. Each has its
+    own handler; nothing may write these words except OS_Claim/OS_Release.
 
 ## Emitted-code correctness
 
-4. **PC-relative literals are 12-bit only.** `A_LDR`, `A_ADD_IMM` and similar
-   helpers mask offsets to 12 bits, so a long-range literal pool silently
-   truncates. Use a local pool (`b over; literal; ldr rd,[pc,#-12]`) or keep
-   the literal within range. Long-range literals have broken boot before. The
-   generator now rejects out-of-range load/store offsets and non-encodable
-   immediates at build time; do not bypass those guards.
-5. **Never let the SWI dispatch search clobber argument registers.** The
-   dispatcher saves `r4`-`r10` and `lr`, then uses `r4`-`r10` for the table
-   search. `r0`-`r3` must survive to handlers. Filing-system handlers now see
-   the caller's `r4`-`r10` because the dispatcher restores them (no writeback)
-   immediately before jumping; direct SWI handlers still see the search
-   registers unless they reload from `[sp]`. A handler that returns a value in
-   `r4` (OS_GBPB next offset) must use the GBPB-style epilogue:
-   `add sp,sp,#4; ldmia sp!,{r5-r10,lr}; movs pc,lr`, so the saved `r4` does
-   not overwrite the return value.
-6. **Check every emitted immediate is encodable.** `A_IMM12` cannot encode
-   arbitrary constants such as `0x3008` or `0x404`. Build them with
-   `mov`/`lsl`/`add` against a base register, and fail the build loudly rather
-   than mask silently.
-7. **Prefer data-driven tables over duplicated handler code.** Duplicated
-   find/file/GBPB paths drift and make layout regressions look like filesystem
-   bugs. Shared routines parameterised by a record pointer are the intended
-   direction.
+13. **PC-relative literals are 12-bit only.** Use a local pool or labels;
+    the generator rejects out-of-range offsets and non-encodable immediates.
+14. **Use labels (`asm.h`) for branches and literals.** Raw `rom[i_x]`
+    patches break when code is inserted.
+15. **Code placed after the prompt loop never runs unless something calls
+    it.** The prompt loop does not return; kernel initialisation emitted
+    after it is reached through the `kinit` call before ADFS registration.
+16. **Never let the SWI dispatch clobber argument registers.** The
+    dispatcher preserves r4-r10 and lr; r0-r3 reach handlers unchanged.
 
 ## Fixed memory map and layout
 
-8. **Audit fixed-offset data for overlap before adding tables.** ROM data lives
-   at fixed offsets (`R2_*`) and RAM scratch at fixed addresses (`0x1400`
-   handles, `0x1600` mounts, `0x1980` variables, `0x2000` buffer, `0x3000`
-   RAMFS, `0x3200` reserved overlay, `0x9000` stack, `0x10000` module area,
-   `0x20000` heap). A string range overlapping the SWI table once silently
-   corrupted handlers; always document the byte range and assert it fits.
-9. **When a table moves, update every dependent pointer and test.** Moving the
-   FileSwitch table or mount table requires updating the published FSCB pointer,
-   the ROM template, tests that assert the exact pointer, and the boot map.
-10. **Module command code offsets are relative to the RAM module header
-    (`0x100C0`), not to ROM.** Relocating the command table without recomputing
-    offsets produces a wild jump. A RAM-relative command table exists precisely
-    because the header lives in RAM.
-11. **Do not diagnose RAM size from an ad-hoc harness with a larger buffer.**
-    The probe correctly reports the RAM size passed to `machine_init`. A 16 MiB
-    buffer with a 4 MiB machine config will be detected as the largest probe
-    entry. Always give the machine the same size you allocate; use
-    `romboot --ram 4M` (or the matching size) for manual runs.
-12. **Code growth is a real hazard even when early bytes look identical.**
-    Adding handlers has changed boot timing/behaviour without changing the
-    clear-loop instructions. Bisect by feature (routines first, then callers,
-    then boot wiring) instead of assuming the new feature is wrong.
+17. **Audit fixed-offset data for overlap before adding tables.** ROM data
+    lives at fixed offsets (`R2_*`), RAM workspace at fixed addresses;
+    register every new range in the fixed-range tables so the build checks
+    it.
+18. **Module headers follow the RISC OS layout** (+4 init, +8 finalise,
+    +0C service, +18 command table); this ROM uses +0 as the chain link.
+19. **When a table moves, update every pointer to it.**
 
-## FileSwitch and handles
+## Process
 
-13. **Route OS_Find close (`r0 == 0`) to the generic close path from every
-    filing system.** If a per-FS find handler treats close as a filename
-    lookup, the slot is never released and later opens take the wrong handle.
-14. **Handle slots are 16 bytes at `0x1400`.** Uses: in-use, start, extent,
-    position. Any per-handle side data (for example a writable-record pointer)
-    must live in a parallel array, not by widening slots without updating all
-    index arithmetic.
-15. **OS_BPut must grow the extent and update the owning record's size.** A
-    write past the extent that only advances the position loses the data on
-    close.
-16. **FS operation entries are keyed by `(FS number, reason)`.** A new filing
-    system needs a full reason set (File, Args, Find, BGet, GBPB); partial sets
-    fall through to the reject path.
-
-## Validation protocol
-
-17. **Regenerate both images after any generator change.** ROM200 is 512 KiB,
-    ROM300 is 2 MiB, and both must be regenerated before the deterministic
-    check (`tools/checksynthrom.sh`). A stale image fails the reproducibility
-    test.
-18. **Run the full suite, then Arculator.** `make -C emu test` must pass
-    (`238 core + synthrom + 2 reproducibility`). Then validate ROM200 in
-    Arculator `synth200` and record marker telemetry plus a capture. Mark
-    ROM300 Arculator evidence as pending unless a `synth300` capture was
-    actually produced.
-19. **One `synthrom` check costs five assertions** because the ROM200 block
-    runs across five RAM sizes. Update README/docs counts accordingly.
-20. **Commit only validated checkpoints.** Keep the tree clean, do not push
-    without explicit instruction, and never commit a build whose boot is
-    slower, wilder, or less deterministic than the previous checkpoint.
-21. **Match the component to its target.** 26-bit components only in
-    synth200; 32-bit components only in synth300. Record the target and the
-    component's architecture in the provenance table before integrating it.
-22. **Keep third-party data out of the MIT grant.** Real ROMs, the ROOL
-    Pi/Broadcom image and disc images are runtime data under their own terms,
-    not MIT. Never embed their bytes in `*.synthetic`.
-23. **The build guards are part of the contract.** `mksynthrom` now fails on
-    non-encodable immediates, 12-bit load/store overflow, misaligned or
-    out-of-26-bit branches, overlapping fixed ROM/RAM ranges, handlers outside
-    the ROM window, and module command offsets below `0x100C0`. A guard
-    failure means the generated layout is wrong; fix the code or the range
-    table, never silence the guard.
-
+20. **Regenerate and commit `rom/synthrom200.sha256` with every generator
+    change**; `make verify-rom` and CI fail otherwise.
+21. **Run `make check` before committing.** Commit only validated
+    checkpoints.
+22. **Keep third-party data out of the image.** Real ROMs and disc images are
+    runtime data under their own terms and are never embedded or committed.

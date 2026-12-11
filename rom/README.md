@@ -1,23 +1,21 @@
 # Synthetic ROM source
 
-This directory will hold the clean-room source of the synthetic RISC OS
+This directory holds the clean-room source of the synthetic RISC OS
 2.00-compatible boot ROM. Nothing Acorn-derived may be committed here (see
 the top-level [NOTICE](../NOTICE)).
 
-Conventions:
+- `mksynthrom.c` hand-encodes the 512 KB boot image. Build it and generate
+  the image with `make -C rom` (or `make` from the top level). It refuses to
+  build on non-encodable immediates, out-of-range offsets or branches,
+  overlapping fixed ROM/RAM ranges and ARM2-illegal `MUL` forms.
+- `asm.h` provides labels and deferred fixups (branches and PC-relative
+  literals); `asm_test.c` unit-tests it (`make -C rom test`).
+- `synthrom200.sha256` is the expected digest of the generated image;
+  `verify.sh` checks it.
 
-- Source is written from public documentation only (RISC OS PRMs, ARM ARM,
-  Acorn MEMC/VIDC/IOC/WD1772/PCF8583 documentation).
-- `mksynthrom.c` (ported from SOPHIE) hand-encodes the boot image; build it and
-  generate the image with `make -C rom` (or `make rom` from the top level).
-- The built image is placed at `roms/synthrom200` at the repository root
-  (`roms/` is gitignored - runtime data, never committed) and is booted with:
+The image is written to `roms/synthrom200` at the repository root (`roms/`
+is gitignored: runtime data, never committed). Test it on Arculator with
+`make arculator` (see [../scripts/arculator-test.sh](../scripts/arculator-test.sh)).
 
-  ```sh
-  emu/tools/romboot roms/synthrom200 150000000
-  emu/tools/sophie  roms/synthrom200 100 --ppm /tmp/frame.ppm
-  ```
-
-- Boot acceptance criteria are defined in the top-level
-  [README](../README.md#acceptance-criteria-boot) and the behavioural reference
-  is [docs/rom200-boot-analysis.md](../docs/rom200-boot-analysis.md).
+Source is written from public documentation only: RISC OS PRMs, ARM ARM,
+Acorn MEMC/VIDC/IOC/WD1772/PCF8583 documentation.

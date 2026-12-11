@@ -1,23 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
-# Provenance: synthrom200 original (vendored from SOPHIE, telperion2025/SOPHIE); see NOTICE.
-# SOPHIE - top-level Makefile.
-# Host build (spec section 10): plain make, C11, no heavier build system.
+# Provenance: synthrom200 original; see NOTICE.
+# synthrom200 - top-level Makefile.
 #
-#   make          build the emulator library, tests and benchmark
-#   make test     build and run the full test suite
-#   make bench    run the C benchmark (and the JS reference bench if node exists)
+#   make            build rom/mksynthrom and generate roms/synthrom200
+#   make rom-test   unit tests for the encoders and the assembler layer
+#   make verify-rom check roms/synthrom200 against rom/synthrom200.sha256
+#   make arculator  boot and keyboard test on Arculator (1, 2 and 4 MB A3000)
+#   make check      rom-test + verify-rom + arculator
 #   make clean
 
 CC      ?= cc
 CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
-SUBDIRS  = emu
 
-.PHONY: all test bench rom rom-test acceptance verify-rom check rcf oracle host-x11 clean $(SUBDIRS)
+.PHONY: all rom rom-test verify-rom arculator check clean
 
-all: $(SUBDIRS)
-
-$(SUBDIRS):
-	$(MAKE) -C $@ CC="$(CC)" CFLAGS="$(CFLAGS)"
+all: rom
 
 rom:
 	$(MAKE) -C rom CC="$(CC)" CFLAGS="$(CFLAGS)"
@@ -25,37 +22,16 @@ rom:
 rom-test:
 	$(MAKE) -C rom CC="$(CC)" CFLAGS="$(CFLAGS)" test
 
-acceptance: rom
-	sh rom/acceptance.sh
-
 verify-rom: rom
 	sh rom/verify.sh
 
+arculator: rom
+	sh scripts/arculator-test.sh
+
 check:
-	$(MAKE) all
-	$(MAKE) test
 	$(MAKE) rom-test
-	$(MAKE) acceptance
 	$(MAKE) verify-rom
-
-# RCF acceptance driver (R200-I07): deterministic checks + Arculator probe.
-rcf:
-	sh scripts/rcf-acceptance.sh
-
-# Behavioural comparison against a local real-ROM oracle (R200-I05).
-# Needs a ROM at specroms-devuseonly/ROM200 (or ORACLE=path); not part of check.
-oracle:
-	sh scripts/oracle-check.sh
-
-test:
-	$(MAKE) -C emu CC="$(CC)" CFLAGS="$(CFLAGS)" test
-
-bench:
-	$(MAKE) -C emu CC="$(CC)" CFLAGS="$(CFLAGS)" bench
-
-host-x11:
-	$(MAKE) -C emu CC="$(CC)" CFLAGS="$(CFLAGS)" host-x11
+	$(MAKE) arculator
 
 clean:
-	$(MAKE) -C emu clean
 	$(MAKE) -C rom clean

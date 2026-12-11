@@ -1,29 +1,30 @@
 synthrom200
-Copyright 2025-2026 the SOPHIE/synthrom200 authors.
+Copyright 2025-2026 the synthrom200 authors.
 
 Licensed under the Apache License, Version 2.0 (see LICENSE).
 
 This repository contains only original, Apache-2.0-licensed code:
 
-- The emulator tier under emu/ is vendored from the SOPHIE project
-  (telperion2025/SOPHIE, Apache-2.0) and is written clean from primary
-  specifications (ARM ARM, Acorn MEMC/VIDC/IOC documentation, ROOL's
-  Apache-2.0 sources and the RISC OS PRMs).
-- The synthetic ROM under rom/ is a clean-room work derived from public
-  documentation only.
+- The synthetic ROM generator under rom/ is a clean-room work derived from
+  public documentation only.
+- The test tooling under scripts/ is original. scripts/arculator-test.sh
+  downloads Arculator (GPL v2) at test time, applies a small trace hook to
+  that local copy and builds it; Arculator itself is not part of this
+  repository or of the generated ROM.
 
 Clean-room boundary (strict):
 
 - NO Acorn RISC OS 2.00 (or any other Acorn/ROOL) ROM code, ROM dumps, or
   images are included in, or may be added to, this repository. Their
   redistribution rights are unconfirmed.
-- No code or pseudocode is derived from GPL'd reference emulators (RPCEmu,
-  RPCEmu Extended) or the closed-source Arculator; they are studied as
-  behaviour reference and credited only:
+- No code or pseudocode is derived from GPL'd emulators (Arculator, RPCEmu,
+  RPCEmu Extended); they are used as behaviour references and test
+  platforms and credited only:
+  - Arculator (GPL v2) - https://github.com/sarah-walker-pcem/arculator
+    (the reference emulator for this ROM)
   - RPCEmu (GPL v2) - https://www.marutan.net/rpcemu/index.php
   - RPCEmu Extended - https://github.com/andrewtimmins/rpcemu-extended
-  - Arculator (freeware, closed source) - Archimedes-era behaviour reference
-- ROOL RISC OS sources (Apache-2.0) and the RISC OS 5 PRMs are behavioural
+- ROOL RISC OS sources (Apache-2.0) and the RISC OS PRMs are behavioural
   references.
 - MAME's Acorn device drivers are used for register-layout facts only.
 - ARM Architecture Reference Manual - the authoritative ISA specification.
