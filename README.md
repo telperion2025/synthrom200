@@ -48,9 +48,10 @@ NOTICE        licensing and clean-room boundaries
 ## Build and test
 
 Requirements: a C11 compiler and `make`. The Arculator test also needs
-`git`, autotools, SDL2, wxWidgets 3.2, zlib, Xvfb, xdotool and ImageMagick
+`git`, autotools, SDL2, wxWidgets 3.2, zlib, Xvfb, xdotool, ImageMagick and
+Python 3 with PIL
 (on Debian/Ubuntu: `build-essential autoconf automake libtool libsdl2-dev
-libwxgtk3.2-dev zlib1g-dev xvfb xdotool imagemagick`).
+libwxgtk3.2-dev zlib1g-dev xvfb xdotool imagemagick python3-pil`).
 
 ```sh
 make             # build rom/mksynthrom and generate roms/synthrom200

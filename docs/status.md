@@ -20,6 +20,8 @@ make check      # generator unit tests + ROM hash + Arculator boot/keyboard test
 commit with a trace hook, boots the ROM headless and checks, per machine:
 
 - the screen is not blank (screenshots in `arculator-out/`);
+- the displayed picture matches screen memory line for line (nothing
+  overlays the text);
 - the 142 self-test marker words written during boot match
   `scripts/arculator-markers.expected` (0x1a4, a timer count, is not
   compared; 0x194, an installed handler address, must be non-zero);
@@ -72,6 +74,8 @@ behaviour no real Archimedes has:
 - 18 ARM2-illegal `MUL Rd,Rd,Rs` instructions (now rejected by the
   generator);
 - MEMC Vinit was never set (the display showed low RAM);
+- the VIDC hardware cursor spanned the whole display with black colours,
+  knocking pixels out of the text; it is now zero height (off);
 - glyphs were drawn mirrored; most of the font was missing;
 - fixed 32 KB MEMC pages scrambled RAM on 1 MB and 2 MB machines;
 - the keyboard was never initialised; half the keys could not be stored in

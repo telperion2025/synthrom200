@@ -5,6 +5,7 @@
 # Run from the synthrom200 repository root:   sh scripts/arculator-test.sh [seconds]
 # Needs (Debian/Ubuntu): git build-essential autoconf automake libtool
 #   libsdl2-dev libwxgtk3.2-dev zlib1g-dev xvfb xdotool imagemagick python3
+#   python3-pil
 #
 # What it does:
 #   1. builds roms/synthrom200 (make rom);
@@ -20,7 +21,9 @@
 #      scripts/arculator-markers.expected.  Marker 0x1a4 (a timer count) is
 #      not compared; marker 0x194 (an installed handler address, which moves
 #      as code grows) only has to be non-zero.
-#   4. types HEAP (Shift held) + Return: the line buffer must hold "HEAP" and
+#   4. checks that the displayed picture matches screen memory (physical
+#      0x40000, 640x256 1bpp) line for line, so nothing overlays the text;
+#   5. types HEAP (Shift held) + Return: the line buffer must hold "HEAP" and
 #      the error number must be 6 (Unknown command); then types help +
 #      Return: *HELP must list its 4 command names.
 # Exit status is non-zero if any marker differs, the screen is blank, or a
@@ -38,7 +41,7 @@ mkdir -p "$out"
 
 make -s rom
 
-HOOK_VERSION=3
+HOOK_VERSION=4
 if [ ! -x "$arc/arculator" ] || [ "$(cat "$arc/.synthrom200-hook" 2>/dev/null)" != "$HOOK_VERSION" ]; then
     rm -rf "$arc"
     git clone -q https://github.com/sarah-walker-pcem/arculator "$arc"
@@ -56,6 +59,8 @@ hook = '''	frameco++;
 			for (o = 0x100; o < 0x200; o += 4) fprintf(stderr, "marker[%02x]=%08x\\n", o, ram[o >> 2]);
 			for (o = 0x540; o < 0x680; o += 4) fprintf(stderr, "marker[%03x]=%08x\\n", o, ram[o >> 2]);
 			fprintf(stderr, "state: help=%x errno=%x\\n", ram[0x83A8 >> 2], ram[0x9A00 >> 2]);
+			if (getenv("ARC_SCRDUMP")) { FILE *sf = fopen(getenv("ARC_SCRDUMP"), "wb");
+				if (sf) { fwrite((const uint8_t *)ram + 0x40000, 1, 0x5000, sf); fclose(sf); } }
 			fprintf(stderr, "linebuf:");
 			for (o = 0; o < 16; o++) fprintf(stderr, " %02x", ((const uint8_t *)ram)[0xC000 + o]);
 			fprintf(stderr, "\\n");
@@ -97,7 +102,7 @@ fail=0
 for m in 1024 2048 4096; do
     cfg=synth200_${m}k
     log=$out/$cfg.log
-    export DISPLAY=:97 SDL_AUDIODRIVER=dummy ARC_TRACE=1
+    export DISPLAY=:97 SDL_AUDIODRIVER=dummy ARC_TRACE=1 ARC_SCRDUMP="$out/$cfg.screen"
     Xvfb :97 -screen 0 1024x768x24 >/dev/null 2>&1 & X=$!
     sleep 1
     (cd "$arc" && exec ./arculator "$cfg") 2>"$log" >/dev/null & A=$!
@@ -132,6 +137,17 @@ for m in 1024 2048 4096; do
     grep '^trace' "$log" | tail -3 | sed 's/^/   /'
     echo "   markers differing from expected: $ndiff / $(wc -l < scripts/arculator-markers.expected)"
     echo "   lit pixels in window: $nonblack (mean $mean)"
+    # Display vs screen memory (both 1bpp; the window is line-doubled).
+    disp=$(python3 - "$out/$cfg-typed.png" "$out/$cfg.screen" <<'PY'
+import sys
+from PIL import Image
+im = Image.open(sys.argv[1]).convert('L'); ram = open(sys.argv[2], 'rb').read()
+bad = [y for y in range(256) if any((im.getpixel((x, 2 * y)) > 128) != bool(ram[y * 80 + x // 8] >> (x % 8) & 1) for x in range(640))]
+print(len(bad))
+PY
+)
+    echo "   display lines differing from screen memory: $disp (expect 0)"
+    [ "$disp" = "0" ] || fail=1
     echo "   typed HEAP: line buffer $typed (expect 48 45 41 50 00), error $heap_err (expect 6)"
     echo "   typed help: $help_n names listed (expect 4)"
     [ "$typed" = "48 45 41 50 00" ] || fail=1

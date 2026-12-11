@@ -164,7 +164,9 @@ static const uint32_t r300_vidc_table[] = {
     0xB0498000u,                 /* VDER */
     0xB44E0000u,                 /* VBER */
     0xB8098000u,                 /* VCSR */
-    0xBC498000u,                 /* VCER */
+    0xBC098000u,                 /* VCER = VCSR: hardware cursor off (zero
+                                  * height); a visible cursor overlays the
+                                  * text with whatever Cinit points at */
     0xC0000100u,                 /* sound frequency latch */
     0xE00000B2u,                 /* control: 16 MHz, 1bpp */
     0xFFFFFFFFu                  /* end marker */
@@ -738,7 +740,7 @@ static const uint32_t r2_vidc_pool[] = {
     0xa04e0000u, 0xa4024000u, 0xa8050000u, 0xb44e0000u,
     0xc0000100u, 0xe00000b2u, 0x8c208000u, 0x90708000u,
     0x98258000u, 0x9c400000u, 0xac098000u, 0xb0498000u,
-    0xb8098000u, 0xbc498000u,
+    0xb8098000u, 0xbc098000u,   /* VCER = VCSR: hardware cursor off */
     0xffffffffu  /* terminator */
 };
 
