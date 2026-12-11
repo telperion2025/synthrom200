@@ -421,7 +421,14 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
 #define R2_CODE_OFF     0xd4dcu
 #define R2_VIDC_BASE    0x03400000u
 #define R2_IOC_BASE     0x03200000u
-#define R2_MEMC_CTRL    0x036e150cu       /* OS mode + video DMA enabled */
+#define R2_MEMC_CTRL    0x036e150cu       /* OS mode + video DMA enabled, 32K pages */
+/* MEMC page size must be RAM/128 (8K for 1 MB, 16K for 2 MB, 32K for 4 MB):
+ * it also sets the DRAM address multiplexing, so a wrong size scrambles
+ * physical addresses.  Boot probes RAM with 8K pages (linear on every size)
+ * and then selects the size from the probe; later writes OR the page-size
+ * code (bits 2-3) into R2_MEMC_CTRL_NOPS. */
+#define R2_MEMC_CTRL_NOPS  (R2_MEMC_CTRL & ~0xCu)
+#define R2_MEMC_CTRL_PROBE (R2_MEMC_CTRL_NOPS | (1u << 2))
 #define R2_TIMER_LATCH  0x4e20u           /* 20 ms (20000 decimal) */
 #define R2_VIDEO_TABLE_OFF 0x70000u       /* 640x256 1bpp VIDC table */
 #define R2_FILL_TABLE_OFF  0x70080u       /* repeating pixel pattern */
@@ -668,6 +675,36 @@ static uint32_t r2_cam_word(uint32_t L, uint32_t P)
           | (((P >> 5) & 1u) << 2) | (((P >> 6) & 1u) << 1)
           | (((P >> 7) & 1u) << 7) | (((P >> 8) & 1u) << 12)) & 0xffffffffu;
 }
+
+/* MEMC1a CAM words for 8K (code 1) and 16K (code 2) pages, following the
+ * MEMC address-bus layout (as decoded by Arculator, the reference emulator):
+ *   8K:  P[5:0]=A[6:1], P[6]=A[0], L[9:0]=A[22:13], L[11:10]=A[11:10]
+ *   16K: P[4:0]=A[6:2], P[6:5]=A[1:0], L[8:0]=A[22:14], L[10:9]=A[11:10]
+ * PPL (A[9:8]) is 0.  Code 3 (32K) uses r2_cam_word above. */
+static uint32_t r2_cam_word_ps(int code, uint32_t L, uint32_t P)
+{
+    if (code == 3)
+        return r2_cam_word(L, P);
+    if (P > 0x7Fu)
+        enc_fail("CAM physical page", P, 0x7Fu);
+    if (code == 1)
+        return ((L & 0x3FFu) << 13) | (((L >> 10) & 3u) << 10)
+             | ((P & 0x3Fu) << 1) | ((P >> 6) & 1u);
+    if (code == 2)
+        return ((L & 0x1FFu) << 14) | (((L >> 9) & 3u) << 10)
+             | ((P & 0x1Fu) << 2) | ((P >> 5) & 3u);
+    enc_fail("CAM page-size code", (uint64_t)code, 3);
+    return 0;
+}
+
+static uint32_t A_LSR_REG(int rd, int rm, int rs)
+{ return 0xE1A00030u | ((uint32_t)rd << 12) | ((uint32_t)rs << 8) | (uint32_t)rm; }
+static uint32_t A_ORR_REG_LSL(int rd, int rn, int rm, int n)
+{ return 0xE1800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | ((uint32_t)(n & 31) << 7) | (uint32_t)rm; }
+static uint32_t A_ADD_REG_LSL(int rd, int rn, int rm, int n)
+{ return 0xE0800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | ((uint32_t)(n & 31) << 7) | (uint32_t)rm; }
+static uint32_t A_ADDHI_IMM(int rd, int rn, uint32_t imm)
+{ return 0x82800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | A_IMM12(imm); }
 
 static void check_rom_handler(const char *name, uint32_t h)
 {
@@ -1327,7 +1364,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_B(pc, stage1_pc); pc += 4;
 
     /* Literal pool for Stage 0. */
-    uint32_t lit_memc  = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4; *c++ = R2_MEMC_CTRL; pc += 4;
+    uint32_t lit_memc  = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4; *c++ = R2_MEMC_CTRL_PROBE; pc += 4;
     uint32_t lit_timer = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4; *c++ = R2_TIMER_LATCH; pc += 4;
 
     /* Patch PC-relative loads now that literal addresses are known. */
@@ -1380,13 +1417,28 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t probe_done = ra_label(&ra, "probe_done", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_sym(&ra, "probe_done_br", "probe_done");
 
-    /* Program CAM words for detected_size / 32K pages, minus the one physical
-     * page we deliberately leave unused (physical page 0 keeps the ROM window
-     * decoded in emulators that model it). */
-    *c++ = A_MOV_REG(5, 4); pc += 4;                /* r5 = detected size */
-    *c++ = A_LSR_IMM(5, 5, 15); pc += 4;            /* r5 = physical pages */
-    *c++ = A_SUBS_IMM(5, 5, 1); pc += 4;            /* r5 = usable logical pages */
-    ra_add_lit(&ra, "cam_ptr_lit", 6, 15, rom, &c, &pc); /* literal: CAM table */
+    /* Select the MEMC page size from the detected RAM: code 1 (8K) up to
+     * 1 MB, 2 (16K) for 2 MB, 3 (32K) for 4 MB and above. */
+    *c++ = A_MOV_IMM(10, 1); pc += 4;               /* r10 = page-size code */
+    *c++ = A_CMP_IMM(4, 0x100000); pc += 4;
+    *c++ = A_ADDHI_IMM(10, 10, 1); pc += 4;
+    *c++ = A_CMP_IMM(4, 0x200000); pc += 4;
+    *c++ = A_ADDHI_IMM(10, 10, 1); pc += 4;
+    ra_ldr(&ra, "s1_memc_nops", 11, 15, rom, &c, &pc);
+    *c++ = A_ORR_REG_LSL(11, 11, 10, 2); pc += 4;   /* control word */
+    *c++ = A_STR(11, 11, 0); pc += 4;               /* MEMC control */
+
+    /* Program CAM words for detected_size / page_size pages, minus the 32K of
+     * physical RAM deliberately left unused at the bottom, so logical L
+     * maps to physical L + 0x8000 whatever the page size. */
+    *c++ = A_ADD_IMM(9, 10, 12); pc += 4;           /* r9 = log2(page size) */
+    *c++ = A_LSR_REG(5, 4, 9); pc += 4;             /* r5 = physical pages */
+    *c++ = A_MOV_IMM(9, 8); pc += 4;
+    *c++ = A_LSR_REG(9, 9, 10); pc += 4;            /* r9 = pages in 32K */
+    *c++ = A_SUB_REG(5, 5, 9); pc += 4;             /* r5 = usable logical pages */
+    ra_add_lit(&ra, "cam_ptr_lit", 6, 15, rom, &c, &pc); /* literal: CAM tables */
+    *c++ = A_SUB_IMM(9, 10, 1); pc += 4;
+    *c++ = A_ADD_REG_LSL(6, 6, 9, 10); pc += 4;     /* table for this page size */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20); pc += 4;            /* r7 = ROM/CAM window */
     *c++ = A_CMP_IMM(5, 0); pc += 4;
@@ -1432,9 +1484,18 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     for (unsigned i = 0; i < sizeof r2_sizes / sizeof r2_sizes[0]; i++) {
         *c++ = r2_sizes[i]; pc += 4;
     }
+    uint32_t s1_nops_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = R2_MEMC_CTRL_NOPS; pc += 4;
+    ra_patch_val(&ra, "s1_memc_nops", s1_nops_pc);
+    /* Three 256-entry CAM tables (1 KiB apart) for page-size codes 1, 2, 3.
+     * Logical page p maps to physical page p + (32K / page size). */
     uint32_t cam_table_pc = ra_label(&ra, "cam_table_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
-    for (uint32_t p = 0; p < 256; p++) {
-        *c++ = r2_cam_word(p, p + 1); pc += 4;
+    for (int code = 1; code <= 3; code++) {
+        uint32_t skip = 8u >> code, maxp = (code == 3) ? 256u : 128u;
+        for (uint32_t p = 0; p < 256; p++) {
+            *c++ = (p + skip < maxp) ? r2_cam_word_ps(code, p, p + skip) : 0xffffffffu;
+            pc += 4;
+        }
     }
     *c++ = 0xffffffffu; pc += 4;
 
@@ -1532,7 +1593,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* MEMC control: keep the boot ROM window mapped while we set up pointers.
      * We deliberately leave OS mode enabled here; disabling it would unmap
      * 0x03800000 and break instruction fetch in some emulators. */
+    *c++ = A_MOV_IMM(1, 0); pc += 4;
+    *c++ = A_LDR(1, 1, 0x20); pc += 4;                /* r1 = detected RAM size */
+    *c++ = A_MOV_IMM(2, 1); pc += 4;                  /* r2 = page-size code */
+    *c++ = A_CMP_IMM(1, 0x100000); pc += 4;
+    *c++ = A_ADDHI_IMM(2, 2, 1); pc += 4;
+    *c++ = A_CMP_IMM(1, 0x200000); pc += 4;
+    *c++ = A_ADDHI_IMM(2, 2, 1); pc += 4;
     ra_ldr(&ra, "s3_memc_lit", 0, 15, rom, &c, &pc);
+    *c++ = A_ORR_REG_LSL(0, 0, 2, 2); pc += 4;
     *c++ = A_STR(0, 0, 0); pc += 4;
 
     /* Zero the physical low-RAM header via physical address 0x02000000. */
@@ -1569,7 +1638,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* Literal pool for Stage 3. */
     uint32_t s3_lit_memc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = R2_MEMC_CTRL; pc += 4;  /* keep ROM window mapped (OS mode set) */
+    *c++ = R2_MEMC_CTRL_NOPS; pc += 4;  /* OS mode set; page size ORed in */
     uint32_t s3_lit_timer = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = R2_TIMER_LATCH; pc += 4;
     ra_patch_val(&ra, "s3_memc_lit", s3_lit_memc);

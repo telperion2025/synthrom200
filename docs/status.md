@@ -18,7 +18,7 @@ Green output today:
 | `make -C rom test` (`asm_test`) | all passed |
 | `sh rom/acceptance.sh` | 103 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `d9b3fee5a7ec2b0bf82d3b5616c20041f746a225aa68b7d0eae625d27d28c1f3` |
+| generated ROM sha256 | `db8c72319770745fa320ee7294fbf63700d91718c528b1b1ae0af12083a6f49f` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -27,17 +27,21 @@ host 11, fdc 33, edge 31, cmos 14.
 
 Arculator is the reference for the synthetic ROM. `sh scripts/arculator-test.sh`
 builds Arculator (pinned commit) with a small trace hook, boots the ROM headless
-as a 1 MB and a 4 MB A3000, captures the screen and compares the RAM markers
+as a 1 MB, 2 MB and 4 MB A3000, captures the screen and compares the RAM markers
 with `scripts/arculator-markers.expected`.
 
-Status (2026-12-11):
+Status (2026-12-11): **boots on 1 MB, 2 MB and 4 MB A3000s.** Banner
+`ROM200 M3` and `*` prompt on screen, no aborts, all compared markers as
+expected. Keyboard input on Arculator is not yet verified (keys sent with
+xdotool to the headless window were not echoed; cause not yet isolated).
 
-- **4 MB A3000: boots.** Banner `ROM200 M3` and `*` prompt on screen, no
-  aborts, all 143 compared markers as expected.
-- **1 MB A3000: fails (black screen).** The ROM always programs 32 KB MEMC
-  pages, but MEMC page size must be RAM/128 (8 KB on 1 MB). Arculator models
-  the resulting DRAM address scrambling. Needs RAM sizing at boot and a
-  page-size-aware memory map.
+MEMC page size now follows RAM size (RAM/128: 8K for 1 MB, 16K for 2 MB,
+32K for 4 MB and up). Boot probes RAM with 8K pages, which address DRAM
+linearly on every size, then programs the control register and the CAM from
+one of three ROM tables. Logical L still maps to physical L + 0x8000 on every
+size, so the rest of the memory map is unchanged. Stage 3 recomputes the
+control word from the detected size at logical 0x20. 512 KB machines (4K
+pages) are not supported: Arculator does not decode 4K CAM writes.
 
 Fixed for Arculator in this change:
 

@@ -12,10 +12,11 @@
 #      (ARC_TRACE=1: log PC/mode every emulated second and dump the same
 #      physical RAM marker words that emu/tools/romboot --markers prints),
 #      and builds it;
-#   3. boots the ROM as a 1 MB and a 4 MB A3000 under Xvfb, captures the
+#   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
-#      scripts/arculator-markers.expected (marker 0x1a4 is a timer count and
-#      is not compared).
+#      scripts/arculator-markers.expected.  Marker 0x1a4 (a timer count) is
+#      not compared; marker 0x194 (an installed handler address, which moves
+#      as code grows) only has to be non-zero.
 # Exit status is non-zero if any marker differs or the screen is blank.
 # Arculator is the reference for this ROM; SOPHIE is not used here.
 # The pixel check only catches a blank screen; look at the PNGs as well.
@@ -66,7 +67,7 @@ fi
 
 rm -f "$arc"/roms/riscos200/*[!t]   # keep roms.txt, drop old images
 cp roms/synthrom200 "$arc/roms/riscos200/synthrom200"
-for m in 1024 4096; do
+for m in 1024 2048 4096; do
     cat > "$arc/configs/synth200_${m}k.cfg" <<EOF
 machine = a3000
 cpu_type = 0
@@ -81,7 +82,7 @@ EOF
 done
 
 fail=0
-for m in 1024 4096; do
+for m in 1024 2048 4096; do
     cfg=synth200_${m}k
     log=$out/$cfg.log
     export DISPLAY=:97 SDL_AUDIODRIVER=dummy ARC_TRACE=1
@@ -94,8 +95,9 @@ for m in 1024 4096; do
     kill -9 $A; kill $X; wait 2>/dev/null || true
 
     last=$(grep -c '^trace' "$log")
-    awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" | grep -v '^marker\[1a4\]' > "$out/$cfg.markers"
+    awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" | grep -Ev '^marker\[(1a4|194)\]' > "$out/$cfg.markers"
     ndiff=$(diff scripts/arculator-markers.expected "$out/$cfg.markers" | grep -c '^<' || true)
+    awk -v n="$last" '/^trace/{c++} c==n && /^marker\[194\]=/' "$log" | grep -q '=00000000' && ndiff=$((ndiff+1))
     mean=$(convert "$out/$cfg.png" -format '%[fx:mean]' info:)
     nonblack=$(convert "$out/$cfg.png" -threshold 1% -format '%[fx:mean*w*h]' info:)
 
