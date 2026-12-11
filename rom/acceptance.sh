@@ -72,14 +72,10 @@ EOF
 )
 check "supervisor prompt on second line" test "$prompt" -ge 2
 
-# Keyboard echo: typing a char at the prompt must change the frame.
-outkeys=$(./emu/tools/sophie "$rom" 1500 --ppm "$tmpdir/keys.ppm" --keys 'a\n' --keys-at 800)
-nb_keys=$(printf '%s\n' "$outkeys" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
-# Same boot, same frame, only difference is the typed 'a' (robust echo test:
-# the old '*help' comparison was sensitive to unrelated screen content).
-outbase=$(./emu/tools/sophie "$rom" 1500 --ppm "$tmpdir/base.ppm")
-nbase=$(printf '%s\n' "$outbase" | sed -n 's/.*nonblack=\([0-9]*\).*/\1/p')
-check "keyboard echo changes screen" test -n "$nb_keys" -a -n "$nbase" -a "$nb_keys" -gt "$nbase"
+# Keyboard echo is tested on Arculator (scripts/arculator-test.sh): the ROM
+# now speaks the real Archimedes keyboard protocol (reset handshake, two-byte
+# key data with BACK/SACK), which SOPHIE's single-byte key injection does not
+# model.
 
 # Backlog probes B04/B05/C03 (RAM markers written by the boot probe block):
 #   marker[100]=00000101 escape set/read/clear, [104]=000004d2 ReadUnsigned

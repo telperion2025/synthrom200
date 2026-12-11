@@ -12,12 +12,17 @@
 #      (ARC_TRACE=1: log PC/mode every emulated second and dump the same
 #      physical RAM marker words that emu/tools/romboot --markers prints),
 #      and builds it;
+#      The hook also dumps the prompt's line buffer (logical 0x4000,
+#      physical 0xC000).
 #   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
 #      scripts/arculator-markers.expected.  Marker 0x1a4 (a timer count) is
 #      not compared; marker 0x194 (an installed handler address, which moves
 #      as code grows) only has to be non-zero.
-# Exit status is non-zero if any marker differs or the screen is blank.
+#   4. types HEAP (Shift held) and Return, and checks that the ROM's line
+#      buffer holds "HEAP\r" (keyboard reset handshake + key protocol).
+# Exit status is non-zero if any marker differs, the screen is blank or the
+# typed line does not arrive.
 # Arculator is the reference for this ROM; SOPHIE is not used here.
 # The pixel check only catches a blank screen; look at the PNGs as well.
 # Note: the hook prints Arculator's internal PC, which is the real address + 4.
@@ -32,7 +37,8 @@ mkdir -p "$out"
 
 make -s rom
 
-if [ ! -x "$arc/arculator" ]; then
+HOOK_VERSION=2
+if [ ! -x "$arc/arculator" ] || [ "$(cat "$arc/.synthrom200-hook" 2>/dev/null)" != "$HOOK_VERSION" ]; then
     rm -rf "$arc"
     git clone -q https://github.com/sarah-walker-pcem/arculator "$arc"
     git -C "$arc" checkout -q "$ARC_COMMIT"
@@ -48,6 +54,9 @@ hook = '''	frameco++;
 			fprintf(stderr, "trace t=%ds pc=%08x mode=%d\\n", tr_n / 100, armregs[15] & 0x3fffffc, armregs[15] & 3);
 			for (o = 0x100; o < 0x200; o += 4) fprintf(stderr, "marker[%02x]=%08x\\n", o, ram[o >> 2]);
 			for (o = 0x540; o < 0x680; o += 4) fprintf(stderr, "marker[%03x]=%08x\\n", o, ram[o >> 2]);
+			fprintf(stderr, "linebuf:");
+			for (o = 0; o < 16; o++) fprintf(stderr, " %02x", ((const uint8_t *)ram)[0xC000 + o]);
+			fprintf(stderr, "\\n");
 			fflush(stderr);
 		}
 	}
@@ -61,7 +70,8 @@ EOF
     (cd "$arc" && autoreconf -fi >/dev/null 2>&1 &&
      ./configure --enable-release-build --disable-podules \
          CFLAGS='-O2 -DSO_EXT=\".so\"' >"$out/arculator-build.log" 2>&1 &&
-     make -j"$(nproc)" >>"$out/arculator-build.log" 2>&1) ||
+     make -j"$(nproc)" >>"$out/arculator-build.log" 2>&1 &&
+     echo "$HOOK_VERSION" > .synthrom200-hook) ||
         { echo "Arculator build failed; see $out/arculator-build.log"; exit 2; }
 fi
 
@@ -92,9 +102,19 @@ for m in 1024 2048 4096; do
     sleep "$secs"
     w=$(xdotool search --name 'Arculator v2' | head -1)
     import -window "$w" "$out/$cfg.png"
+    sleep 1
+    last=$(grep -c '^trace' "$log")   # markers are taken before typing
+    # Arculator polls host keys every 10 ms: hold each key long enough.
+    tap() { xdotool keydown "$1"; sleep 0.1; xdotool keyup "$1"; sleep 0.1; }
+    xdotool windowfocus --sync "$w"
+    xdotool keydown Shift_L; sleep 0.3
+    for k in h e a p; do tap $k; done
+    xdotool keyup Shift_L; sleep 0.3
+    tap Return; sleep 2
+    import -window "$w" "$out/$cfg-typed.png"
     kill -9 $A; kill $X; wait 2>/dev/null || true
 
-    last=$(grep -c '^trace' "$log")
+    typed=$(grep '^linebuf:' "$log" | tail -1 | cut -d' ' -f2-6)
     awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" | grep -Ev '^marker\[(1a4|194)\]' > "$out/$cfg.markers"
     ndiff=$(diff scripts/arculator-markers.expected "$out/$cfg.markers" | grep -c '^<' || true)
     awk -v n="$last" '/^trace/{c++} c==n && /^marker\[194\]=/' "$log" | grep -q '=00000000' && ndiff=$((ndiff+1))
@@ -105,6 +125,8 @@ for m in 1024 2048 4096; do
     grep '^trace' "$log" | tail -3 | sed 's/^/   /'
     echo "   markers differing from expected: $ndiff / $(wc -l < scripts/arculator-markers.expected)"
     echo "   lit pixels in window: $nonblack (mean $mean)"
+    echo "   typed line buffer: $typed (expect 48 45 41 50 0d = HEAP<CR>)"
+    [ "$typed" = "48 45 41 50 0d" ] || fail=1
     [ "$ndiff" -eq 0 ] || fail=1
     [ "${nonblack%.*}" -gt 50 ] || fail=1
 done

@@ -16,9 +16,9 @@ Green output today:
 | --- | --- |
 | `make test` (emu) | 193 assertions, 0 failed |
 | `make -C rom test` (`asm_test`) | all passed |
-| `sh rom/acceptance.sh` | 103 passed, 0 failed |
+| `sh rom/acceptance.sh` | 102 passed, 0 failed |
 | `make verify-rom` | OK |
-| generated ROM sha256 | `db8c72319770745fa320ee7294fbf63700d91718c528b1b1ae0af12083a6f49f` |
+| generated ROM sha256 | `265e26c9d265c2769e35497d337d576fa786f9c7d07c0355dfd73ff8645f7e88` |
 
 The 191 emulator assertions are: arm26 50, arm26_ext 15, mmio 9, machine 28,
 host 11, fdc 33, edge 31, cmos 14.
@@ -30,10 +30,26 @@ builds Arculator (pinned commit) with a small trace hook, boots the ROM headless
 as a 1 MB, 2 MB and 4 MB A3000, captures the screen and compares the RAM markers
 with `scripts/arculator-markers.expected`.
 
-Status (2026-12-11): **boots on 1 MB, 2 MB and 4 MB A3000s.** Banner
-`ROM200 M3` and `*` prompt on screen, no aborts, all compared markers as
-expected. Keyboard input on Arculator is not yet verified (keys sent with
-xdotool to the headless window were not echoed; cause not yet isolated).
+Status (2026-12-11): **boots on 1 MB, 2 MB and 4 MB A3000s and accepts
+keyboard input.** Banner `ROM200 M3` and `*` prompt on screen, no aborts, all
+compared markers as expected; typed text (with Shift) is echoed and Return
+passes the line to OS_CLI. The test types `HEAP` + Return and checks the
+line buffer.
+
+Keyboard: `key_scan` runs the Archimedes keyboard protocol over the KART:
+answers HRST/RAK1/RAK2 with RAK1/RAK2/SACK, acknowledges the first key byte
+with BACK and the second with SACK, and passes `row << 4 | column` (bit 7 set
+on release) to `key_feed`. The prompt sends HRST to start the handshake.
+Key codes are now the documented low-level key numbers (all < &80); the old
+codes >= &80 overlapped the shifted half of the key table, so 9, 0, L, O, P
+and most punctuation could not be typed. `key_feed` also inserted at
+`head + count` while OS_ReadC dequeued from the tail index, so only the
+first key of a line arrived; both now use the same index. The *DESKTOP
+self-test no longer leaves the prompt as "Desk> ".
+
+Known gaps at the prompt: commands typed at the prompt run but print
+nothing (even `*HELP`; dispatcher/output path not yet investigated); the
+built-in font has capitals only and no `N` or `>` glyph.
 
 MEMC page size now follows RAM size (RAM/128: 8K for 1 MB, 16K for 2 MB,
 32K for 4 MB and up). Boot probes RAM with 8K pages, which address DRAM

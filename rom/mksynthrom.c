@@ -494,62 +494,66 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
 #define R2_ERRSTR2_OFF      0x713A8u       /* *ERROR stub message */
 
 /* RISC OS low-level key numbers -> unshifted/shifted ASCII.
- * Key numbers are the documented INKEY codes (0-127); see
- * docs/reference-manual.md and the ROOL keyboard scan-code table. */
+ * Key numbers are the Archimedes keyboard's low-level key numbers
+ * (row << 4 | column, as sent by the keyboard and listed in the RISC OS PRM
+ * low-level key number table): Escape &00, A &3C, Return &47, Space &5F,
+ * Left Shift &4C, Right Shift &58, Left Ctrl &3B, Right Ctrl &61, Alt &5E,
+ * Alt Gr &60, Caps Lock &5D.  All are below &80, so bit 7 can mark release
+ * and the shifted table at +&80 never overlaps the unshifted one. */
 static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
-    { 48,' ',' '},
-    { 21,'1','!'},
-    { 38,'2','@'},
-    { 54,'3','#'},
-    { 68,'4','$'},
-    { 69,'5','%'},
-    { 85,'6','^'},
-    { 84,'7','&'},
-    { 100,'8','*'},
-    { 164,'9','('},
-    { 195,'0',')'},
-    { 180,'-','_'},
-    { 149,'=','+'},
-    { 97,',','<'},
-    { 161,'.','>'},
-    { 160,'/','?'},
-    { 192,';',':'},
-    { 162,'\'','"'},
-    { 194,'[','{'},
-    { 148,'\\','|'},
-    { 167,']','}'},
-    { 17,'`','~'},
-    { 23,'a','A'},
-    { 64,'b','B'},
-    { 49,'c','C'},
-    { 50,'d','D'},
-    { 55,'e','E'},
-    { 67,'f','F'},
-    { 66,'g','G'},
-    { 82,'h','H'},
-    { 102,'i','I'},
-    { 83,'j','J'},
-    { 98,'k','K'},
-    { 163,'l','L'},
-    { 81,'m','M'},
-    { 80,'n','N'},
-    { 166,'o','O'},
-    { 193,'p','P'},
-    { 22,'q','Q'},
-    { 70,'r','R'},
-    { 34,'s','S'},
-    { 71,'t','T'},
-    { 86,'u','U'},
-    { 65,'v','V'},
-    { 39,'w','W'},
-    { 33,'x','X'},
-    { 87,'y','Y'},
-    { 18,'z','Z'},
-    { 103,13,13},
-    { 16,27,27},
-    { 150,127,127},
-    { 132,127,127},
-    { 19,9,9},
+    { 0x5F,' ',' '},
+    { 0x11,'1','!'},
+    { 0x12,'2','@'},
+    { 0x13,'3','#'},
+    { 0x14,'4','$'},
+    { 0x15,'5','%'},
+    { 0x16,'6','^'},
+    { 0x17,'7','&'},
+    { 0x18,'8','*'},
+    { 0x19,'9','('},
+    { 0x1A,'0',')'},
+    { 0x1B,'-','_'},
+    { 0x1C,'=','+'},
+    { 0x55,',','<'},
+    { 0x56,'.','>'},
+    { 0x57,'/','?'},
+    { 0x45,';',':'},
+    { 0x46,'\'','"'},
+    { 0x31,'[','{'},
+    { 0x33,'\\','|'},
+    { 0x32,']','}'},
+    { 0x10,'`','~'},
+    { 0x3C,'a','A'},
+    { 0x52,'b','B'},
+    { 0x50,'c','C'},
+    { 0x3E,'d','D'},
+    { 0x29,'e','E'},
+    { 0x3F,'f','F'},
+    { 0x40,'g','G'},
+    { 0x41,'h','H'},
+    { 0x2E,'i','I'},
+    { 0x42,'j','J'},
+    { 0x43,'k','K'},
+    { 0x44,'l','L'},
+    { 0x54,'m','M'},
+    { 0x53,'n','N'},
+    { 0x2F,'o','O'},
+    { 0x30,'p','P'},
+    { 0x27,'q','Q'},
+    { 0x2A,'r','R'},
+    { 0x3D,'s','S'},
+    { 0x2B,'t','T'},
+    { 0x2D,'u','U'},
+    { 0x51,'v','V'},
+    { 0x28,'w','W'},
+    { 0x4F,'x','X'},
+    { 0x2C,'y','Y'},
+    { 0x4E,'z','Z'},
+    { 0x47,13,13}   /* Return */,
+    { 0x00,27,27}   /* Escape */,
+    { 0x1E,127,127} /* Backspace */,
+    { 0x34,127,127} /* Delete */,
+    { 0x26,9,9}     /* Tab */,
 };
 #define R2_KEYMAP_OFF       0x72000u
 #define R2_MODE_TABLE_OFF   0x71400u       /* 16 modes x 8 words (32 bytes) */
@@ -697,6 +701,9 @@ static uint32_t r2_cam_word_ps(int code, uint32_t L, uint32_t P)
     return 0;
 }
 
+#define COND_EQ(i) (((i) & 0x0FFFFFFFu) | 0x00000000u)
+#define COND_NE(i) (((i) & 0x0FFFFFFFu) | 0x10000000u)
+
 static uint32_t A_LSR_REG(int rd, int rm, int rs)
 { return 0xE1A00030u | ((uint32_t)rd << 12) | ((uint32_t)rs << 8) | (uint32_t)rm; }
 static uint32_t A_ORR_REG_LSL(int rd, int rn, int rm, int n)
@@ -817,6 +824,7 @@ static void check_layout(void)
         { "mount RAM",       0x1600u, 0x80u },
         { "key state",       0x1680u, 0x40u },
         { "escape state",    0x16C0u, 0x04u },
+        { "KART state",      0x16E0u, 0x02u },
         { "input probe",     0x1700u, 0x40u },
         { "variables",       0x1980u, 0x60u },
         { "error block",     0x1A00u, 0x40u },
@@ -2110,6 +2118,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(6, 6, 0xD0);   pc += 4;
     *c++ = A_LDRB(0, 6, 0);         pc += 4;
     *c++ = A_STR(0, 4, 0x50);       pc += 4;   /* marker[0x150] = desktop flag */
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_STRB(0, 6, 0);         pc += 4;   /* self-test only: leave the * prompt */
     /* G03: *SET GTest 42, then read the variable back via OS_ReadVarVal. */
     {
         static const char sc[] = "SET GTest 42";
@@ -3162,6 +3172,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(12, R2_IOC_BASE); pc += 4;
     *c++ = A_MOV_IMM(1, 0);         pc += 4;
     *c++ = A_STRB(1, 12, 0x28);     pc += 4;   /* IRQ mask B = none */
+    /* Start the keyboard reset handshake (key_scan answers the replies). */
+    *c++ = A_MOV_IMM(2, 0x16);      pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 8);      pc += 4;
+    *c++ = A_STRB(1, 2, 0xE0);      pc += 4;   /* KART phase = 0 */
+    *c++ = A_MOV_IMM(1, 0xFF);      pc += 4;
+    *c++ = A_STRB(1, 12, 4);        pc += 4;   /* send HRST */
     *c++ = A_MOV_IMM(0, '*');       pc += 4;
     *c++ = A_MOV_IMM(12, 0);        pc += 4;
     *c++ = A_SWI(0);                pc += 4;
@@ -4682,33 +4698,33 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(2, 6, 0);          pc += 4;
 
     /* Keyboard translation/buffer probe: seed with Shift+A, b, c, d. */
-    *c++ = A_MOV_IMM(0, 3); pc += 4;
+    *c++ = A_MOV_IMM(0, 0x4C); pc += 4;
     ra_branch(&ra, "i_kb_feed_0", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 65); pc += 4;
+    *c++ = A_MOV_IMM(0, 0x51); pc += 4;
     ra_branch(&ra, "i_kb_feed_1", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 193); pc += 4;
+    *c++ = A_MOV_IMM(0, 0xD1); pc += 4;
     ra_branch(&ra, "i_kb_feed_2", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 131); pc += 4;
+    *c++ = A_MOV_IMM(0, 0xCC); pc += 4;
     ra_branch(&ra, "i_kb_feed_3", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 100); pc += 4;
+    *c++ = A_MOV_IMM(0, 0x18); pc += 4;
     ra_branch(&ra, "i_kb_feed_4", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 228); pc += 4;
+    *c++ = A_MOV_IMM(0, 0x98); pc += 4;
     ra_branch(&ra, "i_kb_feed_5", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 4); pc += 4;
+    *c++ = A_MOV_IMM(0, 0x3B); pc += 4;
     ra_branch(&ra, "i_kb_feed_6", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 65); pc += 4;
+    *c++ = A_MOV_IMM(0, 0x51); pc += 4;
     ra_branch(&ra, "i_kb_feed_7", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 193); pc += 4;
+    *c++ = A_MOV_IMM(0, 0xD1); pc += 4;
     ra_branch(&ra, "i_kb_feed_8", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 132); pc += 4;
+    *c++ = A_MOV_IMM(0, 0xBB); pc += 4;
     ra_branch(&ra, "i_kb_feed_9", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 82); pc += 4;
+    *c++ = A_MOV_IMM(0, 0x41); pc += 4;
     ra_branch(&ra, "i_kb_feed_10", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 210); pc += 4;
+    *c++ = A_MOV_IMM(0, 0xC1); pc += 4;
     ra_branch(&ra, "i_kb_feed_11", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 50); pc += 4;
+    *c++ = A_MOV_IMM(0, 0x3E); pc += 4;
     ra_branch(&ra, "i_kb_feed_12", 0xEB000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 178); pc += 4;
+    *c++ = A_MOV_IMM(0, 0xBE); pc += 4;
     ra_branch(&ra, "i_kb_feed_13", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 128); pc += 4;
     *c++ = A_MOV_IMM(12, 6); pc += 4;
@@ -9978,19 +9994,19 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDRB(0, 9, 0); pc += 4;
     *c++ = A_ORR_REG(0, 0, 8); pc += 4;
     *c++ = A_STRB(0, 9, 0); pc += 4;
-    *c++ = A_CMP_IMM(2, 3); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x4C); pc += 4;
     ra_branch(&ra, "i_kf_shift_32", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 6); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x58); pc += 4;
     ra_branch(&ra, "i_kf_shift_40", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 4); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x3B); pc += 4;
     ra_branch(&ra, "i_kf_ctrl_44", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 7); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x61); pc += 4;
     ra_branch(&ra, "i_kf_ctrl_48", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 5); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x5E); pc += 4;
     ra_branch(&ra, "i_kf_alt_52", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 8); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x60); pc += 4;
     ra_branch(&ra, "i_kf_alt_56", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 112); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x00); pc += 4;
     ra_branch(&ra, "i_kf_esc", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 0x16); pc += 4;
     *c++ = A_MOV_LSL(0, 0, 8); pc += 4;
@@ -10002,7 +10018,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ORR_IMM(3, 3, 1); pc += 4;
     *c++ = A_STRB(3, 0, 0); pc += 4;
     uint32_t kf_esc_ok_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(2, 64); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x5D); pc += 4;
     ra_branch(&ra, "i_kf_caps_48", 0x0A000000u, rom, &c, &pc);
     *c++ = A_LDRB(3, 4, 12); pc += 4;
     *c++ = A_TST_IMM(3, 1); pc += 4;
@@ -10056,7 +10072,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDRB(2, 4, 8); pc += 4;
     *c++ = A_CMP_IMM(2, 32); pc += 4;
     ra_branch(&ra, "i_kf_done_148", 0xAA000000u, rom, &c, &pc);
-    *c++ = A_LDRB(3, 4, 0); pc += 4;
+    /* Insert at (read index + count) & 31.  OS_ReadC and the OS_Byte
+     * buffer calls dequeue from +4, so +4 is the read index here too. */
+    *c++ = A_LDRB(3, 4, 4); pc += 4;
     *c++ = A_ADD_REG(3, 3, 2); pc += 4;
     *c++ = A_AND_IMM(3, 3, 31); pc += 4;
     *c++ = A_ADD_IMM(5, 4, 0x10); pc += 4;
@@ -10096,17 +10114,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDRB(0, 9, 0); pc += 4;
     *c++ = A_BIC_REG(0, 0, 8); pc += 4;
     *c++ = A_STRB(0, 9, 0); pc += 4;
-    *c++ = A_CMP_IMM(2, 3); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x4C); pc += 4;
     ra_branch(&ra, "i_kf_clshift_228", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 6); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x58); pc += 4;
     ra_branch(&ra, "i_kf_clshift_236", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 4); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x3B); pc += 4;
     ra_branch(&ra, "i_kf_clctrl_244", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 7); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x61); pc += 4;
     ra_branch(&ra, "i_kf_clctrl_248", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 5); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x5E); pc += 4;
     ra_branch(&ra, "i_kf_clalt_252", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(2, 8); pc += 4;
+    *c++ = A_CMP_IMM(2, 0x60); pc += 4;
     ra_branch(&ra, "i_kf_clalt_256", 0x0A000000u, rom, &c, &pc);
     ra_branch(&ra, "i_kf_done_240", 0xEA000000u, rom, &c, &pc);
     uint32_t kf_clctrl_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -10126,20 +10144,74 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t kf_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDMIA(13, 0x47FFu); pc += 4;
     *c++ = A_MOV_REG(15, 14); pc += 4;
+    /* key_scan: poll the KART and run the Archimedes keyboard protocol.
+     *   keyboard HRST (&FF) -> reply RAK1 (&FE); RAK1 -> RAK2 (&FD);
+     *   RAK2 -> SACK (&31, enable key scanning);
+     *   key data: first byte (&C0|row down, &D0|row up) -> BACK (&3F);
+     *   second byte (&C0/&D0|column) -> key_feed(row << 4 | column,
+     *   bit 7 set on release), then SACK.
+     * State (0x16E0): +0 phase (0 = expect first byte), +1 saved row byte.
+     * Preserves r1-r3 and r12; r0 is scratch. */
     uint32_t key_scan_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STMDB(13, 0x5000u); pc += 4;
+    *c++ = A_STMDB(13, 0x500Eu); pc += 4;           /* r1-r3, r12, lr */
     *c++ = A_MOV_IMM(12, 0x32); pc += 4;
-    *c++ = A_MOV_LSL(12, 12, 20); pc += 4;
-    uint32_t ks_loop = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDRB(0, 12, 0x20); pc += 4;
-    *c++ = A_TST_IMM(0, 0x80); pc += 4;
-    ra_branch(&ra, "i_ks_done_280", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_LDRB(0, 12, 4); pc += 4;
-    ra_branch(&ra, "i_kf_entry_312", 0xEB000000u, rom, &c, &pc);
-    ra_branch(&ra, "i_ks_loop_316", 0xEA000000u, rom, &c, &pc);
-    uint32_t ks_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDMIA(13, 0x5000u); pc += 4;
+    *c++ = A_MOV_LSL(12, 12, 20); pc += 4;          /* IOC */
+    *c++ = A_MOV_IMM(3, 0x16); pc += 4;
+    *c++ = A_MOV_LSL(3, 3, 8); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xE0); pc += 4;          /* r3 = KART state */
+    uint32_t ks_loop = ra_label(&ra, "ks_loop", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_LDRB(0, 12, 0x20); pc += 4;            /* IRQ status B */
+    *c++ = A_TST_IMM(0, 0x80); pc += 4;             /* KART Rx full? */
+    ra_branch(&ra, "ks_done_br", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(0, 12, 4); pc += 4;               /* r0 = received byte */
+    *c++ = A_CMP_IMM(0, 0xFF); pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(1, 0xFE)); pc += 4;    /* HRST -> RAK1 */
+    ra_branch(&ra, "ks_send_1", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0xFE); pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(1, 0xFD)); pc += 4;    /* RAK1 -> RAK2 */
+    ra_branch(&ra, "ks_send_2", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0xFD); pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(1, 0x31)); pc += 4;    /* RAK2 -> SACK */
+    ra_branch(&ra, "ks_send_3", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_AND_IMM(1, 0, 0xE0); pc += 4;
+    *c++ = A_CMP_IMM(1, 0xC0); pc += 4;             /* key data &C0-&DF? */
+    ra_branch(&ra, "ks_ignore", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(2, 3, 0); pc += 4;
+    *c++ = A_CMP_IMM(2, 0); pc += 4;
+    ra_branch(&ra, "ks_second_br", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_STRB(0, 3, 1); pc += 4;                /* save row byte */
+    *c++ = A_MOV_IMM(2, 1); pc += 4;
+    *c++ = A_STRB(2, 3, 0); pc += 4;                /* phase = 1 */
+    *c++ = A_MOV_IMM(1, 0x3F); pc += 4;             /* BACK */
+    ra_branch(&ra, "ks_send_4", 0xEA000000u, rom, &c, &pc);
+    ra_label(&ra, "ks_second", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_MOV_IMM(2, 0); pc += 4;
+    *c++ = A_STRB(2, 3, 0); pc += 4;                /* phase = 0 */
+    *c++ = A_LDRB(2, 3, 1); pc += 4;
+    *c++ = A_AND_IMM(2, 2, 0x0F); pc += 4;
+    *c++ = A_MOV_LSL(2, 2, 4); pc += 4;             /* row << 4 */
+    *c++ = A_AND_IMM(1, 0, 0x0F); pc += 4;
+    *c++ = A_ORR_REG(2, 2, 1); pc += 4;             /* | column */
+    *c++ = A_TST_IMM(0, 0x10); pc += 4;             /* &D0 = key up */
+    *c++ = COND_NE(A_ORR_IMM(2, 2, 0x80)); pc += 4;
+    *c++ = A_MOV_REG(0, 2); pc += 4;
+    *c++ = A_BL(pc, key_feed_pc); pc += 4;
+    *c++ = A_MOV_IMM(1, 0x31); pc += 4;             /* SACK */
+    ra_label(&ra, "ks_send", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_STRB(1, 12, 4); pc += 4;               /* KART transmit */
+    ra_branch(&ra, "ks_loop_br", 0xEA000000u, rom, &c, &pc);
+    uint32_t ks_done = ra_label(&ra, "ks_done", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_LDMIA(13, 0x500Eu); pc += 4;
     *c++ = A_MOV_REG(15, 14); pc += 4;
+    ra_patch_sym(&ra, "ks_done_br", "ks_done");
+    ra_patch_sym(&ra, "ks_send_1", "ks_send");
+    ra_patch_sym(&ra, "ks_send_2", "ks_send");
+    ra_patch_sym(&ra, "ks_send_3", "ks_send");
+    ra_patch_sym(&ra, "ks_send_4", "ks_send");
+    ra_patch_sym(&ra, "ks_ignore", "ks_loop");
+    ra_patch_sym(&ra, "ks_second_br", "ks_second");
+    ra_patch_sym(&ra, "ks_loop_br", "ks_loop");
+    (void)ks_loop; (void)ks_done;
     ra_patch_val(&ra, "i_kf_break_20", kf_break);
     ra_patch_val(&ra, "i_kf_shift_32", kf_shift);
     ra_patch_val(&ra, "i_kf_shift_40", kf_shift);
@@ -10177,9 +10249,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_clshift_228", kf_clshift);
     ra_patch_val(&ra, "i_kf_clshift_236", kf_clshift);
     ra_patch_val(&ra, "i_kf_done_240", kf_done);
-    ra_patch_val(&ra, "i_ks_done_280", ks_done);
-    ra_patch_val(&ra, "i_kf_entry_312", key_feed_pc);
-    ra_patch_val(&ra, "i_ks_loop_316", ks_loop);
 
     /* OS_ReadEscapeState (SWI 44): R0 = pending escape (0/1).  The carry
      * mirror at 0x16C4 records the would-be carry (set when pending): the
