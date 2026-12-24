@@ -3131,6 +3131,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         *c++ = A_SUBS_IMM(6, 6, 1);        pc += 4;
         *c++ = A_BNE(pc, flt_hex);         pc += 4;
         *c++ = A_SWI(OS_NewLine); pc += 4;
+        /* A program faulted: go back to the prompt as OS_Exit does.  The
+         * keyboard is already set up, and resetting it here would lose or
+         * repeat the key that is still held down. */
+        *c++ = A_MOV_IMM(3, 0x1A00);       pc += 4;
+        *c++ = A_LDR(0, 3, 28);            pc += 4;   /* program running? */
+        *c++ = A_CMP_IMM(0, 0);            pc += 4;
+        ra_branch(&ra, "flt_prog", 0x1A000000u, rom, &c, &pc);
+        ra_patch_sym(&ra, "flt_prog", "sup_reenter");
         ra_branch(&ra, "flt_restart", 0xEA000000u, rom, &c, &pc);
         ra_patch_sym(&ra, "flt_restart", "sup_restart");
     }

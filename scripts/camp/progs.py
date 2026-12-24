@@ -119,6 +119,12 @@ def fault():
     a.ldrr(0, 1); a.swi(WriteS); a.text('still running'); a.swi(Exit)
     return a.done()
 
+def undef():
+    """Runs an undefined instruction."""
+    a = Asm()
+    a.w(0xE6000010); a.swi(WriteS); a.text('still running'); a.swi(Exit)
+    return a.done()
+
 def build():
     return {'SwiTest': switest(), 'GenErr': generr(), 'BadSwi': badswi(),
-            'Returns': returns(), 'Fault': fault()}
+            'Returns': returns(), 'Fault': fault(), 'Undef': undef()}
