@@ -39,10 +39,10 @@ secs=${1:-25}
 root=$(pwd)
 arc=$root/.arculator
 out=$root/arculator-out
-# A fork: the original (github.com/sarah-walker-pcem/arculator) stopped being
+# A copy: the original (github.com/sarah-walker-pcem/arculator) stopped being
 # publicly readable in December 2026.  The commit hash fixes the source, so any
 # repository that has this commit will do.
-ARC_REPO=https://github.com/philpem/arculator
+ARC_REPO=https://github.com/telperion2025/arculator
 ARC_COMMIT=03685ef4f2487e337731832e580357e0e883439d
 mkdir -p "$out"
 
