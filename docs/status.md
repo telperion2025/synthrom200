@@ -92,8 +92,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*FileInfo`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Print`,
   `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*Stamp`, `*Type`,
   `*Up`, `*Wipe`. They take paths, abbreviations with `.` and, where RISC OS
-  2 does, wildcards in the last name; mistakes print the syntax. Dates print
-  as 01-Jan-1900, because the clock is not read yet.
+  2 does, wildcards in the last name; mistakes print the syntax. New files
+  are all dated 01-Jan-2026, because the clock is not read yet.
 - **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`, `*Set`,
   `*If/*Else/*EndIf`, `*Error`, `*Desktop` (stub); several are partial, see
   the backlog.
