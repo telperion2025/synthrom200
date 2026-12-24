@@ -82,6 +82,9 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_VECTOR,    0x1A0, "Bad vector number") \
     X(E_NOVECTOR,  0x1A1, "Bad vector release") \
     X(E_TIME,      0x1A2, "Bad time interval") \
+    X(E_EXPR,      0x1A3, "Mistake in expression") \
+    X(E_OPERAND,   0x1A4, "Unknown operand") \
+    X(E_DIVZERO,   0x012, "Division by zero") \
     X(E_RMA,       0x101, "No room in module area")
 #define X(id, num, text) id,
 enum oc_error { OC_ERROR_LIST(X) E_COUNT };
@@ -91,7 +94,7 @@ enum oc_error { OC_ERROR_LIST(X) E_COUNT };
 static void oc_to(rom_asm *ra, uint32_t cond, const char *to, uint32_t *rom,
                   uint32_t **cp, uint32_t *pcp)
 {
-    static char site[2048][8];
+    static char site[4096][8];
     static unsigned n;
     if (n >= sizeof site / sizeof site[0]) {
         fprintf(stderr, "oscalls: too many branches\n");
@@ -149,6 +152,30 @@ static void oc_error_table(uint32_t *rom)
                          I(A_STR(12, 13, F_LR)); } while (0)
 #define CARRY_CLEAR() do { I(A_LDR(12, 13, F_LR)); I(A_BIC_IMM(12, 12, C_FLAG)); \
                            I(A_STR(12, 13, F_LR)); } while (0)
+
+/* Workspace of the commands and SWIs that are not about files. */
+#define OW_BASE    (RMA_BASE + 0x7500u)
+#define OW_EXEC    0x000u       /* handle of the *Exec file, or 0 */
+#define OW_SPOOL   0x004u       /* and of the *Spool file */
+#define OW_KEYPOS  0x008u       /* what was typed of OW_KEY, */
+#define OW_KEYLEN  0x00Cu       /* of this many characters */
+#define OW_OPT1    0x010u       /* *Opt 1 */
+#define OW_VAL     0x014u       /* a number */
+#define OW_TIME    0x018u       /* OS_Word 1: time at tick 0, 2 words */
+#define OW_INTERVAL 0x020u      /* OS_Word 3: 2 words */
+#define OW_NAME    0x040u       /* name of a variable, 64 bytes */
+#define OW_TIMEBUF 0x080u
+#define OW_KEY     0x100u       /* text of the function key being typed */
+#define OW_VALUE   0x200u       /* new value of a variable */
+#define OW_EXPR    0x300u       /* expression, after OS_GSTrans */
+#define OW_ARENA   0x400u       /* texts made while evaluating it */
+#define OW_ARENA_END 0x600u
+#define OW_RESULT  0x600u       /* text of a command */
+#define OW_COMMAND 0x700u       /* command inside *If */
+#define OW_SIZE    0x800u
+#define OW(rd, off) do { I(A_MOV_IMM(rd, RMA_BASE)); \
+        I(A_ADD_IMM(rd, rd, OW_BASE - RMA_BASE)); \
+        if ((off) != 0) I(A_ADD_IMM(rd, rd, off)); } while (0)
 
 #include "irq.h"
 
@@ -746,6 +773,10 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     /* Closes slot r4, even if writing what is left of it fails.  Uses r6. */
     L("oc_close");
     PUSH(0x4FBFu);
+    I(A_SUB_IMM(6, 4, 0x1400));
+    I(A_LSR_IMM(6, 6, 4));
+    I(A_ADD_IMM(6, 6, 1));
+    CALL("in_closed");
     I(A_MOV_IMM(6, 0));
     I(A_STR(6, 4, 0));
     I(A_MOV_IMM(7, 0x314));                     /* open-file count */
@@ -1509,9 +1540,11 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* r2 = file type -> r2/r3 = load/exec with the type and the time. */
     L("oc_stamp");
-    I(A_MOV_IMM(12, 0xC00));                    /* clock: 5 bytes */
-    I(A_LDR(3, 12, 0));
-    I(A_LDRB(12, 12, 4));
+    PUSH(0x4004u);
+    CALL("ck_now");
+    I(A_MOV_REG(12, 3));
+    I(A_MOV_REG(3, 2));
+    POP(0x4004u);
     I(A_ORR_REG_LSL(12, 12, 2, 8));
     I(A_ORR_IMM(2, 12, 0xFF000000u));
     I(A_ORR_IMM(2, 2, 0x00F00000u));
@@ -1729,6 +1762,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(5, 13, F_R2));
     I(A_CMP_IMM(5, 0));
     BMI("oc_readvar_len");
+    I(A_CMP_IMM(9, 2));
+    I(COND_EQ(A_CMP_IMM(10, 3)));
+    BEQ("oc_readvar_macro");
     I(A_CMP_IMM(9, 1));
     I(COND_EQ(A_CMP_IMM(10, 3)));
     BNE("oc_readvar_copy");
@@ -1751,6 +1787,19 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     B("oc_readvar_byte");
     L("oc_readvar_end");
     I(A_CMP_R(9, 6));
+    BEQ("oc_ret");
+    FAIL(E_OVERFLOW);
+    L("oc_readvar_macro");
+    I(A_MOV_IMM(0, 0));
+    I(A_STR(0, 13, F_R4));                      /* also returned as a string */
+    I(A_LDR(0, 13, F_R1));
+    I(A_ADD_REG(6, 0, 5));
+    I(A_MOV_REG(5, 0));
+    CALL("gs_value");
+    I(A_LDR(1, 13, F_R1));
+    I(A_SUB_REG(1, 5, 1));
+    I(A_STR(1, 13, F_R2));
+    I(A_CMP_IMM(9, 0));
     BEQ("oc_ret");
     FAIL(E_OVERFLOW);
     L("oc_readvar_len");
@@ -1821,7 +1870,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(6, 8, 4));
     I(A_LDR(0, 8, 0));
     I(A_CMP_IMM(0, 2));                         /* a number */
-    BNE("oc_expand_copy");
+    BLO("oc_expand_copy");
+    BHI("oc_expand_macro");
     CALL("oc_decimal");
     L("oc_expand_copy");
     I(A_CMP_IMM(6, 0));
@@ -1836,13 +1886,20 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     POP(0x4FD8u);
     I(A_CMP_R(0, 0));
     RET();
+    L("oc_expand_macro");
+    I(A_MOV_REG(5, 9));
+    I(A_MOV_REG(6, 10));
+    CALL("gs_value");
+    I(A_MOV_REG(9, 5));
+    B("oc_expand_done");
     L("oc_expand_none");
     POP(0x4FD8u);
     I(A_CMN_IMM(14, 0));
     RET();
 
     /* OS_SetVarVal: r0 = name, r1 = value, r2 = length (negative: delete),
-     * r3 = context, r4 = type: 0 string, 1 number, 2 macro, 4 literal. */
+     * r3 = context, r4 = type: 0 string, 1 number, 2 macro, 4 literal.  A
+     * string goes through OS_GSTrans first. */
     L("oc_setvar");
     I(A_CMP_IMM(2, 0));
     BMI("oc_setvar_delete");
@@ -1851,6 +1908,21 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     FAIL_IF(IF_EQ, E_VARTYPE);
     I(A_CMP_IMM(10, 5));
     FAIL_IF(IF_HS, E_VARTYPE);
+    I(A_CMP_IMM(10, 0));
+    BNE("oc_setvar_ready");
+    I(A_MOV_REG(4, 1));
+    OW(5, OW_VALUE);
+    I(A_ADD_IMM(6, 5, 255));
+    I(A_MOV_IMM(8, 0));
+    CALL("gs_trans");
+    I(A_CMP_IMM(9, 0));
+    FAIL_IF(IF_NE, E_OVERFLOW);
+    OW(0, OW_VALUE);
+    I(A_SUB_REG(5, 5, 0));
+    I(A_STR(5, 13, F_R2));
+    L("oc_setvar_ready");
+    I(A_LDR(0, 13, F_R0));
+    I(A_LDR(3, 13, F_R3));
     CALL("oc_var_start");
     CALL("oc_var_find");
     BEQ("oc_setvar_value");
@@ -1883,14 +1955,17 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(10, 13, F_R4));
     I(A_LDR(1, 13, F_R1));
     I(A_LDR(2, 13, F_R2));
+    OW(3, OW_VALUE);
+    I(A_CMP_IMM(10, 0));
+    I(COND_EQ(A_MOV_REG(1, 3)));
     I(A_CMP_IMM(10, 1));
     I(COND_EQ(A_MOV_IMM(2, 4)));
     I(A_CMP_IMM(2, 0x100));                     /* values hold 255 bytes */
     FAIL_IF(IF_HS, E_VARROOM);
     I(A_ADD_IMM(3, 8, 64));
     I(A_MOV_IMM(6, 0));
-    I(A_TST_IMM(10, 5));
-    BNE("oc_setvar_exact");                     /* number or literal */
+    I(A_CMP_IMM(10, 2));
+    BNE("oc_setvar_exact");
     L("oc_setvar_text");                        /* up to a control character */
     I(A_LDRB_REG(0, 1, 6));
     I(A_CMP_IMM(0, 0x20));
@@ -1908,6 +1983,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_ADD_IMM(6, 6, 1));
     B("oc_setvar_exact");
     L("oc_setvar_done");
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB_REG(0, 3, 6));
     I(A_STR(6, 8, 4));
     I(A_AND_IMM(10, 10, 3));                    /* literal is a string */
     I(A_STR(10, 13, F_R4));
@@ -2193,6 +2270,10 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 }
 
 #include "commands.h"
+#include "oscommands.h"
+#include "gstrans.h"
+#include "clock.h"
+#include "input.h"
 
 #undef I
 #undef L

@@ -15,7 +15,8 @@ GetEnv, Exit, ReadUnsigned, GenerateError = 0x10, 0x11, 0x21, 0x2B
 File, Args, BGet, BPut, GBPB, Find, ReadLine, Control = range(0x08, 0x10)
 ReadVarVal, SetVarVal, ChangeEnvironment, WriteN = 0x23, 0x24, 0x40, 0x46
 WriteI = 0x100
-Byte, ReadC, IntOn, IntOff, SetCallBack = 0x06, 0x04, 0x13, 0x14, 0x1B
+Byte, Word, ReadC, IntOn, IntOff, SetCallBack = 0x06, 0x07, 0x04, 0x13, 0x14, 0x1B
+GSTrans, EvaluateExpression = 0x27, 0x2D
 Claim, Release, GenerateEvent, AddToVector = 0x1F, 0x20, 0x22, 0x47
 CallAfter, CallEvery, RemoveTickerEvent, ReadMonotonicTime = 0x3B, 0x3C, 0x3D, 0x42
 EventV, TickerV = 0x10, 0x1C
@@ -448,6 +449,112 @@ def esctest():
     a.label('seen'); a.w(0)
     return a.done()
 
+def clocktest():
+    """OS_Word 1-4, 14 and 15, and OS_Byte 129."""
+    a = Checks('Clocks')
+    def word(n, block):
+        a.mov(0, n); a.lea(1, block); a.swi(Word)
+    def ticks(to):                      # to = OS_ReadMonotonicTime
+        a.swi(ReadMonotonicTime); a.movr(to, 0)
+    # A: the clock of OS_Word 1 counts on from what OS_Word 2 set
+    word(2, 'time'); ticks(10)
+    a.label('a'); word(1, 'buf'); a.lea(5, 'buf'); a.ldrb(4, 5, 4); a.cmp(4, 2); a.b_('a', NE)
+    a.ldrr(4, 5); a.cmp(4, 30); a.check('A', CS)
+    ticks(4); a.w(0xE044400A); a.cmp(4, 9); a.check('A', CC); a.cmp(4, 30); a.check('A', CS)
+    # B: the interval timer gives event 5 when it gets to 0, and goes on
+    a.mov(0, 10); a.lea(1, 'event'); a.lea(2, 'n'); a.mov(3, 0); a.swi(ChangeEnvironment)
+    a.mov(0, 14); a.mov(1, 5); a.swi(Byte)
+    word(4, 'minus10'); ticks(10); a.lea(12, 'n'); a.movi(7, 0x100000)
+    a.label('b'); a.w(0xE59C0000); a.cmp(0, 0); a.b_('b2', NE); a.w(0xE2577001); a.b_('b', NE)
+    a.check('B', AL); a.label('b2')
+    ticks(4); a.w(0xE044400A); a.cmp(4, 9); a.check('B', CC); a.cmp(4, 13); a.check('B', CS)
+    word(3, 'buf'); a.lea(5, 'buf'); a.ldrb(4, 5, 4); a.eq('B', 4, 0)
+    a.mov(0, 13); a.mov(1, 5); a.swi(Byte)
+    # C: the time of day as 5 bytes, set and read back; D: as text; E: as BCD
+    a.mov(4, 3); a.lea(5, 'old'); a.w(0xE5C54003)      # STRB r4,[r5,#3]: reason 3
+    a.mov(0, 14); a.lea(1, 'old'); a.add(1, 1, 3); a.swi(Word)
+    word(15, 'leap'); a.mov(4, 3); a.lea(5, 'buf'); a.w(0xE5C54000); word(14, 'buf')
+    a.lea(5, 'buf'); a.ldrr(4, 5); a.lea(6, 'leaplow'); a.ldrr(6, 6)
+    a.w(0xE0444006); a.cmp(4, 20); a.check('C', CS); a.ldrb(4, 5, 4); a.eq('C', 4, 0x43)
+    a.mov(4, 0); a.w(0xE5C54000); word(14, 'buf')
+    a.lea(5, 'buf'); a.ldrb(4, 5, 24); a.eq('D', 4, 13)
+    a.mov(4, 0); a.w(0xE5C54018); a.same('D', 'buf', 'text')
+    a.lea(5, 'buf'); a.mov(4, 1); a.w(0xE5C54000); word(14, 'buf')
+    a.lea(5, 'buf'); a.ldrr(4, 5); a.eq('E', 4, 0x07290292)
+    a.ldri(4, 5, 4); a.w(0xE3C444FF); a.eq('E', 4, 0x305923)        # BIC r4,r4,#&FF000000
+    # put the clock right again
+    a.mov(4, 5); a.lea(5, 'old'); a.w(0xE5C54002)
+    a.mov(0, 15); a.lea(1, 'old'); a.add(1, 1, 2); a.swi(Word)
+    # F: OS_Byte 129 waits for a key as long as it is told
+    ticks(10); a.mov(0, 129); a.mov(1, 20); a.mov(2, 0); a.swi(Byte)
+    a.check('F', CC); a.eq('F', 2, 255)
+    ticks(4); a.w(0xE044400A); a.cmp(4, 19); a.check('F', CC); a.cmp(4, 24); a.check('F', CS)
+    # G: and gives the version of the operating system
+    a.mov(0, 129); a.mov(1, 0); a.mov(2, 255); a.swi(Byte); a.eq('G', 1, 0xA1)
+    a.finish()
+    counter(a, 'event')
+    # 23:59:30 on 29 February 1992, in centiseconds since 1900
+    days = 92 * 365 + (91 // 4) + 59
+    t = (days * 86400 + 86370) * 100
+    a.label('time'); a.b += struct.pack('<IB3x', 0xFFFFFFFF - 9, 1)
+    a.label('minus10'); a.b += struct.pack('<IB3x', 0xFFFFFFFF - 9, 0xFF)
+    assert t >> 32 == 0x43, hex(t)
+    a.label('leap'); a.b += b'\5' + struct.pack('<IB2x', t & 0xFFFFFFFF, t >> 32)
+    a.label('leaplow'); a.w(t)
+    a.label('text'); a.text('Sat,29 Feb 1992.23:59:30')
+    a.label('n'); a.w(0); a.label('old'); a.b += bytes(8)
+    a.label('buf'); a.b += bytes(32)
+    return a.done()
+
+def texttest():
+    """OS_GSTrans, OS_EvaluateExpression and macros."""
+    a = Checks('Texts')
+    def trans(name, size=64, flags=0, x=0):     # buffer 'buf', ended by 0
+        a.lea(0, name); a.lea(1, 'buf'); a.movi(2, size)
+        if flags:
+            a.imm(0x18, 2, 2, flags)
+        a.swi(x | GSTrans)
+    def end():
+        a.mov(3, 0); a.w(0xE7C13002)            # STRB r3,[r1,r2]
+    def setvar(name, value, typ):
+        a.lea(0, name); a.lea(1, value); a.mov(2, 20); a.mov(3, 0); a.mov(4, typ); a.swi(SetVarVal)
+    # A: every escape there is; r2 = the length and C is clear
+    trans('all'); a.check('A', CS); a.eq('A', 2, 13)
+    a.lea(5, 'buf'); a.ldrr(4, 5); a.eq('A', 4, 0x7F0D41 | 0x22 << 24)
+    a.ldri(4, 5, 4); a.eq('A', 4, 0x8D627C3C); a.ldri(4, 5, 8); a.eq('A', 4, 0x67202078)
+    # B: a space ends it, or a closing quote; r0 is after it
+    trans('words', flags=0x20000000); a.eq('B', 2, 3); a.lea(5, 'words'); a.w(0xE0400005); a.eq('B', 0, 6)
+    trans('quoted'); a.eq('B', 2, 4); end(); a.same('B', 'buf', 'inside')
+    # C: too long for the buffer
+    trans('words', size=4); a.check('C', CC); a.eq('C', 2, 4)
+    # D: a string is translated when it is set, a macro when it is read
+    setvar('x', 'one', 0); setvar('s', 'usex', 0); setvar('m', 'usex', 2); setvar('x', 'two', 0)
+    trans('uses'); end(); a.same('D', 'buf', 'uses1')
+    a.lea(0, 'm'); a.lea(1, 'buf'); a.mov(2, 64); a.mov(3, 0); a.mov(4, 3); a.swi(ReadVarVal)
+    a.eq('D', 4, 0); end(); a.same('D', 'buf', 'uses2')
+    # E: numbers and texts from OS_EvaluateExpression
+    def value(name, x=0):
+        a.lea(0, name); a.lea(1, 'buf'); a.mov(2, 64); a.swi(x | EvaluateExpression)
+    value('e1'); a.eq('E', 1, 0); a.eq('E', 2, 0xFFFFFFFF & (1 + 2 * 3 - 0x40))
+    value('e2'); a.eq('E', 2, 8); end(); a.same('E', 'buf', 'e2is')
+    value('e3'); a.eq('E', 1, 0); a.eq('E', 2, 0xFFFFFFFF)
+    # F: mistakes in it
+    for e in ('f1', 'f2', 'f3'):
+        value(e, x=X); a.check('F', VC)
+    for v in 'xsm':
+        a.lea(0, v); a.mov(2, 0); a.sub(2, 2, 1); a.mov(3, 0); a.swi(SetVarVal)
+    a.finish()
+    for n, t in (('all', '<65>|M|?|"|<||b|!|M<120>  g<None>h'), ('words', '  abc def ghi'),
+                 ('quoted', '"a ""b" c'), ('inside', 'a "b'), ('x', 'TT$X'), ('s', 'TT$S'),
+                 ('m', 'TT$M'), ('one', '1st'), ('two', '2nd'), ('usex', 'is <TT$X>'),
+                 ('uses', '<TT$S>,<TT$M>'), ('uses1', 'is 1st,is 2nd'), ('uses2', 'is 2nd'),
+                 ('e1', '1 + 2*3 - (&3F+1)'), ('e2', '"<TT$X>, " + str(2 << 1) + "th" right 2'),
+                 ('e2is', '2nd, 4th'), ('e3', 'TT$X = "2nd" and len "abc" >= 3 and not (7/2 <> 3)'),
+                 ('f1', '1 +'), ('f2', '5 / 0'), ('f3', 'TT$None')):
+        a.label(n); a.text(t)
+    a.label('buf'); a.b += bytes(68)
+    return a.done()
+
 def bigprog(size=40 * 1024):
     """Longer than 32 KB: checks its own last word, then writes and reads all
     memory from its end to the limit given by OS_GetEnv."""
@@ -587,4 +694,4 @@ def build():
             'FileTest': filetest(), 'VarTest': vartest(), 'LineTest': linetest(),
             'CtrlTest': handler(), 'ExitTest': exittest(), 'MemTest': bigprog(),
             'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(),
-            'EscTest': esctest()}
+            'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest()}

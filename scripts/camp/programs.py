@@ -17,12 +17,14 @@ import re, sys, time, camp, mkadfs, progs
 DISC, WDISC = f'{camp.OUT}/programs.adl', f'{camp.OUT}/writing.adl'
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Stop>: do not press Return.
-KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|Stop)>')
+KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Stop)>')
 def where(path, option='00 (Off)', csd='$'):
     """The first lines of *Cat and *Ex."""
     d = 'ADFS::BootCamp.'
     return [f'Dir. {d}{path}  Option {option}', f'CSD  {d}{csd}', f'Lib. {d}$', f'URD  {d}$']
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
+# What *Time prints; the clock must be running, so it is not checked further.
+ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -44,10 +46,33 @@ CHECKS = [
     ('ExitTest', ['Exit handler passed']),
     ('IrqTest', ['IrqTest passed']),
     (['EscTest', '<Escape><Stop>'], ['Press Escape', 'EscTest passed']),
+    ('ClockTest', ['Clocks passed']),
+    ('TextTest', ['Texts passed']),
     ('MemTest', ['Memory passed']),
     ('set Who SwiTest', []),
     ('<Who> with <Who>', ['==', '== SWI tests passed SwiTest with SwiTest']),
     ('help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP']),   # the prompt still works
+    # commands that need no filing system
+    ('echo |<Who> is <Who><33>', ['<Who> is SwiTest!']),
+    ('setmacro Twice <Who><Who>', []),
+    ('seteval Size 6 * 7', []),
+    ('show', ['Size(Number) : 42', 'Test$Num(Number) : -1230', 'Twice(Macro) : <Who><Who>', 'Who : SwiTest']),
+    ('unset W*', []),
+    ('echo [<Twice>]', ['[]']),
+    ('show Who', ['System variable not found']),
+    ('eval Size / 4 - 1 << 4', ['Result is an integer, value : 144']),
+    ('eval "abc" + str Size', ['Result is a string, value : abc42']),
+    ('if Size > 40 then echo Big else echo Small', ['Big']),
+    ('if Size > 50 then echo Big else echo Small', ['Small']),
+    ('if Size > 50 then echo Big', []),
+    ('error 5 Oh dear', ['Oh dear']),
+    ('error', ['Syntax: *Error [<number>] <text>']),
+    ('| not a command', []),
+    ('fx15', []),
+    ('key 1 echo Size is <Size>|M', []),
+    ('<F1><Stop>', ['Size is 42'], 'echo Size is 42'),
+    ('<F12>help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP'], 'help'),      # it has no text
+    ('time', ANY_TIME),
     # line editing
     ('hzz<BackSpace><Delete>elpx<Delete>', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP'], 'help'),
     ('xyz<Ctrl-U>Hello', HELLO, 'Hello'),
@@ -112,6 +137,24 @@ WRITE_CHECKS = [
     ('type Docs.Memo', ['A note inside Docs.', 'More text']),
     ('enumdir Docs Names', []),
     ('type Names', ['Memo', 'Out', 'Sub']),
+    ('spool Log', []),
+    ('echo One', ['One']),
+    ('spool', []),
+    ('spoolon Log', []),
+    ('echo Two', ['Two']),
+    ('spool', []),
+    ('type Log', ['* echo One', 'One', '* spool', '* echo Two', 'Two', '* spool']),
+    (['build Do', 'echo From a file', 'stamp Memo', '<Escape><Stop>'],
+     ['   1 echo From a file', '   2 stamp Memo', '   3']),
+    ('exec Do', ['* echo From a file', 'From a file', '* stamp Memo', 'File not found']),
+    ('exec Nope', ['File not found']),
+    ('opt 1,1', []),
+    ('load Docs.Memo 9000',                              # *Append stamped it
+     [re.compile(r'Memo        WR/     Text     \d\d:\d\d:\d\d \d\d-[A-Z][a-z]{2}-(19|20)\d\d     30 bytes')]),
+    ('opt 1', []),
+    ('opt 4,2', []),
+    ('cat Docs.Sub', where('$.Docs.Sub', '02 (Run)') + ['Out        WR/']),
+    ('opt 4,0', []),
     ('rename ReadMe About', []),
     ('delete Data', []),
     ('delete Data', ['File not found']),
@@ -126,6 +169,11 @@ def output(rows, cmd):
     if at is None or rows[-1] != '*':
         return None
     return [r for r in rows[at + 1:-1] if r]
+
+def same(got, want):
+    """Are these the lines wanted?  One of those may be a pattern."""
+    return got is not None and len(got) == len(want) and all(
+        w.fullmatch(g) if isinstance(w, re.Pattern) else w == g for g, w in zip(got, want))
 
 def type_line(s, line):
     """Session.run() for a line with KEYS in it."""
@@ -158,7 +206,7 @@ def session(cfg, disc, tag, checks):
             while (not rows or rows[-1] != '*') and time.time() < end:
                 _, rows, _ = s.settle()
             got = output(rows or [''], shown[0] if shown else lines[0])
-            ok = got == want
+            ok = same(got, want)
             res.append(dict(cmd=' / '.join(lines), ok=ok, out=got))
             print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {got if got is not None else rows}',
                   flush=True)
@@ -179,7 +227,7 @@ def main():
     ok = (not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
           and d['names'].get('$.Docs') == ['Memo', 'Out', 'Sub']
           and mkadfs.read_file(WDISC, 'Docs.Out') == progs.out_contents()
-          and {'Block', 'Empty', 'Names'} < set(d['names']['$'])
+          and {'Block', 'Do', 'Empty', 'Log', 'Names'} < set(d['names']['$'])
           and d['names'].get('$.NewDir') == ['Sub', 'Two'] and d['names'].get('$.Docs.Sub') == ['Out']
           and 'About' in d['names']['$'] and not {'One', 'Data', 'ReadMe'} & set(d['names']['$']))
     res.append(dict(cmd='directories and free space after writing', ok=ok, out=d))
