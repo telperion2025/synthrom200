@@ -35,7 +35,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 
 - **Memory:** probes RAM through the physical window with 8 KB pages, then
   selects the MEMC page size from the result (8 KB for 1 MB, 16 KB for
-  2 MB, 32 KB for 4 MB and up) and maps logical L to physical L + 0x8000.
+  2 MB, 32 KB for 4 MB and up). Programs get one block from &8000 up to
+  RAM size - 288 KB (704 KB on a 1 MB machine). The module area is at
+  &1800000, its heap at &1840000 and the screen just below &2000000.
   512 KB machines are not supported (Arculator has no 4 KB CAM decode).
 - **Exceptions:** the ARM2 vector table is complete: undefined instruction,
   prefetch abort, data abort and address exception print a RISC OS-style
@@ -47,15 +49,26 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **SWIs:** the number is read from the SWI instruction, with RISC OS 2
   numbers. Errors come back with V set; a program that did not use the X form
   is stopped and the prompt prints the error. Output calls preserve all
-  registers. Other calls may corrupt r1-r3, and several (`OS_BGet`,
-  `OS_Args`, `OS_ReadVarVal`, ...) still use non-standard registers.
+  registers. The filing calls (`OS_File`, `OS_Args`, `OS_BGet`, `OS_BPut`,
+  `OS_GBPB`, `OS_Find`), `OS_ReadLine`, `OS_Control`, `OS_ReadVarVal` and
+  `OS_SetVarVal` use the RISC OS 2 registers and preserve the rest
+  (`rom/oscalls.h`). Some other calls may corrupt r1-r3.
+- **Files:** any ADFS file can be read. `OS_File` can save, create, delete,
+  change catalogue information and make directories, with paths. ADFS files
+  cannot yet be opened for output or update: `OS_Find` &8x and `OS_BPut`
+  return an error.
+- **System variables:** 32 variables of up to 255 bytes: strings and
+  numbers. `<Name>` works in commands. Macros are not expanded, `OS_SetVarVal`
+  does not process its string (GSTrans), and code variables are missing.
 - **Programs:** `Name`, `*Run Name` and `/Name` load Absolute (&FF8) files and
   files with load/execution addresses from ADFS and run them in USR mode.
-  Application space is &8000-&FFFF (32 KB). `OS_GetEnv` and `OS_Exit` work;
-  `OS_ReadLine` and `OS_Control` are missing.
+  A program can install error, escape and exit handlers with `OS_Control`
+  or `OS_ChangeEnvironment`; they are forgotten when it ends. Processor
+  exceptions still end the program without calling its error handler, and
+  events are not delivered.
 - **Discs:** boot only reads the disc in drive 0; it does not write to it.
-- **Kernel init:** FileSwitch control block, SWI table, heap at 0x20000,
-  RAM module area at 0x10000 with the module list head at 0x564; module
+- **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
+  RAM module area at &1800000 with the module list head at 0x564; module
   init routines run (silently) before ADFS is registered.
 - **Display:** VDU modes 0-15, screen banks, 1/2/4/8 bpp console text.
   MEMC Vinit/Vstart/Vend are all programmed. Font: printable ASCII
