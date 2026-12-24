@@ -79,6 +79,9 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_VARTYPE,   0x122, "Bad variable type") \
     X(E_VARROOM,   0x123, "No room for variable") \
     X(E_OVERFLOW,  0x1E4, "Buffer overflow") \
+    X(E_VECTOR,    0x1A0, "Bad vector number") \
+    X(E_NOVECTOR,  0x1A1, "Bad vector release") \
+    X(E_TIME,      0x1A2, "Bad time interval") \
     X(E_RMA,       0x101, "No room in module area")
 #define X(id, num, text) id,
 enum oc_error { OC_ERROR_LIST(X) E_COUNT };
@@ -146,6 +149,8 @@ static void oc_error_table(uint32_t *rom)
                          I(A_STR(12, 13, F_LR)); } while (0)
 #define CARRY_CLEAR() do { I(A_LDR(12, 13, F_LR)); I(A_BIC_IMM(12, 12, C_FLAG)); \
                            I(A_STR(12, 13, F_LR)); } while (0)
+
+#include "irq.h"
 
 static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -1921,18 +1926,13 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* ---- input ---- */
 
-    /* End of OS_ReadC: r0 = character.  Escape raises the escape condition,
-     * calls the escape handler and returns C set. */
+    /* Ends of OS_ReadC: r0 = character, or C set and 27 while there is an
+     * escape condition. */
     L("oc_readc_end");
     CARRY_CLEAR();
-    I(A_CMP_IMM(0, 27));
-    BNE("x_done");
+    B("x_done");
+    L("oc_readc_escape");
     CARRY_SET();
-    I(A_MOV_IMM(4, 0x16C0));
-    I(A_LDRB(5, 4, 0));
-    I(A_ORR_IMM(5, 5, 1));
-    I(A_STRB(5, 4, 0));
-    CALL("x_escape");
     I(A_MOV_IMM(0, 27));
     B("x_done");
     /* End of OS_ReadEscapeState: r0 = 1 if there is an escape condition,
@@ -2134,8 +2134,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("oc_error_go");
     I(A_LDR(0, 3, 0xEC));                       /* the value for r0 */
     I(A_MOV_IMM(13, SVC_STACK));
-    I(0xE33FF000u | A_IMM12(0x0C000000u));      /* USR, IRQ/FIQ off */
-    I(0xE1A00000u);
+    TEQP(USR_ON);
     I(A_MOV_REG(15, 4));
 
     /* Environment for a new program: the default handlers.  A program may
@@ -2144,7 +2143,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
      * an old escape condition.  Uses r0, r3. */
     L("oc_env_start");
     I(A_MOV_IMM(3, 0x16C0));
-    I(A_MOV_IMM(0, 0));
+    I(A_MOV_IMM(0, 2));                         /* enabled, none */
     I(A_STRB(0, 3, 0));
     PUSH(0x4000u);
     CALL("oc_env_clear");
@@ -2182,8 +2181,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(5, ROM_BASE_ADDR));
     I(A_STR(5, 3, 0x24));
     I(A_MOV_IMM(13, SVC_STACK));
-    I(0xE33FF000u | A_IMM12(0x0C000000u));      /* USR, IRQ/FIQ off */
-    I(0xE1A00000u);
+    TEQP(USR_ON);
     I(A_MOV_REG(15, 4));
 
     /* OS_Module could not claim memory. */

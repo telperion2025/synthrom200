@@ -19,11 +19,8 @@
 #      image writes at once, so a killed emulator loses none of them.
 #   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
-#      scripts/arculator-markers.expected.  Marker 0x1a4 (a timer count) is
-#      not compared.  Markers that hold code addresses, which move as code
-#      changes, are checked by form: 0x194 (an installed handler) must be
-#      non-zero; 0x170 and 0x180 (the data-abort vector before and after
-#      OS_Claim/OS_Release) must be the same branch instruction.
+#      scripts/arculator-markers.expected.  Marker 0x194 (the address of an
+#      installed handler, which moves as code changes) must only be non-zero.
 #   4. checks that the displayed picture matches screen memory (physical
 #      0x40000, 640x256 1bpp) line for line, so nothing overlays the text;
 #   5. types HEAP (Shift held) + Return: the line buffer must hold "HEAP" and
@@ -144,11 +141,9 @@ for m in 1024 2048 4096; do
     typed=$(grep '^linebuf:' "$log" | sed -n "${n_heap}p" | cut -d' ' -f2-6)
     heap_err=$(grep '^state:' "$log" | sed -n "${n_heap}p" | sed 's/.*errno=//')
     help_n=$(grep '^state:' "$log" | tail -1 | sed 's/.*help=\([0-9a-f]*\).*/\1/')
-    awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" | grep -Ev '^marker\[(1a4|194|170|180)\]' > "$out/$cfg.markers"
+    awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" | grep -Ev '^marker\[194\]' > "$out/$cfg.markers"
     ndiff=$(diff scripts/arculator-markers.expected "$out/$cfg.markers" | grep -c '^<' || true)
     awk -v n="$last" '/^trace/{c++} c==n && /^marker\[194\]=/' "$log" | grep -q '=00000000' && ndiff=$((ndiff+1))
-    vec=$(awk -v n="$last" '/^trace/{c++} c==n && /^marker\[1[78]0\]=/' "$log" | sed 's/.*=//' | sort -u)
-    case "$vec" in ea??????) ;; *) ndiff=$((ndiff+1)) ;; esac
     mean=$(convert "$out/$cfg.png" -format '%[fx:mean]' info:)
     nonblack=$(convert "$out/$cfg.png" -threshold 1% -format '%[fx:mean*w*h]' info:)
 

@@ -23,11 +23,11 @@ test: asm_test
 	./asm_test
 
 
-mksynthrom: mksynthrom.c asm.h oscalls.h commands.h
+mksynthrom: mksynthrom.c asm.h oscalls.h commands.h irq.h
 	$(CC) $(ROM_CFLAGS) -o $@ $<
 
 
-asm_test: asm_test.c asm.h oscalls.h commands.h mksynthrom.c
+asm_test: asm_test.c asm.h oscalls.h commands.h irq.h mksynthrom.c
 	$(CC) $(ROM_CFLAGS) -o $@ asm_test.c
 
 

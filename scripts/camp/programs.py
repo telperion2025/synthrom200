@@ -42,6 +42,8 @@ CHECKS = [
     (['LineTest', 'abcdefghijk'], ['Name? abcdefgh', 'Read [abcdefgh]']),
     ('CtrlTest', ['Handler passed', 'Caught error']),
     ('ExitTest', ['Exit handler passed']),
+    ('IrqTest', ['IrqTest passed']),
+    (['EscTest', '<Escape><Stop>'], ['Press Escape', 'EscTest passed']),
     ('MemTest', ['Memory passed']),
     ('set Who SwiTest', []),
     ('<Who> with <Who>', ['==', '== SWI tests passed SwiTest with SwiTest']),
