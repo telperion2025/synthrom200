@@ -6,6 +6,8 @@
  * Included by mksynthrom.c.  OS_CLI calls cm_try with the command in r4.  A
  * command here is matched whole, or cut short with a dot ("*FileI."), in any
  * case; "*." is *Cat.  They need ADFS to be the current filing system.
+ * The table also holds the commands of oscommands.h, which do not; OS_CLI
+ * looks for those with cm_try_os before it translates the line.
  *
  * The commands use the public SWIs in their X form, so every rule about open,
  * locked or missing files is in one place.  An error from a SWI is already
@@ -22,7 +24,7 @@
 #define W_DST      0x400u       /* destination of *Copy */
 #define W_LIST     0x500u       /* matched names, 47 entries of 32 bytes */
 #define W_COPY     0xB00u       /* file data */
-#define W_COPYSIZE 0x3900u
+#define W_COPYSIZE 0x3100u
 #define CM_SIZE    (W_COPY + W_COPYSIZE)
 
 #define V_SP       0x00u        /* stack pointer to leave with */
@@ -41,7 +43,7 @@
 #define N_TYPE     16u
 #define N_NAME     20u
 
-#define CM_TABLE   0x75500u     /* ROM offset: {name[12], syntax[52]} */
+#define CM_TABLE   0x76400u     /* ROM offset: {name[12], syntax[52]} */
 #define CM_TYPES   0x75E00u     /* ROM offset: {type, name[8]} */
 #define CM_MONTHS  0x75F00u     /* ROM offset: {days, name[3]} */
 #define CM_PATHMAX 126          /* OS_File takes no more */
@@ -80,7 +82,24 @@
     X(build,    "Build",    "<file>") \
     X(append,   "Append",   "<file>") \
     X(close,    "Close",    "") \
-    X(shut,     "Shut",     "")
+    X(shut,     "Shut",     "") \
+    X(echo,     "Echo",     "<text>") \
+    X(error,    "Error",    "[<number>] <text>") \
+    X(eval,     "Eval",     "<expression>") \
+    X(exec,     "Exec",     "[<file>]") \
+    X(fx,       "FX",       "<reason>[,<r1>[,<r2>]]") \
+    X(if,       "If",       "<expression> Then <command> [Else ..]") \
+    X(key,      "Key",      "<key number> [<text>]") \
+    X(opt,      "Opt",      "[<option>[,<value>]]") \
+    X(set,      "Set",      "<name> <text>") \
+    X(seteval,  "SetEval",  "<name> <expression>") \
+    X(setmacro, "SetMacro", "<name> <text>") \
+    X(show,     "Show",     "[<name>]") \
+    X(spool,    "Spool",    "[<file>]") \
+    X(spoolon,  "SpoolOn",  "[<file>]") \
+    X(time,     "Time",     "") \
+    X(unset,    "Unset",    "<name>")
+#define CM_FIRST_OS cm_n_echo   /* the first that needs no filing system */
 
 #define X(id, name, args) cm_n_##id,
 enum cm_number { CM_LIST(X) CM_COUNT };
@@ -103,7 +122,7 @@ static void cm_tables(uint32_t *rom)
         "\037Jan", "\034Feb", "\037Mar", "\036Apr", "\037May", "\036Jun",
         "\037Jul", "\037Aug", "\036Sep", "\037Oct", "\036Nov", "\037Dec" };
     uint8_t *r = (uint8_t *)rom;
-    _Static_assert(CM_TABLE + sizeof t <= CM_TYPES, "command table size");
+    _Static_assert(CM_TABLE + sizeof t <= 0x77800u, "command table size");
     _Static_assert(CM_TYPES + sizeof types + 4 <= CM_MONTHS, "type table size");
     memcpy(r + CM_TABLE, t, sizeof t);
     memcpy(r + CM_TYPES, types, sizeof types);
@@ -142,7 +161,19 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 {
     uint32_t *c = *cp, pc = *pcp;
 
-    /* r4 = command -> r0 = 1 if it was one of these, else 0 and r4 kept. */
+    /* r4 = command -> r0 = 1 if it was one of these; 0 if not, with r4 kept;
+     * 2 if r4 is now another command to do instead. */
+    L("cm_try_os");
+    PUSH(0x4FF0u);
+    I(A_LDRB(0, 4, 0));
+    I(A_CMP_IMM(0, '|'));                       /* a comment */
+    I(COND_EQ(A_MOV_IMM(0, 1)));
+    I(COND_EQ(A_LDMIA(13, 0x8FF0u)));
+    ROMADDR(5, CM_TABLE);
+    I(A_ADD_IMM(5, 5, CM_FIRST_OS * 64));
+    I(A_MOV_IMM(6, CM_FIRST_OS));
+    I(A_MOV_IMM(10, CM_COUNT));
+    B("cm_word");
     L("cm_try");
     PUSH(0x4FF0u);
     I(A_MOV_IMM(0, 0x324));
@@ -151,6 +182,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     BNE("cm_none");
     ROMADDR(5, CM_TABLE);
     I(A_MOV_IMM(6, 0));
+    I(A_MOV_IMM(10, CM_FIRST_OS));
     L("cm_word");
     I(A_MOV_IMM(7, 0));
     L("cm_letter");
@@ -168,7 +200,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("cm_next_word");
     I(A_ADD_IMM(5, 5, 64));
     I(A_ADD_IMM(6, 6, 1));
-    I(A_CMP_IMM(6, CM_COUNT));
+    I(A_CMP_R(6, 10));
     BNE("cm_word");
     L("cm_none");
     I(A_MOV_IMM(0, 0));
@@ -176,9 +208,21 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     RET();
     L("cm_word_end");
     I(A_CMP_IMM(0, 0x20));
-    BHI("cm_next_word");
+    BLS("cm_found");
+    I(A_CMP_IMM(6, cm_n_fx));                   /* "*FX15" and the like */
+    I(COND_NE(A_CMP_IMM(6, cm_n_key)));
+    I(COND_NE(A_CMP_IMM(6, cm_n_opt)));
+    BNE("cm_next_word");
+    I(A_SUB_IMM(0, 0, '0'));
+    I(A_CMP_IMM(0, 10));
+    BHS("cm_next_word");
     B("cm_found");
     L("cm_found_dot");
+    I(A_CMP_IMM(6, CM_FIRST_OS));               /* "*E." is a file command */
+    BLO("cm_found_short");
+    I(A_CMP_IMM(7, 2));
+    BLO("cm_next_word");
+    L("cm_found_short");
     I(A_ADD_IMM(7, 7, 1));
     L("cm_found");
     I(A_ADD_REG(4, 4, 7));                      /* the arguments */
@@ -530,26 +574,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
      * With r8 not 0 the centiseconds are printed too. */
     L("cm_date");
     PUSH(0x4CF0u);
-    I(A_LDRB(4, 9, N_LOAD));
-    I(A_LDR(5, 9, N_EXEC));
-    I(A_MOV_IMM(6, 0));                         /* remainder: time of day */
-    I(A_MOV_IMM(7, 0));                         /* quotient: days */
-    I(A_MOV_IMM(10, 0x830000));
-    I(A_ADD_IMM(10, 10, 0xD600));               /* 8640000 */
-    I(A_MOV_IMM(11, 40));
-    L("cm_date_bit");
-    I(A_LSR_IMM(0, 4, 7));
-    I(A_AND_IMM(0, 0, 1));
-    I(A_ORR_REG_LSL(6, 0, 6, 1));
-    I(A_LSR_IMM(0, 5, 31));
-    I(A_ORR_REG_LSL(4, 0, 4, 1));
-    I(A_MOV_LSL(5, 5, 1));
-    I(A_MOV_LSL(7, 7, 1));
-    I(A_CMP_R(6, 10));
-    I(COND_CS(A_SUB_REG(6, 6, 10)));
-    I(COND_CS(A_ORR_IMM(7, 7, 1)));
-    I(A_SUBS_IMM(11, 11, 1));
-    BNE("cm_date_bit");
+    CALL("cm_split");
     /* r6 -> hours, minutes, seconds, hundredths on the stack */
     static const uint8_t unit[] = { 100, 60, 60 };
     I(A_MOV_REG(0, 6));
@@ -575,6 +600,50 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     }
     L("cm_date_day");
     CHAR(' ');
+    CALL("cm_ymd");
+    I(A_ADD_IMM(0, 7, 1));
+    I(A_MOV_IMM(1, 2));
+    I(A_MOV_IMM(2, '0'));
+    CALL("cm_decout");
+    CHAR('-');
+    for (uint32_t i = 1; i < 4; i++) {
+        I(A_LDRB(0, 6, i));
+        SWI_(OS_WriteC);
+    }
+    CHAR('-');
+    I(A_MOV_REG(0, 4));
+    I(A_MOV_IMM(1, 4));
+    CALL("cm_decout");
+    POP(0x4CF0u);
+    RET();
+
+    /* Time stamp at r9 -> r7 = days since 1900, r6 = centiseconds since
+     * midnight.  Uses r0, r4, r5, r10, r11. */
+    L("cm_split");
+    I(A_LDRB(4, 9, N_LOAD));
+    I(A_LDR(5, 9, N_EXEC));
+    I(A_MOV_IMM(6, 0));                         /* remainder: time of day */
+    I(A_MOV_IMM(7, 0));                         /* quotient: days */
+    I(A_MOV_IMM(10, 0x830000));
+    I(A_ADD_IMM(10, 10, 0xD600));               /* 8640000 */
+    I(A_MOV_IMM(11, 40));
+    L("cm_date_bit");
+    I(A_LSR_IMM(0, 4, 7));
+    I(A_AND_IMM(0, 0, 1));
+    I(A_ORR_REG_LSL(6, 0, 6, 1));
+    I(A_LSR_IMM(0, 5, 31));
+    I(A_ORR_REG_LSL(4, 0, 4, 1));
+    I(A_MOV_LSL(5, 5, 1));
+    I(A_MOV_LSL(7, 7, 1));
+    I(A_CMP_R(6, 10));
+    I(COND_CS(A_SUB_REG(6, 6, 10)));
+    I(COND_CS(A_ORR_IMM(7, 7, 1)));
+    I(A_SUBS_IMM(11, 11, 1));
+    BNE("cm_date_bit");
+    RET();
+    /* r7 = days since 1900 -> r4 = year, r3 = month - 1, r7 = day - 1 and
+     * r6 -> entry of the month at CM_MONTHS.  Uses r0, r5. */
+    L("cm_ymd");
     I(A_MOV_IMM(4, 0x760));
     I(A_ADD_IMM(4, 4, 12));                     /* year: 1900 */
     L("cm_date_year");                          /* 1900 had no 29 February */
@@ -598,27 +667,11 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(3, 1));
     I(COND_EQ(A_MOV_REG(0, 5)));                /* February */
     I(A_CMP_R(7, 0));
-    BLO("cm_date_out");
+    I(COND_LO(A_MOV_REG(15, 14)));
     I(A_SUB_REG(7, 7, 0));
     I(A_ADD_IMM(6, 6, 4));
     I(A_ADD_IMM(3, 3, 1));
     B("cm_date_month");
-    L("cm_date_out");
-    I(A_ADD_IMM(0, 7, 1));
-    I(A_MOV_IMM(1, 2));
-    I(A_MOV_IMM(2, '0'));
-    CALL("cm_decout");
-    CHAR('-');
-    for (uint32_t i = 1; i < 4; i++) {
-        I(A_LDRB(0, 6, i));
-        SWI_(OS_WriteC);
-    }
-    CHAR('-');
-    I(A_MOV_REG(0, 4));
-    I(A_MOV_IMM(1, 4));
-    CALL("cm_decout");
-    POP(0x4CF0u);
-    RET();
 
     /* ---- directories ---- */
 
@@ -962,6 +1015,9 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     PUSH(0x0100u);
     CALL("cm_first");
     CALL("cm_last");
+    POP(0x0100u);
+    L("cm_info_path");
+    PUSH(0x0100u);
     CALL("cm_match");
     POP(0x0100u);
     WORK(9, W_LIST);
@@ -1175,7 +1231,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(0, 0));
     WORK(1, W_A);
     TRY(OS_File);
-    B("cm_exit");
+    B("cm_describe");
     L("cm_load");
     CALL("cm_first");
     CALL("cm_hexword");
@@ -1205,7 +1261,13 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_REG(2, 6));
     I(A_MOV_IMM(3, 0));
     TRY(OS_File);
-    B("cm_exit");
+    L("cm_describe");                           /* after *Opt 1,1: its *Info */
+    OW(0, OW_OPT1);
+    I(A_LDR(0, 0, 0));
+    I(A_CMP_IMM(0, 0));
+    BEQ("cm_exit");
+    I(A_MOV_IMM(8, 0));
+    B("cm_info_path");
     L("cm_create");
     CALL("cm_first");
     CALL("cm_hexword");

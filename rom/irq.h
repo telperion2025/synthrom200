@@ -41,6 +41,7 @@
 #define V_EVENT    0x10u
 #define V_TICKER   0x1Cu
 #define EV_VSYNC   4u
+#define EV_TIMER   5u
 #define EV_KEY     11u
 #define PSR_I      0x08000000u
 #define USR_ON     0x00000000u              /* USR mode, IRQs enabled */
@@ -133,6 +134,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(0, 12, 0x18));                     /* timer 0, vertical sync */
     I(A_MOV_IMM(0, 0x80));
     I(A_STRB(0, 12, 0x28));                     /* keyboard receive */
+    CALL("ck_read");
     L("iq_started");
     POP(0x5FFFu);
     RET();
@@ -330,9 +332,20 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     POP(0x5FFFu);
     RET();
 
-    /* One tick: the routines that are due, then TickerV.  Keeps r4. */
+    /* One tick: the interval timer, the routines that are due, then TickerV.
+     * Keeps r4. */
     L("iq_tick");
     PUSH(0x4010u);
+    OW(5, OW_INTERVAL);
+    I(A_LDM_NOWB(5, 0x0006u));
+    I(A_ADD_IMM(1, 1, 1));
+    I(A_CMP_IMM(1, 0));
+    I(COND_EQ(A_ADD_IMM(2, 2, 1)));
+    I(A_AND_IMM(2, 2, 0xFF));
+    I(A_STMIA(5, 0x0006u));
+    I(COND_EQ(A_CMP_IMM(2, 0)));
+    I(COND_EQ(A_MOV_IMM(0, EV_TIMER)));
+    TO(0x0B000000u, "iq_event");
     I(A_ADD_IMM(5, 4, IQ_TICKERS));
     I(A_MOV_IMM(6, IQ_NTICK));
     L("iq_tick_next");
