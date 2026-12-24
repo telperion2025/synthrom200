@@ -12,11 +12,18 @@ and then checks that disc's directories and free space.
 Exit status 1 if any check fails.  Needs Arculator built by
 scripts/arculator-test.sh.
 """
-import sys, time, camp, mkadfs, progs
+import re, sys, time, camp, mkadfs, progs
 
 DISC, WDISC = f'{camp.OUT}/programs.adl', f'{camp.OUT}/writing.adl'
 HELLO = ['Hello from a program', '*']
-# command (or the lines to type), expected output lines
+# Keys in a line to type, such as <Left>; <Stop>: do not press Return.
+KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|Stop)>')
+def where(path, option='00 (Off)', csd='$'):
+    """The first lines of *Cat and *Ex."""
+    d = 'ADFS::BootCamp.'
+    return [f'Dir. {d}{path}  Option {option}', f'CSD  {d}{csd}', f'Lib. {d}$', f'URD  {d}$']
+NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
+# command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
     ('run Hello', HELLO),
@@ -39,6 +46,32 @@ CHECKS = [
     ('set Who SwiTest', []),
     ('<Who> with <Who>', ['==', '== SWI tests passed SwiTest with SwiTest']),
     ('help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP']),   # the prompt still works
+    # line editing
+    ('hzz<BackSpace><Delete>elpx<Delete>', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP'], 'help'),
+    ('xyz<Ctrl-U>Hello', HELLO, 'Hello'),
+    ('Hlxo<Left><Delete><Left>ex<BackSpace><Right>l', HELLO, 'Hello'),
+    ('a' * 90 + '<BackSpace>' * 85 + '<Ctrl-U>Hello', HELLO, 'Hello'),      # over two rows
+    ('hel<Escape><Stop>', ['Escape'], 'hel'),
+    # filing system commands that only read
+    ('cat Docs', where('$.Docs') + ['Note       WR/']),
+    ('.docs', where('$.Docs') + ['Note       WR/']),
+    (['dir Docs', 'ex', 'up', 'ex Docs'],
+     ['* ex'] + where('$.Docs', csd='$.Docs') + [NOTE, '* up', '* ex Docs'] + where('$.Docs') + [NOTE]),
+    ('cat Nowhere', ['File not found']),
+    ('dir ReadMe', ['Not a directory']),
+    ('info U*', ['Undef       WR/     Absolut  00:00:00 01-Jan-1900     28 bytes',
+                 'Untyped     WR/     00009000 00009000                 24 bytes']),
+    ('fileinfo ADFS::BootCamp.$.Docs',
+     ['Docs        DL/     00000000 00000000             00000500 bytes']),
+    ('type ReadMe', ['This disc was made for the synthrom200 boot camp.', 'Second line.']),
+    ('list ReadMe', ['    1 This disc was made for the synthrom200 boot camp.', '    2 Second line.']),
+    ('dump Docs.Note', ['Address  : 00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F : ASCII data',
+                        '00000000 : 41 20 6E 6F 74 65 20 69 6E 73 69 64 65 20 44 6F : A note inside Do',
+                        '00000010 : 63 73 2E 0A                                     : cs..']),
+    ('count Docs', ['1 file counted, total 20 bytes']),
+    ('load ReadMe', ['Bad address']),
+    ('delete Docs', ['Locked']),
+    ('rename ReadMe', ['Syntax: *Rename <object> <new name>']),
 ]
 
 # These change the disc.  *Rename and *Remove with a path used to write the
@@ -46,15 +79,40 @@ CHECKS = [
 WRITE_CHECKS = [
     ('MemTest', ['Memory passed']),
     ('WriteTest', ['Writing passed']),
+    ('WriteTest', ['Writing passed']),                  # replaces what it made
+    ('OutTest', ['Output passed']),
+    ('OutTest', ['Output passed']),
     ('cdir NewDir.Sub', []),
     ('rename Docs.Note Docs.Memo', []),
     ('rename Docs.Memo Memo', ['Bad rename']),          # another directory
     ('rename ReadMe Hello', ['Bad rename']),            # in use
     ('cdir Docs.Sub', []),
     ('cdir Docs.Sub.Deeper', []),
-    ('cdir ReadMe.Sub', []),                            # not a directory
+    ('cdir ReadMe.Sub', ['File not found']),            # not a directory
+    ('cdir ReadMe', ['Already exists']),
     ('remove Docs.Sub.Deeper', []),
+    ('copy Docs.Out Docs.Sub.* ~c~v', []),               # the whole tree, then away
+    ('copy Docs Copy r~c', ['3 files copied, total 24120 bytes']),
+    ('copy Copy Copy.Sub.X r~c', ["Can't copy into itself"]),
+    ('count Copy', ['3 files counted, total 24120 bytes']),
+    (['wipe Copy.Sub.*', 'y<Stop>'], ['Delete Copy.Sub.Out (Y/N/Q/A) ? Y', '1 file deleted, total 12050 bytes']),
+    (['copy Docs.Memo Copy.Two', 'n<Stop>'],
+     ['Copy Docs.Memo as Copy.Two (Y/N/Q/A) ? N', '0 files copied, total 0 bytes']),
+    ('access Copy.Memo l/r', []),
+    ('info Copy.Memo', ['Memo        L/r     Text     00:00:00 01-Jan-1900     20 bytes']),
+    ('wipe Copy r~c', ['Locked']),
+    ('wipe Copy rf~c~v', []),
+    ('cat Copy', ['File not found']),
+    ('save Block 8000 +123', []),
+    ('settype Block Text', []),
+    ('create Empty', []),
+    (['append Docs.Memo', 'More text', '<Escape><Stop>'], ['   1 More text', '   2']),
+    ('type Docs.Memo', ['A note inside Docs.', 'More text']),
+    ('enumdir Docs Names', []),
+    ('type Names', ['Memo', 'Out', 'Sub']),
     ('rename ReadMe About', []),
+    ('delete Data', []),
+    ('delete Data', ['File not found']),
     ('remove Data', []),
     ('Hello', HELLO),
 ]
@@ -67,21 +125,37 @@ def output(rows, cmd):
         return None
     return [r for r in rows[at + 1:-1] if r]
 
+def type_line(s, line):
+    """Session.run() for a line with KEYS in it."""
+    if not KEYS.search(line):
+        return s.run(line)
+    for i, part in enumerate(KEYS.split(line)):
+        if i % 2 == 0:
+            s.type(part)
+        elif part == 'Ctrl-U':
+            s.combo('Control_L', 'u')
+        elif part != 'Stop':
+            s.tap(part)
+    if not line.endswith('<Stop>'):
+        s.tap('Return')
+    png, rows, ok = s.settle()
+    return rows or [], ok, png
+
 def session(cfg, disc, tag, checks):
     """Runs the checks; returns the results."""
     s, res = camp.Session(cfg, disc=disc, tag=tag), []
     try:
         s.boot(wait=18)
-        for cmd, want in checks:
+        for cmd, want, *shown in checks:
             lines = [cmd] if isinstance(cmd, str) else cmd
             end = time.time() + 90      # a long program takes a while to load
             for line in lines:
-                rows, _, _ = s.run(line)
+                rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
                     _, rows, _ = s.settle()
             while (not rows or rows[-1] != '*') and time.time() < end:
                 _, rows, _ = s.settle()
-            got = output(rows or [''], lines[0])
+            got = output(rows or [''], shown[0] if shown else lines[0])
             ok = got == want
             res.append(dict(cmd=' / '.join(lines), ok=ok, out=got))
             print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {got if got is not None else rows}',
@@ -100,8 +174,11 @@ def main():
     mkadfs.build(WDISC, progs.build())
     res += session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)
     d = mkadfs.check_disc(WDISC)
-    ok = (not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0 and d['names'].get('$.Docs') == ['Memo', 'Sub']
-          and d['names'].get('$.NewDir') == ['Sub', 'Two'] and d['names'].get('$.Docs.Sub') == []
+    ok = (not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
+          and d['names'].get('$.Docs') == ['Memo', 'Out', 'Sub']
+          and mkadfs.read_file(WDISC, 'Docs.Out') == progs.out_contents()
+          and {'Block', 'Empty', 'Names'} < set(d['names']['$'])
+          and d['names'].get('$.NewDir') == ['Sub', 'Two'] and d['names'].get('$.Docs.Sub') == ['Out']
           and 'About' in d['names']['$'] and not {'One', 'Data', 'ReadMe'} & set(d['names']['$']))
     res.append(dict(cmd='directories and free space after writing', ok=ok, out=d))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')

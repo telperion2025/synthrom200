@@ -53,10 +53,11 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `OS_GBPB`, `OS_Find`), `OS_ReadLine`, `OS_Control`, `OS_ReadVarVal` and
   `OS_SetVarVal` use the RISC OS 2 registers and preserve the rest
   (`rom/oscalls.h`). Some other calls may corrupt r1-r3.
-- **Files:** any ADFS file can be read. `OS_File` can save, create, delete,
-  change catalogue information and make directories, with paths. ADFS files
-  cannot yet be opened for output or update: `OS_Find` &8x and `OS_BPut`
-  return an error.
+- **Files:** `OS_File` can load, save, create, delete, change catalogue
+  information and make directories, with paths. ADFS files can be opened for
+  input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
+  3 extend a file, moving it when the space after it is used. Up to four
+  files can be open. Only old-map discs (ADFS L and D) can be written.
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers. `<Name>` works in commands. Macros are not expanded, `OS_SetVarVal`
   does not process its string (GSTrans), and code variables are missing.
@@ -76,16 +77,26 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Keyboard:** full Archimedes keyboard protocol over the KART (HRST/RAK1/
   RAK2 handshake, two-byte key data acknowledged with BACK/SACK). Key codes
   are the documented low-level key numbers. Shift and Escape are verified
-  at the prompt; Ctrl and Caps Lock are handled by `key_feed` but not yet
-  tested on Arculator.
+  at the prompt; Ctrl is tested by the Ctrl-U check. Caps Lock is handled by
+  `key_feed` but not part of the CI tests.
 - **Command line:** `*` prompt with echo; blank lines and leading spaces are
   ignored; module commands match case-insensitively and by abbreviation;
-  errors raised by a command are printed. Verified on Arculator: `*HELP`,
-  `*CAT`, `*MOUNTS`, unknown-command errors. Also recognised (several are
-  partial; see the backlog): `*HELP`, `*CAT`,
-  `*MOUNTS`, `*RESOURCES`, `*RUN`, `*SET`, `*IF/*ELSE/*ENDIF`, `*ERROR`, `*DIR`,
-  `*LIB`, `*CDIR`, `*REMOVE`, `*RENAME`, `*FREE`, `*MAP`, `*COMPACT`, `*DESKTOP`
-  (stub).
+  errors raised by a command are printed.
+- **Line editing:** up to 255 characters, over as many rows as needed.
+  Backspace and Delete, left and right cursor keys (type to insert), Ctrl-U
+  to clear the line, Escape to drop it. RISC OS 2 cursor copying is not
+  implemented.
+- **Filing commands** (`rom/commands.h`, for ADFS discs): `*Access`,
+  `*Append`, `*Build`, `*Cat`, `*CDir`, `*Close`, `*Compact`, `*Copy`,
+  `*Count`, `*Create`, `*Delete`, `*Dir`, `*Dump`, `*EnumDir`, `*Ex`,
+  `*FileInfo`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Print`,
+  `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*Stamp`, `*Type`,
+  `*Up`, `*Wipe`. They take paths, abbreviations with `.` and, where RISC OS
+  2 does, wildcards in the last name; mistakes print the syntax. Dates print
+  as 01-Jan-1900, because the clock is not read yet.
+- **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`, `*Set`,
+  `*If/*Else/*EndIf`, `*Error`, `*Desktop` (stub); several are partial, see
+  the backlog.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
@@ -119,3 +130,6 @@ behaviour no real Archimedes has:
   words at physical 0x100-0x1FF and 0x540-0x67F.
 - `*DESKTOP` is a stub that prints a banner.
 - 512 KB machines are not supported.
+- The floppy driver writes the target track to the WD1772 track register
+  before a seek. Emulators accept this, but a real controller would not
+  move the head, so discs will not work on a real Archimedes yet.

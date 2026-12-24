@@ -27,7 +27,9 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
 - loads and runs Absolute programs from an ADFS floppy (`Hello`, `*Run Hello`,
   `/Hello`), with SWIs decoded from the instruction, RISC OS 2 numbers and the
   X bit;
-- runs commands (`*HELP`, `*CAT`, `*MOUNTS`, `*SET`, `*DIR`, ...) and
+- edits the command line (Backspace, Delete, cursor keys, Ctrl-U);
+- runs commands (`*Help`, `*Set`, `*Mounts`) and 32 filing commands on ADFS
+  floppies (`*Cat`, `*Copy`, `*Type`, `*Build`, `*Wipe`, ...), and
   reports errors such as `Unknown command`;
 - reports faults ("Abort on data transfer at &xxxxxxxx", ...) and returns to
   the prompt.
