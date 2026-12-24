@@ -24,6 +24,9 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
 - initialises the module chain, FileSwitch, ResourceFS and ADFS;
 - prints its banner and a `*` prompt that runs in USR mode;
 - speaks the Archimedes keyboard protocol, so you can type at the prompt;
+- loads and runs Absolute programs from an ADFS floppy (`Hello`, `*Run Hello`,
+  `/Hello`), with SWIs decoded from the instruction, RISC OS 2 numbers and the
+  X bit;
 - runs commands (`*HELP`, `*CAT`, `*MOUNTS`, `*SET`, `*DIR`, ...) and
   reports errors such as `Unknown command`;
 - reports faults ("Abort on data transfer at &xxxxxxxx", ...) and returns to
@@ -58,6 +61,7 @@ make             # build rom/mksynthrom and generate roms/synthrom200
 make rom-test    # unit tests for the encoders and the assembler layer
 make verify-rom  # check roms/synthrom200 against rom/synthrom200.sha256
 make arculator   # boot + keyboard test on Arculator (about 2-3 minutes)
+make programs    # run programs from a floppy on Arculator (after make arculator)
 make check       # all of the above
 make camp        # full boot camp: 18 machines, ~100 commands, keyboard, screen, disc (~30 min)
 ```

@@ -6,14 +6,15 @@
 #   make rom-test   unit tests for the encoders and the assembler layer
 #   make verify-rom check roms/synthrom200 against rom/synthrom200.sha256
 #   make arculator  boot and keyboard test on Arculator (1, 2 and 4 MB A3000)
-#   make check      rom-test + verify-rom + arculator
+#   make programs   run programs from a floppy on Arculator (after make arculator)
+#   make check      rom-test + verify-rom + arculator + programs
 #   make camp       full boot camp in Arculator (~30 min); report in camp-out/report.md
 #   make clean
 
 CC      ?= cc
 CFLAGS  ?= -O2 -std=c11 -Wall -Wextra
 
-.PHONY: all rom rom-test verify-rom arculator camp check clean
+.PHONY: all rom rom-test verify-rom arculator programs camp check clean
 
 all: rom
 
@@ -29,6 +30,9 @@ verify-rom: rom
 arculator: rom
 	sh scripts/arculator-test.sh
 
+programs: rom
+	python3 scripts/camp/programs.py
+
 camp: rom
 	sh scripts/camp/run.sh
 
@@ -36,6 +40,7 @@ check:
 	$(MAKE) rom-test
 	$(MAKE) verify-rom
 	$(MAKE) arculator
+	$(MAKE) programs
 
 clean:
 	$(MAKE) -C rom clean

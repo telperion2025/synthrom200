@@ -1,4 +1,4 @@
-# Project status (verified 2026-12-11)
+# Project status (verified 2026-12-24)
 
 This file records what is **actually verified in this repository**.
 Arculator is the reference emulator; nothing here is claimed from any other
@@ -15,7 +15,8 @@ make check      # generator unit tests + ROM hash + Arculator boot/keyboard test
 | `make rom-test` (`asm_test`) | all passed |
 | `make verify-rom` | OK |
 | `make arculator` (1, 2, 4 MB A3000) | PASS on all three |
-| `make camp` (boot camp, `camp-out/report.md`) | 17/18 machines boot; 26 of 27 automated failing-behaviour checks still fail (the ROM is far from complete) |
+| `make programs` (programs from a floppy, 1 MB A3000) | PASS |
+| `make camp` (boot camp, `camp-out/report.md`) | last full run 2026-12-11, before programs could run: 17/18 machines booted and 26 of 27 failing-behaviour checks failed |
 
 `make arculator` (scripts/arculator-test.sh) builds Arculator at a pinned
 commit with a trace hook, boots the ROM headless and checks, per machine:
@@ -43,6 +44,16 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Modes:** boot and the kernel self-tests run in SVC mode (they program
   MEMC/IOC and use the physical RAM window); the supervisor prompt runs in
   USR mode and reaches hardware only through SWIs.
+- **SWIs:** the number is read from the SWI instruction, with RISC OS 2
+  numbers. Errors come back with V set; a program that did not use the X form
+  is stopped and the prompt prints the error. Output calls preserve all
+  registers. Other calls may corrupt r1-r3, and several (`OS_BGet`,
+  `OS_Args`, `OS_ReadVarVal`, ...) still use non-standard registers.
+- **Programs:** `Name`, `*Run Name` and `/Name` load Absolute (&FF8) files and
+  files with load/execution addresses from ADFS and run them in USR mode.
+  Application space is &8000-&FFFF (32 KB). `OS_GetEnv` and `OS_Exit` work;
+  `OS_ReadLine` and `OS_Control` are missing.
+- **Discs:** boot only reads the disc in drive 0; it does not write to it.
 - **Kernel init:** FileSwitch control block, SWI table, heap at 0x20000,
   RAM module area at 0x10000 with the module list head at 0x564; module
   init routines run (silently) before ADFS is registered.
@@ -59,7 +70,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   errors raised by a command are printed. Verified on Arculator: `*HELP`,
   `*CAT`, `*MOUNTS`, unknown-command errors. Also recognised (several are
   partial; see the backlog): `*HELP`, `*CAT`,
-  `*MOUNTS`, `*RESOURCES`, `*SET`, `*IF/*ELSE/*ENDIF`, `*ERROR`, `*DIR`,
+  `*MOUNTS`, `*RESOURCES`, `*RUN`, `*SET`, `*IF/*ELSE/*ENDIF`, `*ERROR`, `*DIR`,
   `*LIB`, `*CDIR`, `*REMOVE`, `*FREE`, `*MAP`, `*COMPACT`, `*DESKTOP`
   (stub).
 

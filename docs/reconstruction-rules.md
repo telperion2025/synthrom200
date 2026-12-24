@@ -51,7 +51,10 @@ Mandatory rules for work on the synthetic ROM (`rom/mksynthrom.c`, image
     it.** The prompt loop does not return; kernel initialisation emitted
     after it is reached through the `kinit` call before ADFS registration.
 16. **Never let the SWI dispatch clobber argument registers.** The
-    dispatcher preserves r4-r10 and lr; r0-r3 reach handlers unchanged.
+    dispatcher preserves r4-r12 and lr; r0-r3 reach handlers unchanged.
+    Call SWIs as RISC OS software does, `A_SWI(OS_Name)`: the number comes
+    from the instruction, never from a register. Handlers leave through
+    `done_pc`, which sets V if an error was raised.
 
 ## Fixed memory map and layout
 
@@ -63,11 +66,15 @@ Mandatory rules for work on the synthetic ROM (`rom/mksynthrom.c`, image
     +0C service, +18 command table); this ROM uses +0 as the chain link.
 19. **When a table moves, update every pointer to it.**
 
+20. **Leave application space (&8000-&FFFF) to programs.** Kernel workspace
+    lives below &8000 or from &10000 up.
+21. **Boot must not write to a disc.** `scripts/camp/programs.py` checks it.
+
 ## Process
 
-20. **Regenerate and commit `rom/synthrom200.sha256` with every generator
+22. **Regenerate and commit `rom/synthrom200.sha256` with every generator
     change**; `make verify-rom` and CI fail otherwise.
-21. **Run `make check` before committing.** Commit only validated
+23. **Run `make check` before committing.** Commit only validated
     checkpoints.
-22. **Keep third-party data out of the image.** Real ROMs and disc images are
+24. **Keep third-party data out of the image.** Real ROMs and disc images are
     runtime data under their own terms and are never embedded or committed.

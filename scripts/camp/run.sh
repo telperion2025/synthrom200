@@ -4,7 +4,7 @@
 # user would and report which known failings are still present.
 #
 # Run from the repository root:  sh scripts/camp/run.sh [test ...]
-#   tests: matrix commands keys vdu disc robust   (default: all, ~30 minutes)
+#   tests: matrix commands keys vdu disc robust programs   (default: all, ~30 minutes)
 # Needs the same packages as scripts/arculator-test.sh; builds Arculator via
 # that script the first time.  Results, screenshots and logs go to camp-out/;
 # camp-out/report.md is the summary.  Exit status 1 if any check fails.
@@ -19,7 +19,7 @@ if [ ! -x "$root/.arculator/arculator" ]; then
 fi
 mkdir -p "$root/camp-out"
 
-tests=${*:-matrix commands keys vdu disc robust}
+tests=${*:-matrix commands keys vdu disc robust programs}
 for t in $tests; do
     echo "== $t"
     python3 "$here/$t.py" > "$root/camp-out/$t.out" 2>&1 || echo "   $t.py exited with an error; see camp-out/$t.out"

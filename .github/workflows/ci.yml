@@ -35,9 +35,13 @@ jobs:
           sh rom/verify.sh
       - name: Boot and keyboard test on Arculator (1, 2 and 4 MB A3000)
         run: sh scripts/arculator-test.sh
+      - name: Run programs from a floppy (SWI interface, disc left unchanged)
+        run: python3 scripts/camp/programs.py
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: arculator-out
-          path: arculator-out/
+          path: |
+            arculator-out/
+            camp-out/

@@ -16,7 +16,8 @@ def load(name):
     p = f'{camp.OUT}/{name}.json'
     return json.load(open(p)) if os.path.exists(p) else None
 
-matrix, keys, vdu, disc, robust = (load(n) for n in ('matrix', 'keys', 'vdu', 'disc', 'robust'))
+matrix, keys, vdu, disc, robust, programs = (
+    load(n) for n in ('matrix', 'keys', 'vdu', 'disc', 'robust', 'programs'))
 cmds = {}
 for g in ('kernel', 'filing', 'apps'):
     for r in load('cmd-' + g) or []:
@@ -65,9 +66,10 @@ check(2, 'SWIs decoded from the instruction (Hello uses OS_Write0/NewLine/WriteC
 check(4, 'After mode changes and a return to mode 0, *Help output is readable', [vdu],
       lambda: ('HELP' in ' '.join(vdu['back_to_mode0']['tail']), vdu['back_to_mode0']['tail']))
 manual(4, 'Modes 1-15 show readable text in the right colours', 'look at camp-out/vdu-*.png')
-manual(5, 'SWIs on their RISC OS numbers (OS_FSControl &29, OS_ReadUnsigned &21, ...)', 'source: rom/mksynthrom.c SWI table')
-manual(6, 'OS_ReadLine, OS_GetEnv, OS_Control, X SWIs present', 'source')
-manual(7, 'OS_WriteS and OS_Write0 have separate handlers', 'source')
+manual(5, 'SWIs on their RISC OS numbers (OS_FSControl &29, OS_ReadUnsigned &21, ...)', 'source: the OS_* enum in rom/mksynthrom.c; SwiTest covers &10, &11, &21')
+manual(6, 'OS_ReadLine and OS_Control present', 'source (OS_GetEnv and X SWIs: see programs.py)')
+check(7, 'OS_WriteS and OS_Write0 behave differently (SwiTest)', [programs],
+      lambda: (lambda r: (r['ok'], r['out']))(next(r for r in programs if r['cmd'].startswith('SwiTest'))))
 # 8 filing listings
 check(8, '*Cat lists the disc (ReadMe, Docs, Hello)', [disc],
       lambda: (lambda o: (any('ReadMe' in l for l in o) and not any('MESSAGES' in l for l in o), o))(
