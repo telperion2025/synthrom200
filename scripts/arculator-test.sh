@@ -39,6 +39,10 @@ secs=${1:-25}
 root=$(pwd)
 arc=$root/.arculator
 out=$root/arculator-out
+# A fork: the original (github.com/sarah-walker-pcem/arculator) stopped being
+# publicly readable in December 2026.  The commit hash fixes the source, so any
+# repository that has this commit will do.
+ARC_REPO=https://github.com/philpem/arculator
 ARC_COMMIT=03685ef4f2487e337731832e580357e0e883439d
 mkdir -p "$out"
 
@@ -47,8 +51,11 @@ make -s rom
 HOOK_VERSION=5
 if [ ! -x "$arc/arculator" ] || [ "$(cat "$arc/.synthrom200-hook" 2>/dev/null)" != "$HOOK_VERSION" ]; then
     rm -rf "$arc"
-    git clone -q https://github.com/sarah-walker-pcem/arculator "$arc"
-    git -C "$arc" checkout -q "$ARC_COMMIT"
+    git clone -q "$ARC_REPO" "$arc"
+    git -C "$arc" checkout -q --detach "$ARC_COMMIT"
+    if [ "$(git -C "$arc" rev-parse HEAD)" != "$ARC_COMMIT" ]; then
+        echo "FAIL: $ARC_REPO did not give commit $ARC_COMMIT" >&2; exit 1
+    fi
     python3 - "$arc/src/main.c" <<'EOF'
 import sys
 p = sys.argv[1]; s = open(p, newline='').read()
