@@ -66,8 +66,9 @@ Mandatory rules for work on the synthetic ROM (`rom/mksynthrom.c`, image
     +0C service, +18 command table); this ROM uses +0 as the chain link.
 19. **When a table moves, update every pointer to it.**
 
-20. **Leave application space (&8000-&FFFF) to programs.** Kernel workspace
-    lives below &8000 or from &10000 up.
+20. **Leave application space (&8000 to the `OS_GetEnv` limit) to
+    programs.** Kernel workspace lives below &8000, in the module area at
+    &1800000 or in the heap at &1840000.
 21. **Boot must not write to a disc.** `scripts/camp/programs.py` checks it.
 
 ## Process

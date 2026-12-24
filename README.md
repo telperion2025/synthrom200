@@ -39,8 +39,8 @@ It is far from a complete RISC OS 2.00: see
 ## Repository layout
 
 ```text
-rom/          ROM generator (mksynthrom.c), assembler helper (asm.h) and
-              its unit tests, expected ROM hash
+rom/          ROM generator (mksynthrom.c, oscalls.h), assembler helper
+              (asm.h) and its unit tests, expected ROM hash
 scripts/      Arculator test driver and its expected self-test markers
 docs/         status, gap backlog, reconstruction rules, licence inventory
 .github/      CI: generator tests, ROM hash, Arculator boot/keyboard test
