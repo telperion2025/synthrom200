@@ -485,6 +485,7 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
 #define R2_UNKNOWN_CMD_OFF  0x70A40u
 #define R2_SWI_TABLE_OFF    0x71600u       /* {swi, fs reason or 0xFF, handler} */
 #define R2_SWI_TABLE_ENTRIES 27
+#define R2_ERR_RENAME_OFF   0x71340u       /* "Bad rename" */
 #define R2_ERRBLK           0x7B00u        /* RAM: error block given to programs */
 #define R2_ENVSTR           0x7C00u        /* RAM: command line for OS_GetEnv */
 #define R2_VAR1_NAME_OFF    0x71000u
@@ -820,6 +821,254 @@ static uint32_t A_ORR_REG_LSL(int rd, int rn, int rm, int n)
 { return 0xE1800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | ((uint32_t)(n & 31) << 7) | (uint32_t)rm; }
 static uint32_t A_ADD_REG_LSL(int rd, int rn, int rm, int n)
 { return 0xE0800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | ((uint32_t)(n & 31) << 7) | (uint32_t)rm; }
+/* Tidying the ADFS directory buffer at 0x3800 (47 entries of 26 bytes from
+ * +5) and *Rename.  T() branches to a label of this function. */
+static void emit_adfs_names(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp,
+                            uint32_t resolve, uint32_t read_dir, uint32_t write_dir)
+{
+    uint32_t *c = *cp, pc = *pcp;
+    static char site[64][8];
+    unsigned n = 0;
+#define I(x) do { uint32_t w_ = (x); *c++ = w_; pc += 4; } while (0)
+#define L(name) (void)ra_label(ra, name, pc)
+#define T(cond, to) do { snprintf(site[n], sizeof site[n], "an%u", n); \
+        ra_branch(ra, site[n], cond, rom, &c, &pc); ra_patch_sym(ra, site[n], to); \
+        if (++n == sizeof site / sizeof site[0]) enc_fail("emit_adfs_names", n, 0); } while (0)
+    enum { AL = 0xEAu << 24, EQ = 0x0A << 24, NE = 0x1A << 24, HS = 0x2A << 24,
+           LO = 0x3A << 24, PL = 0x5A << 24, HI = (int)(0x8Au << 24), CALL = (int)(0xEBu << 24) };
+
+    /* Close the gap left by the entry at r1.  Uses r0-r2. */
+    L("adfs_drop_entry");
+    I(A_MOV_IMM(2, 0x3C00));
+    I(A_ADD_IMM(2, 2, 0xCB));                   /* end of the entries */
+    L("an_drop");
+    I(A_ADD_IMM(0, 1, 26));
+    I(A_CMP_R(0, 2));
+    I(COND_LO(A_LDRB(0, 1, 26)));
+    I(COND_CS(A_MOV_IMM(0, 0)));
+    I(A_STRB_POST(0, 1, 1));
+    I(A_CMP_R(1, 2));
+    T(NE, "an_drop");
+    I(A_MOV_REG(15, 14));
+
+    /* Put the entries in order of name, ignoring case.  Keeps all registers. */
+    L("adfs_sort_dir");
+    I(A_STMDB(13, 0x40FFu));
+    I(A_MOV_IMM(7, 0x3C00));
+    I(A_ADD_IMM(7, 7, 0xCB));
+    L("an_pass");
+    I(A_MOV_IMM(4, 0));                         /* swaps in this pass */
+    I(A_MOV_IMM(5, 0x3800));
+    I(A_ADD_IMM(5, 5, 5));
+    L("an_pair");
+    I(A_ADD_IMM(6, 5, 26));
+    I(A_CMP_R(6, 7));
+    T(HS, "an_pass_end");
+    I(A_LDRB(0, 6, 0));
+    I(A_TST_IMM(0, 0x7F));
+    T(EQ, "an_pass_end");
+    I(A_MOV_IMM(3, 0));
+    L("an_char");
+    I(A_LDRB_REG(0, 5, 3));
+    I(A_LDRB_REG(1, 6, 3));
+    for (int r = 0; r < 2; r++) {               /* upper case; 0 at the end */
+        I(A_AND_IMM(r, r, 0x7F));
+        I(A_SUB_IMM(2, r, 'a'));
+        I(A_CMP_IMM(2, 26));
+        I(COND_LO(A_SUB_IMM(r, r, 32)));
+        I(A_CMP_IMM(r, 0x21));
+        I(COND_LO(A_MOV_IMM(r, 0)));
+    }
+    I(A_CMP_R(0, 1));
+    T(LO, "an_next");
+    T(HI, "an_swap");
+    I(A_CMP_IMM(0, 0));
+    I(A_ADD_IMM(3, 3, 1));
+    I(COND_NE(A_CMP_IMM(3, 10)));
+    T(NE, "an_char");
+    T(AL, "an_next");
+    L("an_swap");
+    I(A_MOV_IMM(4, 1));
+    I(A_MOV_IMM(3, 25));
+    L("an_swap_byte");
+    I(A_LDRB_REG(0, 5, 3));
+    I(A_LDRB_REG(1, 6, 3));
+    I(A_STRB_REG(1, 5, 3));
+    I(A_STRB_REG(0, 6, 3));
+    I(A_SUBS_IMM(3, 3, 1));
+    T(PL, "an_swap_byte");
+    L("an_next");
+    I(A_MOV_REG(5, 6));
+    T(AL, "an_pair");
+    L("an_pass_end");
+    I(A_CMP_IMM(4, 0));
+    T(NE, "an_pass");
+    I(A_LDMIA(13, 0x40FFu));
+    I(A_MOV_REG(15, 14));
+
+    /* Rename: r1 = old name, r2 = new name (cut up) -> r0 = 1, or 0 if there
+     * is no such object, the new name is in use or not 1 to 10 characters,
+     * or it is in another directory.  Either name may have a path. */
+    L("adfs_rename");
+    I(A_STMDB(13, 0x4FF0u));
+    I(A_SUB_IMM(13, 13, 16));
+    I(A_STR(1, 13, 0));
+    I(A_STR(2, 13, 8));
+    I(A_MOV_REG(4, 2));
+    I(A_MOV_REG(5, 2));                         /* last part of the new name */
+    L("an_leaf");
+    I(A_LDRB_POST(0, 4, 1));
+    I(A_CMP_IMM(0, '.'));
+    I(COND_EQ(A_MOV_REG(5, 4)));
+    I(A_CMP_IMM(0, 0));
+    T(NE, "an_leaf");
+    I(A_STR(5, 13, 4));
+    I(A_SUB_REG(6, 4, 5));                      /* its length + 1 */
+    I(A_SUB_IMM(6, 6, 2));
+    I(A_CMP_IMM(6, 10));
+    T(HS, "an_fail");
+    I(A_MOV_REG(1, 2));
+    I(A_BL(pc, resolve));
+    I(A_CMP_IMM(0, 0));
+    T(NE, "an_fail");                           /* in use */
+    I(A_LDR(4, 13, 4));
+    I(A_LDR(1, 13, 8));
+    I(A_CMP_R(4, 1));
+    T(EQ, "an_current");
+    I(A_SUB_IMM(4, 4, 1));
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 4, 0));                         /* leaves the directory part */
+    I(A_BL(pc, resolve));
+    I(A_CMP_IMM(0, 0));
+    T(EQ, "an_fail");
+    T(AL, "an_parent");
+    L("an_current");
+    I(A_MOV_IMM(5, 0x1F00));
+    I(A_LDR(5, 5, 0x90));                       /* current directory */
+    I(A_CMP_IMM(5, 0));
+    I(COND_EQ(A_MOV_IMM(5, 2)));
+    L("an_parent");
+    I(A_STR(5, 13, 12));
+    I(A_LDR(1, 13, 0));
+    I(A_MOV_IMM(8, 0));
+    I(A_BL(pc, resolve));
+    I(A_CMP_IMM(0, 0));
+    T(EQ, "an_fail");
+    I(A_CMP_IMM(8, 0x3800));                    /* a root has no entry */
+    T(LO, "an_fail");
+    I(A_MOV_IMM(11, 0x7F00));
+    I(A_LDR(11, 11, 0xFC));                     /* the directory in the buffer */
+    I(A_LDR(0, 13, 12));
+    I(A_CMP_R(0, 11));
+    T(NE, "an_fail");
+    I(A_LDR(4, 13, 4));
+    I(A_MOV_IMM(3, 0));
+    I(A_MOV_IMM(2, 0));                         /* 1 after the end */
+    L("an_name");
+    I(A_LDRB_REG(1, 8, 3));
+    I(A_AND_IMM(1, 1, 0x80));                   /* keep the attributes */
+    I(A_MOV_IMM(0, 0));
+    I(A_CMP_IMM(2, 0));
+    T(NE, "an_store");
+    I(A_LDRB_POST(0, 4, 1));
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_MOV_IMM(0, 13)));
+    I(COND_EQ(A_MOV_IMM(2, 1)));
+    L("an_store");
+    I(A_ORR_REG(0, 0, 1));
+    I(A_STRB_REG(0, 8, 3));
+    I(A_ADD_IMM(3, 3, 1));
+    I(A_CMP_IMM(3, 10));
+    T(NE, "an_name");
+    T(CALL, "adfs_sort_dir");
+    I(A_MOV_IMM(7, 0x3800));
+    I(A_ADD_IMM(1, 7, 0x400));
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 1, 0xFF));                      /* no check byte */
+    I(A_MOV_REG(5, 11));
+    I(A_BL(pc, write_dir));
+    T(AL, "an_done");
+    L("an_fail");
+    I(A_MOV_IMM(0, 0));
+    L("an_done");
+    I(A_ADD_IMM(13, 13, 16));
+    I(A_LDMIA(13, 0x4FF0u));
+    I(A_MOV_REG(15, 14));
+
+    /* Create a directory: r1 = name, which may have a path -> r0 = 1, or 0 if
+     * the name is in use or not 1 to 10 characters, or the path is wrong.
+     * adfs_mkdir works in the current directory, so change to the parent
+     * for the call. */
+    L("adfs_mkdir_path");
+    I(A_STMDB(13, 0x4FF0u));
+    I(A_SUB_IMM(13, 13, 8));
+    I(A_STR(1, 13, 0));
+    I(A_MOV_REG(4, 1));
+    I(A_MOV_REG(10, 1));                        /* last part of the name */
+    L("an_mk_leaf");
+    I(A_LDRB_POST(0, 4, 1));
+    I(A_CMP_IMM(0, '.'));
+    I(COND_EQ(A_MOV_REG(10, 4)));
+    I(A_CMP_IMM(0, 0));
+    T(NE, "an_mk_leaf");
+    I(A_SUB_REG(6, 4, 10));                     /* its length + 1 */
+    I(A_SUB_IMM(6, 6, 2));
+    I(A_CMP_IMM(6, 10));
+    T(HS, "an_mk_fail");
+    I(A_STR(10, 13, 4));                        /* the resolver changes r9 and r10 */
+    I(A_BL(pc, resolve));
+    I(A_CMP_IMM(0, 0));
+    T(NE, "an_mk_fail");                        /* in use */
+    I(A_MOV_IMM(11, 0x1F00));
+    I(A_LDR(11, 11, 0x90));                     /* current directory */
+    I(A_LDR(1, 13, 0));
+    I(A_LDR(10, 13, 4));
+    I(A_CMP_R(1, 10));
+    T(EQ, "an_mk_here");
+    I(A_SUB_IMM(8, 10, 1));
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 8, 0));                         /* leaves the directory part */
+    I(A_BL(pc, resolve));
+    I(A_LDR(10, 13, 4));
+    I(A_SUB_IMM(8, 10, 1));
+    I(A_MOV_IMM(1, '.'));
+    I(A_STRB(1, 8, 0));
+    I(A_CMP_IMM(0, 0));
+    T(EQ, "an_mk_fail");
+    I(A_STR(5, 13, 0));
+    I(A_MOV_IMM(7, 0x3800));
+    I(A_BL(pc, read_dir));
+    I(A_CMP_IMM(0, 0));
+    T(EQ, "an_mk_fail");
+    I(A_MOV_IMM(2, 0x3800));
+    for (int k = 0; k < 4; k++) {               /* it must be a directory */
+        I(A_LDRB(0, 2, 1275 + (uint32_t)k));
+        I(A_CMP_IMM(0, (uint32_t)"Hugo"[k]));
+        T(NE, "an_mk_fail");
+    }
+    I(A_LDR(5, 13, 0));
+    I(A_LDR(10, 13, 4));
+    I(A_MOV_IMM(4, 0x1F00));
+    I(A_LDR(11, 4, 0x90));
+    I(A_STR(5, 4, 0x90));
+    L("an_mk_here");
+    I(A_MOV_REG(1, 10));
+    T(CALL, "adfs_mkdir");
+    I(A_MOV_IMM(4, 0x1F00));
+    I(A_STR(11, 4, 0x90));
+    T(AL, "an_mk_done");
+    L("an_mk_fail");
+    I(A_MOV_IMM(0, 0));
+    L("an_mk_done");
+    I(A_ADD_IMM(13, 13, 8));
+    I(A_LDMIA(13, 0x4FF0u));
+    I(A_MOV_REG(15, 14));
+#undef I
+#undef L
+#undef T
+    *cp = c;
+    *pcp = pc;
+}
 static uint32_t A_ADDHI_IMM(int rd, int rn, uint32_t imm)
 { return 0x82800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | A_IMM12(imm); }
 
@@ -887,6 +1136,7 @@ static void check_layout(void)
         { "fx commands",     0x712E0u, 0x20u },
         { "esc commands",    0x71300u, 0x20u },
         { "dir commands",    0x71320u, 0x20u },
+        { "err rename",      R2_ERR_RENAME_OFF, 0x10u },
         { "lib root cmd",    0x71358u, 0x08u },
 
         { "desktop cmd",     0x71360u, 0x08u },
@@ -7763,7 +8013,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_cli_rnm_c1n", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0x20); pc += 4;
     ra_branch(&ra, "i_cli_rnm_c1s", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, 10); pc += 4;
+    *c++ = A_CMP_IMM(7, 63); pc += 4;
     ra_branch(&ra, "i_cli_rnm_c1f", 0xAA000000u, rom, &c, &pc);
     *c++ = A_STRB_POST(0, 6, 1); pc += 4;
     *c++ = A_ADD_IMM(7, 7, 1); pc += 4;
@@ -7792,7 +8042,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_cli_rnm_c2n", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0x20); pc += 4;
     ra_branch(&ra, "i_cli_rnm_c2s", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, 10); pc += 4;
+    *c++ = A_CMP_IMM(7, 63); pc += 4;
     ra_branch(&ra, "i_cli_rnm_c2f", 0xAA000000u, rom, &c, &pc);
     *c++ = A_STRB_POST(0, 6, 1); pc += 4;
     *c++ = A_ADD_IMM(7, 7, 1); pc += 4;
@@ -7806,6 +8056,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(2, 2, 8); pc += 4;
     *c++ = A_ADD_IMM(2, 2, 0x40); pc += 4;
     ra_branch(&ra, "i_cli_rnm_call", 0xEB000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0); pc += 4;
+    ra_branch(&ra, "i_cli_rnm_ok", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(0, 0xB0); pc += 4;     /* &B0: bad rename */
+    *c++ = A_MOV_IMM(1, ROM_BASE_ADDR); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERR_RENAME_OFF & 0xFF0000u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERR_RENAME_OFF & 0xFF00u); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, R2_ERR_RENAME_OFF & 0xFFu); pc += 4;
+    *c++ = A_BL(pc, raise_err_pc); pc += 4;
+    ra_label(&ra, "cli_rnm_ok", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_sym(&ra, "i_cli_rnm_ok", "cli_rnm_ok");
     *c++ = A_MOV_IMM(0, 1); pc += 4;
     ra_branch(&ra, "i_cli_rnm_done", 0xEA000000u, rom, &c, &pc);
     uint32_t cli_try_compact_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -7987,7 +8247,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_cli_cdir_cpn", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0x20); pc += 4;
     ra_branch(&ra, "i_cli_cdir_cps", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, 10); pc += 4;
+    *c++ = A_CMP_IMM(7, 63); pc += 4;
     ra_branch(&ra, "i_cli_cdir_cpf", 0xAA000000u, rom, &c, &pc);
     *c++ = A_STRB_POST(0, 6, 1); pc += 4;
     *c++ = A_ADD_IMM(7, 7, 1); pc += 4;
@@ -8050,7 +8310,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_cli_rmv_cpn", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0x20); pc += 4;
     ra_branch(&ra, "i_cli_rmv_cps", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, 10); pc += 4;
+    *c++ = A_CMP_IMM(7, 63); pc += 4;
     ra_branch(&ra, "i_cli_rmv_cpf", 0xAA000000u, rom, &c, &pc);
     *c++ = A_STRB_POST(0, 6, 1); pc += 4;
     *c++ = A_ADD_IMM(7, 7, 1); pc += 4;
@@ -11639,7 +11899,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(1, 5, 24); pc += 4;
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_STRB(0, 5, 25); pc += 4;
-    *c++ = A_LDR(0, 5, 0); pc += 4;
+    ra_branch(&ra, "i_da_sort", 0xEB000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "i_da_sort", "adfs_sort_dir");
+    *c++ = A_MOV_IMM(0, 0); pc += 4;    /* no check byte */
     *c++ = A_MOV_IMM(1, 0x38); pc += 4;
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
@@ -12427,19 +12689,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t adfs_delete_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 32); pc += 4;
-    *c++ = A_MOV_IMM(11, 0x1F); pc += 4;
-    *c++ = A_MOV_LSL(11, 11, 8); pc += 4;
-    *c++ = A_ADD_IMM(11, 11, 0x90); pc += 4;
-    *c++ = A_LDR(11, 11, 0); pc += 4;   /* CSD parent */
-    *c++ = A_CMP_IMM(11, 0); pc += 4;
-    ra_branch(&ra, "i_ad_parent_ok", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(11, 2); pc += 4;
-    uint32_t ad_parent_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    ra_patch_val(&ra, "i_ad_parent_ok", ad_parent_ok);
+    *c++ = A_MOV_IMM(8, 0); pc += 4;
     *c++ = A_STR(1, 13, 0); pc += 4;
     *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
     *c++ = A_CMP_IMM(0, 0); pc += 4;
     ra_branch(&ra, "i_ad_res_fail", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(8, 0x3800); pc += 4;   /* a root has no entry */
+    ra_branch(&ra, "i_ad_root", 0x3A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(11, 0x7F00); pc += 4;
+    *c++ = A_LDR(11, 11, 0xFC); pc += 4;   /* the directory in the buffer */
     *c++ = A_STR(5, 13, 4); pc += 4;
     *c++ = A_STR(6, 13, 8); pc += 4;
     *c++ = A_STR(8, 13, 12); pc += 4;
@@ -12497,13 +12755,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BL(pc, adfs_map_free_pc); pc += 4;
     uint32_t ad_nofree = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDR(1, 13, 12); pc += 4;
-    *c++ = A_MOV_IMM(2, 26); pc += 4;
+    ra_branch(&ra, "i_ad_drop", 0xEB000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "i_ad_drop", "adfs_drop_entry");
     *c++ = A_MOV_IMM(0, 0); pc += 4;
-    uint32_t ad_zero = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STRB(0, 1, 0); pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 1); pc += 4;
-    *c++ = A_SUBS_IMM(2, 2, 1); pc += 4;
-    ra_branch(&ra, "i_ad_zero_loop", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(1, 0x38); pc += 4;
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
@@ -12522,6 +12776,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDMIA(13, 0x4FF0u); pc += 4;
     *c++ = A_MOV_REG(15, 14); pc += 4;
     ra_patch_val(&ra, "i_ad_res_fail", ad_fail);
+    ra_patch_val(&ra, "i_ad_root", ad_fail);
     ra_patch_val(&ra, "i_ad_notdir", ad_count_pc);
     ra_patch_val(&ra, "i_ad_h", ad_count_pc);
     ra_patch_val(&ra, "i_ad_u", ad_count_pc);
@@ -12531,7 +12786,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_ad_nonempty", ad_fail);
     ra_patch_val(&ra, "i_ad_dscan_loop", ad_dscan);
     ra_patch_val(&ra, "i_ad_nofree", ad_nofree);
-    ra_patch_val(&ra, "i_ad_zero_loop", ad_zero);
     ra_patch_val(&ra, "i_ad_wr_fail", ad_fail);
     ra_patch_val(&ra, "i_ad_ok", ad_done);
     uint32_t afl_save_stub = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -12550,116 +12804,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_afl_save", afl_save_stub);
     ra_patch_val(&ra, "i_afl_del", afl_del_stub);
     ra_patch_val(&ra, "i_afl_app", afl_app_stub);
-    /* ADFS rename: resolve the old name, rewrite the entry name in place,
-     * preserve the access bits and write the directory back.  R1 = old,
-     * R2 = new, returns R0 = 1 on success. */
-    uint32_t adfs_rename_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
-    *c++ = A_SUB_IMM(13, 13, 16); pc += 4;
-    *c++ = A_MOV_IMM(11, 0x1F); pc += 4;
-    *c++ = A_MOV_LSL(11, 11, 8); pc += 4;
-    *c++ = A_ADD_IMM(11, 11, 0x90); pc += 4;
-    *c++ = A_LDR(11, 11, 0); pc += 4;   /* CSD parent */
-    *c++ = A_CMP_IMM(11, 0); pc += 4;
-    ra_branch(&ra, "i_rn_parent_ok", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(11, 2); pc += 4;
-    uint32_t rn_parent_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    ra_patch_val(&ra, "i_rn_parent_ok", rn_parent_ok);
-    *c++ = A_STR(2, 13, 4); pc += 4;
-    *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
-    *c++ = A_CMP_IMM(0, 0); pc += 4;
-    ra_branch(&ra, "i_rn_res_fail", 0x0A000000u, rom, &c, &pc);
-    /* Refuse an existing destination name. */
-    *c++ = A_STR(8, 13, 8); pc += 4;
-    *c++ = A_LDR(1, 13, 4); pc += 4;
-    *c++ = A_BL(pc, adfs_resolve_pc); pc += 4;
-    *c++ = A_CMP_IMM(0, 0); pc += 4;
-    ra_branch(&ra, "i_rn_exists", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_LDR(8, 13, 8); pc += 4;
-    *c++ = A_MOV_IMM(10, 0x1D); pc += 4;
-    *c++ = A_MOV_LSL(10, 10, 8); pc += 4;
-    *c++ = A_ADD_IMM(10, 10, 0xE0); pc += 4;
-    *c++ = A_MOV_IMM(3, 0); pc += 4;
-    uint32_t rn_snap = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(3, 10); pc += 4;
-    ra_branch(&ra, "i_rn_snap_done", 0xAA000000u, rom, &c, &pc);
-    *c++ = A_LDRB_REG(0, 8, 3); pc += 4;
-    *c++ = A_STRB_REG(0, 10, 3); pc += 4;
-    *c++ = A_ADD_IMM(3, 3, 1); pc += 4;
-    *c++ = A_B(pc, rn_snap); pc += 4;
-    uint32_t rn_snap_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(0, 0); pc += 4;
-    *c++ = A_MOV_IMM(3, 0); pc += 4;
-    uint32_t rn_zero = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(3, 10); pc += 4;
-    ra_branch(&ra, "i_rn_zero_done", 0xAA000000u, rom, &c, &pc);
-    *c++ = A_STRB_REG(0, 8, 3); pc += 4;
-    *c++ = A_ADD_IMM(3, 3, 1); pc += 4;
-    *c++ = A_B(pc, rn_zero); pc += 4;
-    uint32_t rn_zero_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDR(4, 13, 4); pc += 4;
-    *c++ = A_MOV_REG(5, 8); pc += 4;
-    *c++ = A_MOV_IMM(3, 0); pc += 4;
-    uint32_t rn_copy = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(3, 10); pc += 4;
-    ra_branch(&ra, "i_rn_copy_done", 0xAA000000u, rom, &c, &pc);
-    *c++ = A_LDRB_POST(0, 4, 1); pc += 4;
-    *c++ = A_CMP_IMM(0, 0); pc += 4;
-    ra_branch(&ra, "i_rn_copy_end", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_STRB_POST(0, 5, 1); pc += 4;
-    *c++ = A_ADD_IMM(3, 3, 1); pc += 4;
-    *c++ = A_B(pc, rn_copy); pc += 4;
-    uint32_t rn_copy_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(3, 10); pc += 4;
-    ra_branch(&ra, "i_rn_pad_skip", 0xAA000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 0x0D); pc += 4;
-    *c++ = A_STRB(0, 5, 0); pc += 4;
-    uint32_t rn_pad_skip = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(3, 0); pc += 4;
-    uint32_t rn_merge = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(3, 10); pc += 4;
-    ra_branch(&ra, "i_rn_merge_done", 0xAA000000u, rom, &c, &pc);
-    *c++ = A_LDRB_REG(1, 10, 3); pc += 4;
-    *c++ = A_AND_IMM(1, 1, 0x80); pc += 4;
-    *c++ = A_LDRB_REG(0, 8, 3); pc += 4;
-    *c++ = A_ORR_REG(0, 0, 1); pc += 4;
-    *c++ = A_STRB_REG(0, 8, 3); pc += 4;
-    *c++ = A_ADD_IMM(3, 3, 1); pc += 4;
-    *c++ = A_B(pc, rn_merge); pc += 4;
-    uint32_t rn_merge_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(1, 0x38); pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
-    *c++ = A_MOV_IMM(0, 0); pc += 4;
-    *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
-    *c++ = A_MOV_IMM(7, 0x38); pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
-    *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
-    *c++ = A_CMP_IMM(0, 0); pc += 4;
-    ra_branch(&ra, "i_rn_wr_fail", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 1); pc += 4;
-    ra_branch(&ra, "i_rn_ok", 0xEA000000u, rom, &c, &pc);
-    uint32_t rn_fail = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(0, 0); pc += 4;
-    uint32_t rn_done = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(6, 0x1E); pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 8); pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0xC0); pc += 4;
-    *c++ = A_STR(0, 6, 0); pc += 4;
-    *c++ = A_ADD_IMM(13, 13, 16); pc += 4;
-    *c++ = A_LDMIA(13, 0x4FF0u); pc += 4;
-    *c++ = A_MOV_REG(15, 14); pc += 4;
-    ra_patch_val(&ra, "i_rn_res_fail", rn_fail);
-    ra_patch_val(&ra, "i_rn_exists", rn_fail);
-    ra_patch_val(&ra, "i_rn_snap_done", rn_snap_done);
-    ra_patch_val(&ra, "i_rn_zero_done", rn_zero_done);
-    ra_patch_val(&ra, "i_rn_copy_done", rn_copy_done);
-    ra_patch_val(&ra, "i_rn_copy_end", rn_copy_done);
-    ra_patch_val(&ra, "i_rn_pad_skip", rn_pad_skip);
-    ra_patch_val(&ra, "i_rn_merge_done", rn_merge_done);
-    ra_patch_val(&ra, "i_rn_wr_fail", rn_fail);
-    ra_patch_val(&ra, "i_rn_ok", rn_done);
-    uint32_t adfs_mkdir_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    emit_adfs_names(&ra, rom, &c, &pc, adfs_resolve_pc, adfs_read_dir_pc,
+                    adfs_write_dir_pc);
+    ra_label(&ra, "adfs_mkdir", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 16); pc += 4;
     *c++ = A_STR(1, 13, 0); pc += 4;
@@ -12758,7 +12905,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_mk_dir_fail", mk_free);
     ra_patch_val(&ra, "i_mk_ok", mk_done);
     uint32_t afl_mkdir_stub_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_BL(pc, adfs_mkdir_pc); pc += 4;
+    ra_branch(&ra, "i_afl_mkdir_call", 0xEB000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "i_afl_mkdir_call", "adfs_mkdir_path");
     ra_branch(&ra, "i_afl_mkdir_ret", 0xEA000000u, rom, &c, &pc);
     ra_patch_val(&ra, "i_afl_mkdir", afl_mkdir_stub_pc);
     uint32_t adfs_wrlea_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -14329,7 +14477,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_cli_rnm_c2n", cli_rnm_c2e);
     ra_patch_val(&ra, "i_cli_rnm_c2s", cli_rnm_c2e);
     ra_patch_val(&ra, "i_cli_rnm_c2f", cli_try_dir_pc);
-    ra_patch_val(&ra, "i_cli_rnm_call", adfs_rename_pc);
+    ra_patch_sym(&ra, "i_cli_rnm_call", "adfs_rename");
     ra_patch_val(&ra, "i_cli_rnm_done", done_pc);
     ra_patch_val(&ra, "i_cli_cdir_0", cli_try_rmv_pc);
     ra_patch_val(&ra, "i_cli_cdir_1", cli_try_rmv_pc);
@@ -14341,7 +14489,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_cli_cdir_cps", cli_cdir_cpe);
     ra_patch_val(&ra, "i_cli_cdir_cpf", cli_try_rmv_pc);
     ra_patch_val(&ra, "i_cli_cdir_empty", cli_try_rmv_pc);
-    ra_patch_val(&ra, "i_cli_cdir_call", adfs_mkdir_pc);
+    ra_patch_sym(&ra, "i_cli_cdir_call", "adfs_mkdir_path");
     ra_patch_val(&ra, "i_cli_cdir_done", done_pc);
     rom[i_cli_dir_0] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_0 * 4, cli_try_lib_pc);
     rom[i_cli_dir_1] = A_BNE(ROM_BASE_ADDR + (uint32_t)i_cli_dir_1 * 4, cli_try_lib_pc);
@@ -14918,6 +15066,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         static const char errfs[] = "Filing system not found";
         static const char errreason[] = "Bad reason code";
         static const char errcli[] = "Unknown command";
+        memcpy((uint8_t *)rom + R2_ERR_RENAME_OFF, "Bad rename", 11);
         static const char errtype[] = "No run action for this file type";
         static const char errmem[] = "Program does not fit in memory";
         static const char errdisc[] = "Disc read error";

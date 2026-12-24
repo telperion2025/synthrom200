@@ -71,7 +71,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*CAT`, `*MOUNTS`, unknown-command errors. Also recognised (several are
   partial; see the backlog): `*HELP`, `*CAT`,
   `*MOUNTS`, `*RESOURCES`, `*RUN`, `*SET`, `*IF/*ELSE/*ENDIF`, `*ERROR`, `*DIR`,
-  `*LIB`, `*CDIR`, `*REMOVE`, `*FREE`, `*MAP`, `*COMPACT`, `*DESKTOP`
+  `*LIB`, `*CDIR`, `*REMOVE`, `*RENAME`, `*FREE`, `*MAP`, `*COMPACT`, `*DESKTOP`
   (stub).
 
 ## Fixed in the Arculator bring-up (December 2026)
