@@ -1751,8 +1751,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      */
     uint32_t adfs_map_compact_pc; /* forward */
     uint32_t adfs_resolve_pc;     /* forward */
-    uint32_t adfs_mkdir_fwd;      /* forward: OS_File 8 / *CDIR */
-    uint32_t adfs_read_fwd;       /* forward: directory readback */
     uint32_t adfs_append_pc;      /* forward: OS_File 7 */
     uint32_t relocate_ws_pc;      /* forward: workspace descriptor pass */
     uint32_t servicecall_pc;      /* forward: service call dispatch */
@@ -2758,9 +2756,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_label(&ra, "kinit_ret", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_sym(&ra, "kinit_go", "kinit");
 
-    /* R200-F04/F10: mount ADFS early and exercise the CSD-relative path
-     * through OS_File.  With no disc the geometry checks fail cleanly; with
-     * a disc attached this creates/locates/removes TSTDIR. */
+    /* R200-F04/F10: mount ADFS before the prompt.  Boot only ever reads a
+     * disc in the drive: it must never write to it. */
     /* Publish the mount table early (the original pass lives after the
      * prompt loop and is unreachable). */
     *c++ = A_MOV_IMM(4, 0x38);       pc += 4;
@@ -2822,390 +2819,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(6, 6, 0x70);    pc += 4;
     *c++ = A_MOV_IMM(0, 1);          pc += 4;
     *c++ = A_STR(0, 6, 0);           pc += 4;   /* writable flag */
-    /* Disc read diagnostic: OS_FSControl 5 reports ADFS free bytes. */
+    /* Disc read diagnostic: OS_FSControl 5 reports ADFS free bytes
+     * (0 with no disc).  Read-only. */
     *c++ = A_MOV_IMM(0, 5);          pc += 4;
     *c++ = A_MOV_IMM(12, 29);        pc += 4;
     *c++ = A_SWI(29);                pc += 4;
     *c++ = A_STR(0, 7, 0x48);        pc += 4;   /* marker[5c8] = free bytes */
-    /* With a disc present, create TSTDIR and resolve it directly (no CLI
-     * error path): mkdir result, resolve result, resolved sector. */
-    *c++ = A_CMP_IMM(0, 0);          pc += 4;
-    ra_branch(&ra, "i_f04b_nodisc", 0x0A000000u, rom, &c, &pc);
-    /* OS_File 8 creates E2EDIR through the FS dispatcher. */
-    *c++ = A_MOV_IMM(0, 8);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x68);    pc += 4;
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0x78);        pc += 4;   /* marker[5f8] = OS_File 8 */
-    *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
-    *c++ = A_STR(0, 7, 0x7C);        pc += 4;   /* marker[5fc] = returned */
-    /* OS_File 0 reads E2EDIR back. */
-    *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x68);    pc += 4;
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0x80);        pc += 4;   /* marker[600] = OS_File 0 */
-    *c++ = A_MOV_IMM(8, 0x5C0);      pc += 4;
-    *c++ = A_LDR(0, 8, 0);           pc += 4;
-    *c++ = A_STR(0, 7, 0x84);        pc += 4;   /* marker[604] = type */
-    /* *CDIR C1DIR through the CLI, then OS_File 0 reads it back. */
-    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x70);    pc += 4;   /* "CDIR C1DIR" */
-    *c++ = A_MOV_IMM(12, 5);         pc += 4;
-    *c++ = A_SWI(5);                 pc += 4;
-    *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
-    *c++ = A_STR(0, 7, 0x88);        pc += 4;   /* marker[608] = CDIR returned */
-    *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x75);    pc += 4;   /* "C1DIR" */
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_STR(0, 7, 0x8C);        pc += 4;   /* marker[60c] = OS_File 0 */
-    *c++ = A_MOV_IMM(8, 0x5C0);      pc += 4;
-    *c++ = A_LDR(0, 8, 0);           pc += 4;
-    *c++ = A_STR(0, 7, 0x90);        pc += 4;   /* marker[610] = type */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x24);    pc += 4;   /* "TSTDIR" */
-    BL_FWD(adfs_mkdir_fwd);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0x60);        pc += 4;   /* marker[5e0] = mkdir */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x24);    pc += 4;
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0x64);        pc += 4;   /* marker[5e4] = resolve */
-    *c++ = A_STR(5, 7, 0x68);        pc += 4;   /* marker[5e8] = sector */
-    /* Control: resolve the bare root "$". */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x34);    pc += 4;   /* "$" */
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0x6C);        pc += 4;   /* marker[5ec] = root resolve */
-    *c++ = A_STR(5, 7, 0x70);        pc += 4;   /* marker[5f0] = root sector */
-    /* OS_File 1 save F1FILE, read info, delete, confirm gone. */
-    *c++ = A_MOV_IMM(0, 1);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0xC0);    pc += 4;   /* "F1FILE" */
-    *c++ = A_MOV_IMM(2, 0);          pc += 4;
-    *c++ = A_MOV_IMM(3, 0);          pc += 4;
-    *c++ = A_MOV_IMM(4, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 20);      pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0xD0);    pc += 4;   /* data */
-    *c++ = A_ADD_IMM(5, 4, 8);       pc += 4;   /* end */
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_STR(0, 7, 0x94);        pc += 4;   /* marker[614] = save */
-    /* read info */
-    *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0xC0);    pc += 4;
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_STR(0, 7, 0x98);        pc += 4;   /* marker[618] = info */
-    *c++ = A_MOV_IMM(8, 0x5C0);      pc += 4;
-    *c++ = A_LDR(0, 8, 0);           pc += 4;
-    *c++ = A_STR(0, 7, 0x9C);        pc += 4;   /* marker[61c] = type */
-    *c++ = A_MOV_IMM(8, 0x580);      pc += 4;
-    *c++ = A_LDR(0, 8, 0);           pc += 4;
-    *c++ = A_STR(0, 7, 0xA0);        pc += 4;   /* marker[620] = length */
-    /* OS_File 6 deletes the saved F1FILE, then confirm it is gone. */
-    *c++ = A_MOV_IMM(0, 6);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0xC0);    pc += 4;   /* "F1FILE" */
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_STR(0, 7, 0xA4);        pc += 4;   /* marker[624] = delete */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0xC0);    pc += 4;
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xA8);        pc += 4;   /* marker[628] = gone */
-    /* The map must still allocate after a delete. */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0xE0);    pc += 4;   /* "T2DIR" */
-    BL_FWD(adfs_mkdir_fwd);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xB0);        pc += 4;   /* marker[630] = post-delete mkdir */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0xE0);    pc += 4;
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xB4);        pc += 4;   /* marker[634] = post-delete resolve */
-    /* Save F2FILE, rename it to G2FILE, confirm old gone/new present. */
-    *c++ = A_MOV_IMM(0, 1);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;   /* "F2FILE" */
-    *c++ = A_MOV_IMM(2, 0);          pc += 4;
-    *c++ = A_MOV_IMM(3, 0);          pc += 4;
-    *c++ = A_MOV_IMM(4, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 20);      pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0xD0);    pc += 4;   /* data */
-    *c++ = A_ADD_IMM(5, 4, 8);       pc += 4;
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_STR(0, 7, 0xB8);        pc += 4;   /* marker[638] = save2 */
-    /* *RENAME F2FILE G2FILE */
-    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x10);    pc += 4;   /* "RENAME F2FILE G2FILE" */
-    *c++ = A_MOV_IMM(12, 5);         pc += 4;
-    *c++ = A_SWI(5);                 pc += 4;
-    *c++ = A_STR(0, 7, 0xBC);        pc += 4;   /* marker[63c] = rename result */
-    /* old name gone */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;   /* "F2FILE" */
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xC0);        pc += 4;   /* marker[640] = old gone */
-    /* new name present */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x08);    pc += 4;   /* "G2FILE" */
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xC4);        pc += 4;   /* marker[644] = new present */
-    /* CSD-relative: create D1DIR, *DIR into it, save D1FILE, then look it up
-     * from the root as D1DIR.D1FILE. */
-    *c++ = A_MOV_IMM(0, 8);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x30);    pc += 4;   /* D1DIR */
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_STR(0, 7, 0xC8);        pc += 4;   /* marker[648] = mkdir */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x30);    pc += 4;   /* D1DIR */
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xE8);        pc += 4;   /* marker[668] = D1DIR resolve */
-    /* *DIR D1DIR */
-    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x40);    pc += 4;   /* "DIR D1DIR" */
-    *c++ = A_MOV_IMM(12, 5);         pc += 4;
-    *c++ = A_SWI(5);                 pc += 4;
-    *c++ = A_MOV_IMM(0, 0xAA);       pc += 4;
-    *c++ = A_STR(0, 7, 0xCC);        pc += 4;   /* marker[64c] = DIR returned */
-    *c++ = A_MOV_IMM(8, 0x1F);       pc += 4;
-    *c++ = A_MOV_LSL(8, 8, 8);       pc += 4;
-    *c++ = A_ADD_IMM(8, 8, 0x90);    pc += 4;
-    *c++ = A_LDR(0, 8, 0);           pc += 4;
-    *c++ = A_STR(0, 7, 0xD0);        pc += 4;   /* marker[650] = CSD */
-    *c++ = A_MOV_IMM(0, 1);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x38);    pc += 4;   /* D1FILE */
-    *c++ = A_MOV_IMM(2, 0);          pc += 4;
-    *c++ = A_MOV_IMM(3, 0);          pc += 4;
-    *c++ = A_MOV_IMM(4, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 20);      pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0xD0);    pc += 4;
-    *c++ = A_ADD_IMM(5, 4, 8);       pc += 4;
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xD4);        pc += 4;   /* marker[654] = CSD save */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x38);    pc += 4;
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xD8);        pc += 4;   /* marker[658] = relative resolve */
-    /* Back to root, resolve nested D1DIR.D1FILE. */
-    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x1300);  pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x0030);  pc += 4;   /* "DIR $" */
-    *c++ = A_MOV_IMM(12, 5);         pc += 4;
-    *c++ = A_SWI(5);                 pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x50);    pc += 4;   /* D1DIR.D1FILE */
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x580);   pc += 4;
-    *c++ = A_STR(0, 7, 0xE0);        pc += 4;   /* marker[660] = nested resolve */
-    /* Re-enter the CSD, then append to D1FILE. */
-    *c++ = A_MOV_IMM(0, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 20);      pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(0, 0, 0x40);    pc += 4;   /* "DIR D1DIR" */
-    *c++ = A_MOV_IMM(12, 5);         pc += 4;
-    *c++ = A_SWI(5);                 pc += 4;
-    /* Fill 16 bytes at 0x3F40 and append them to D1FILE via OS_File 7. */
-    *c++ = A_MOV_IMM(1, 0x3F);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 8);       pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x40);    pc += 4;
-    *c++ = A_MOV_IMM(2, 0x80);       pc += 4;
-    *c++ = A_MOV_IMM(3, 16);         pc += 4;
-    uint32_t ap_fill = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STRB_POST(2, 1, 1);     pc += 4;
-    *c++ = A_ADD_IMM(2, 2, 1);       pc += 4;
-    *c++ = A_SUBS_IMM(3, 3, 1);      pc += 4;
-    ra_branch(&ra, "i_f04ap_fill", 0x1A000000u, rom, &c, &pc);
-    ra_patch_val(&ra, "i_f04ap_fill", ap_fill);
-    *c++ = A_MOV_IMM(0, 7);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x38);    pc += 4;   /* D1FILE */
-    *c++ = A_MOV_IMM(2, 0);          pc += 4;
-    *c++ = A_MOV_IMM(3, 0);          pc += 4;
-    *c++ = A_MOV_IMM(4, 0x3F);       pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x40);    pc += 4;
-    *c++ = A_ADD_IMM(5, 4, 16);      pc += 4;
-    *c++ = A_MOV_IMM(12, 8);         pc += 4;
-    *c++ = A_SWI(8);                 pc += 4;
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x660);   pc += 4;
-    *c++ = A_STR(0, 7, 4);           pc += 4;   /* marker[664] = append */
-    /* Resolve relative D1FILE and read its length. */
-    *c++ = A_MOV_IMM(1, 0x38);       pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 20);      pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x070000);pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x2200);  pc += 4;
-    *c++ = A_ADD_IMM(1, 1, 0x38);    pc += 4;
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_MOV_IMM(7, 2);          pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 24);      pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 0x660);   pc += 4;
-    *c++ = A_STR(0, 7, 0x0C);        pc += 4;   /* marker[66c] = resolve */
-    *c++ = A_LDR(0, 8, 18);          pc += 4;   /* entry length */
-    *c++ = A_STR(0, 7, 0x10);        pc += 4;   /* marker[670] = length */
-    /* Read the file's first sector and check the 16 appended bytes. */
-    *c++ = A_MOV_IMM(7, 0x36);       pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;
-    BL_FWD(adfs_read_fwd);
-    *c++ = A_CMP_IMM(0, 0);          pc += 4;
-    ra_branch(&ra, "i_f04ap_rd_fail", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(2, 0x36);       pc += 4;
-    *c++ = A_MOV_LSL(2, 2, 8);       pc += 4;
-    *c++ = A_MOV_IMM(0, 1);          pc += 4;   /* match default */
-    {
-        int bad_idx[16];
-        for (int bi = 0; bi < 16; bi++) {
-            *c++ = A_LDRB(1, 2, (uint32_t)(8 + bi)); pc += 4;
-            *c++ = A_CMP_IMM(1, (uint32_t)(0x80 + bi)); pc += 4;
-            bad_idx[bi] = (int)(c - rom);
-            *c++ = A_BNE(pc, 0); pc += 4;
-        }
-        ra_branch(&ra, "i_f04ap_good", 0xEA000000u, rom, &c, &pc);
-        uint32_t ap_bad = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-        *c++ = A_MOV_IMM(0, 0);      pc += 4;
-        uint32_t ap_store_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-        *c++ = A_MOV_IMM(7, 2);      pc += 4;
-        *c++ = A_MOV_LSL(7, 7, 24);  pc += 4;
-        *c++ = A_ADD_IMM(7, 7, 0x670); pc += 4;
-        *c++ = A_STR(0, 7, 8);       pc += 4;   /* marker[678] = content match */
-        for (int bi = 0; bi < 16; bi++)
-            rom[bad_idx[bi]] = A_BNE(ROM_BASE_ADDR + (uint32_t)bad_idx[bi] * 4, ap_bad);
-        ra_patch_val(&ra, "i_f04ap_good", ap_store_pc);
-        ra_patch_val(&ra, "i_f04ap_rd_fail", ap_bad);
-    }
-    uint32_t f04b_nodisc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    ra_patch_val(&ra, "i_f04b_nodisc", f04b_nodisc);
 
     /* Supervisor prompt: the loop below prints "* " (it used to be printed
      * twice, giving "* * " on the first line). */
@@ -11078,7 +10697,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* Read one ADFS sector: R5 = logical sector, R7 = destination. */
     adfs_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    adfs_read_fwd = adfs_read_pc;
     *c++ = A_LSR_IMM(8, 5, 5);      pc += 4;   /* track */
     *c++ = A_MOV_LSL(9, 5, 27);     pc += 4;
     *c++ = A_LSR_IMM(9, 9, 27);     pc += 4;   /* rem */
@@ -13187,7 +12805,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_rn_wr_fail", rn_fail);
     ra_patch_val(&ra, "i_rn_ok", rn_done);
     uint32_t adfs_mkdir_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    adfs_mkdir_fwd = adfs_mkdir_pc;
     *c++ = A_STMDB(13, 0x4FF0u); pc += 4;
     *c++ = A_SUB_IMM(13, 13, 16); pc += 4;
     *c++ = A_STR(1, 13, 0); pc += 4;
@@ -15429,18 +15046,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         { static const char d1[] = "DIR TSTDIR"; for (unsigned i = 0; i < sizeof d1; i++) rb[R2_DIRCMD_OFF + i] = (uint8_t)d1[i]; }
         { static const char d2[] = "DIR $"; for (unsigned i = 0; i < sizeof d2; i++) rb[R2_DIRCMD_OFF + 0x10 + i] = (uint8_t)d2[i]; }
         { static const char l1[] = "LIB $"; for (unsigned i = 0; i < sizeof l1; i++) rb[R2_LIBROOT_OFF + i] = (uint8_t)l1[i]; }
-        { static const char e2[] = "E2EDIR"; for (unsigned i = 0; i < sizeof e2; i++) rb[0x71368u + i] = (uint8_t)e2[i]; }
-        { static const char c1[] = "CDIR C1DIR"; for (unsigned i = 0; i < sizeof c1; i++) rb[0x71370u + i] = (uint8_t)c1[i]; }
-        { static const char f1[] = "F1FILE"; for (unsigned i = 0; i < sizeof f1; i++) rb[0x713C0u + i] = (uint8_t)f1[i]; }
-        { static const char fd[] = "ADFSDATA"; for (unsigned i = 0; i < sizeof fd; i++) rb[0x713D0u + i] = (uint8_t)fd[i]; }
-        { static const char t2[] = "T2DIR"; for (unsigned i = 0; i < sizeof t2; i++) rb[0x713E0u + i] = (uint8_t)t2[i]; }
-        { static const char r1[] = "F2FILE"; for (unsigned i = 0; i < sizeof r1; i++) rb[0x72200u + i] = (uint8_t)r1[i]; }
-        { static const char r2[] = "G2FILE"; for (unsigned i = 0; i < sizeof r2; i++) rb[0x72208u + i] = (uint8_t)r2[i]; }
-        { static const char rc[] = "RENAME F2FILE G2FILE"; for (unsigned i = 0; i < sizeof rc; i++) rb[0x72210u + i] = (uint8_t)rc[i]; }
-        { static const char d1[] = "D1DIR"; for (unsigned i = 0; i < sizeof d1; i++) rb[0x72230u + i] = (uint8_t)d1[i]; }
-        { static const char df[] = "D1FILE"; for (unsigned i = 0; i < sizeof df; i++) rb[0x72238u + i] = (uint8_t)df[i]; }
-        { static const char dc[] = "DIR D1DIR"; for (unsigned i = 0; i < sizeof dc; i++) rb[0x72240u + i] = (uint8_t)dc[i]; }
-        { static const char dp[] = "D1DIR.D1FILE"; for (unsigned i = 0; i < sizeof dp; i++) rb[0x72250u + i] = (uint8_t)dp[i]; }
         { static const char dk[] = "DESKTOP"; for (unsigned i = 0; i < sizeof dk; i++) rb[R2_DESKTOP_CMD_OFF + i] = (uint8_t)dk[i]; }
         { static const char db[] = "synthrom200 desktop shell (RDF stub)\r"; for (unsigned i = 0; i < sizeof db; i++) rb[R2_DESKTOP_BANNER_OFF + i] = (uint8_t)db[i]; }
         { static const char es[] = "StubError"; for (unsigned i = 0; i < sizeof es; i++) rb[R2_ERRSTR2_OFF + i] = (uint8_t)es[i]; }

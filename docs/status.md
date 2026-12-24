@@ -23,7 +23,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - the screen is not blank (screenshots in `arculator-out/`);
 - the displayed picture matches screen memory line for line (nothing
   overlays the text);
-- the 142 self-test marker words written during boot match
+- the 140 self-test marker words written during boot match
   `scripts/arculator-markers.expected` (0x1a4, a timer count, is not
   compared; 0x194, an installed handler address, must be non-zero);
 - typing `HEAP` with Shift held + Return leaves `HEAP` in the line buffer
