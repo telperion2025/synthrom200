@@ -145,7 +145,6 @@ enum {
 };
 #define SWI_KEEP 0x80000000u    /* dispatcher frame: r0-r3 come back unchanged */
 #define APP_BASE  0x8000u       /* application space: programs load here */
-#define APP_LIMIT 0x10000u      /* ... and end below the module area */
 #define SVC_STACK 0x6000u       /* SVC stack 0x5100-0x5FFF, grows down */
 #define USR_STACK 0x7000u       /* USR stack 0x6000-0x6FFF, grows down */
 #define A_SPIN        0xEAFFFFFEu
@@ -155,6 +154,16 @@ enum {
 /* Video memory lives 256K into DRAM so multi-bank/large modes never overlap
  * the logical pages the ROM maps at physical 0x8000 (stack, font cache). */
 #define R2_SCREEN_OFF   0x00040000u
+#define VIDEO_SIZE      0x00028000u     /* 160K: the largest mode, or two of 80K */
+/* Logical memory above application space, where RISC OS 2 puts it.  See
+ * r2_logical_of() for the physical pages behind it. */
+#define RMA_BASE      0x01800000u     /* module headers and variables, 32K */
+#define RMA_SIZE      0x00008000u
+#define HEAP_BASE     0x01840000u     /* relocatable module area heap, 64K */
+#define HEAP_SIZE     0x00010000u
+#define SCREEN_LOGICAL (0x02000000u - VIDEO_SIZE)
+#define SYSTEM_RAM    (0x8000u + VIDEO_SIZE + RMA_SIZE + HEAP_SIZE)
+                                      /* the rest is 0-APP_BASE + programs */
 #define ROM_WORDS     0x400u   /* 4KB dummy ROM image */
 
 #include "asm.h"
@@ -1069,6 +1078,24 @@ static void emit_adfs_names(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
     *cp = c;
     *pcp = pc;
 }
+
+/* The logical address of a physical RAM page.  From the bottom of RAM:
+ *   32K unused, kernel workspace and the first 192K of application space,
+ *   screen memory, module area, heap, the rest of application space.
+ * Application space is contiguous from &8000 to RAM size - SYSTEM_RAM. */
+static uint32_t r2_logical_of(uint32_t phys)
+{
+    uint32_t rma = R2_SCREEN_OFF + VIDEO_SIZE, heap = rma + RMA_SIZE;
+    if (phys < R2_SCREEN_OFF)
+        return phys - 0x8000u;
+    if (phys < rma)
+        return phys - R2_SCREEN_OFF + SCREEN_LOGICAL;
+    if (phys < heap)
+        return phys - rma + RMA_BASE;
+    if (phys < heap + HEAP_SIZE)
+        return phys - heap + HEAP_BASE;
+    return phys - SYSTEM_RAM;
+}
 static uint32_t A_ADDHI_IMM(int rd, int rn, uint32_t imm)
 { return 0x82800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | A_IMM12(imm); }
 
@@ -1081,9 +1108,9 @@ static void check_rom_handler(const char *name, uint32_t h)
 static uint32_t module_code_off(const char *name, uint32_t h)
 {
     check_rom_handler(name, h);
-    if (h < 0x100C0u)
-        enc_fail(name, h, 0x100C0u);
-    uint32_t off = h - 0x100C0u;
+    if (h < (RMA_BASE + 0xC0u))
+        enc_fail(name, h, (RMA_BASE + 0xC0u));
+    uint32_t off = h - (RMA_BASE + 0xC0u);
     if (off > 0x03FFFFFCu)
         enc_fail(name, off, 0x03FFFFFCu);
     return off;
@@ -1179,7 +1206,6 @@ static void check_layout(void)
         { "workspace desc",  0x71010u, 0x60u },
         { "KERN workspace",  0x1F10u, 0x10u },
         { "service probe",   0xBF8u, 0x08u },
-        { "service probe2",  0x10100u, 0x30u },
     };
     static const struct fixed_range ram[] = {
         { "handle slots",    0x1400u, 0x40u },
@@ -1223,9 +1249,9 @@ static void check_layout(void)
         { "stacks",          0x5100u, 0x1F00u },
         { "error text",      R2_ERRBLK, 0x100u },
         { "command tail",    R2_ENVSTR, 0x100u },
-        { "application",     APP_BASE, APP_LIMIT - APP_BASE },
-        { "module area",     0x10000u, 0x100u },
-        { "heap",            0x20000u, 0x10000u },
+        { "application",     APP_BASE, R2_SCREEN_OFF - 0x8000u - APP_BASE },
+        
+        
     };
     for (unsigned i = 0; i < sizeof rom / sizeof rom[0]; i++) {
         if (rom[i].start + rom[i].len > 0x80000u)
@@ -1798,8 +1824,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(11, 11, 0); pc += 4;               /* MEMC control */
 
     /* Program CAM words for detected_size / page_size pages, minus the 32K of
-     * physical RAM deliberately left unused at the bottom, so logical L
-     * maps to physical L + 0x8000 whatever the page size. */
+     * physical RAM deliberately left unused at the bottom, so kernel
+     * workspace L is at physical L + 0x8000 whatever the page size. */
     *c++ = A_ADD_IMM(9, 10, 12); pc += 4;           /* r9 = log2(page size) */
     *c++ = A_LSR_REG(5, 4, 9); pc += 4;             /* r5 = physical pages */
     *c++ = A_MOV_IMM(9, 8); pc += 4;
@@ -1821,13 +1847,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t cam_done = ra_label(&ra, "cam_done", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_sym(&ra, "cam_done_br", "cam_done");
 
-    /* Zero all CAM-mapped RAM through the new logical mapping. */
+    /* Zero all CAM-mapped RAM, through the physical window. */
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_MOV_IMM(1, 0); pc += 4;
     *c++ = A_MOV_IMM(2, 0); pc += 4;
     *c++ = A_MOV_IMM(3, 0); pc += 4;
-    *c++ = A_MOV_IMM(5, 0); pc += 4;                /* logical dest */
-    *c++ = A_SUB_IMM(6, 4, 0x8000); pc += 4;        /* skip the unused last page */
+    *c++ = A_MOV_IMM(5, 0x02000000u); pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 0x8000); pc += 4;
+    *c++ = A_SUB_IMM(6, 4, 0x8000); pc += 4;        /* skip the unused first 32K */
     *c++ = A_LSR_IMM(6, 6, 4); pc += 4;             /* 16-byte blocks */
     uint32_t zero_loop = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMIA(5, 0x0f); pc += 4;
@@ -1857,12 +1884,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = R2_MEMC_CTRL_NOPS; pc += 4;
     ra_patch_val(&ra, "s1_memc_nops", s1_nops_pc);
     /* Three 256-entry CAM tables (1 KiB apart) for page-size codes 1, 2, 3.
-     * Logical page p maps to physical page p + (32K / page size). */
+     * Entry p is for physical page p + (32K / page size). */
     uint32_t cam_table_pc = ra_label(&ra, "cam_table_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     for (int code = 1; code <= 3; code++) {
         uint32_t skip = 8u >> code, maxp = (code == 3) ? 256u : 128u;
         for (uint32_t p = 0; p < 256; p++) {
-            *c++ = (p + skip < maxp) ? r2_cam_word_ps(code, p, p + skip) : 0xffffffffu;
+            *c++ = (p + skip < maxp) ? r2_cam_word_ps(code,
+                r2_logical_of((p + skip) << (12 + code)) >> (12 + code), p + skip) : 0xffffffffu;
             pc += 4;
         }
     }
@@ -3203,8 +3231,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(1, 1, R2_FS_NAME_OFF & 0xFF00u);   pc += 4;
     *c++ = A_ADD_IMM(1, 1, R2_FS_NAME_OFF & 0xFFu);     pc += 4;
     *c++ = A_STR(1, 2, 0x28);       pc += 4;   /* FS name pointer */
-    *c++ = A_MOV_IMM(1, 1);         pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 16);     pc += 4;
+    *c++ = A_MOV_IMM(1, RMA_BASE); pc += 4;
     *c++ = A_STR(1, 2, 0x2C);       pc += 4;   /* FS version 1.00 */
     *c++ = A_MOV_IMM(1, 0);         pc += 4;
     *c++ = A_STR(1, 2, 0x30);       pc += 4;   /* FS match count */
@@ -3239,9 +3266,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 15);        pc += 4;
     *c++ = A_STR(1, 2, 0xCC);       pc += 4;   /* FS operation entries */
 
-    /* Initialise a single free heap block at 0x20000. */
-    *c++ = A_MOV_IMM(1, 2);         pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 16);     pc += 4;   /* 0x20000 */
+    /* Initialise a single free heap block at HEAP_BASE. */
+    *c++ = A_MOV_IMM(1, HEAP_BASE); pc += 4;
     *c++ = A_MOV_IMM(3, 0xFF);      pc += 4;
     *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
     *c++ = A_SUB_IMM(3, 3, 12);     pc += 4;   /* 0xFFF4 */
@@ -3250,7 +3276,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(3, 1, 4);          pc += 4;   /* free */
     *c++ = A_STR(3, 1, 8);          pc += 4;   /* next = 0 */
 
-    /* Kernel module area: copy the four static headers into RAM at 0x10000
+    /* Kernel module area: copy the four static headers into RAM at RMA_BASE
      * and relink them there as the kernel's module list. */
     uint32_t module_init_pc[4];
     *c++ = A_MOV_IMM(0, 0x38);      pc += 4;
@@ -3258,16 +3284,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(0, 0, R2_MODULE_OFF & 0xFF0000u); pc += 4;
     *c++ = A_ADD_IMM(0, 0, R2_MODULE_OFF & 0xFF00u);   pc += 4;
     *c++ = A_ADD_IMM(0, 0, R2_MODULE_OFF & 0xFFu);     pc += 4;
-    *c++ = A_MOV_IMM(1, 1);         pc += 4;
-    *c++ = A_MOV_LSL(1, 1, 16);     pc += 4;
+    *c++ = A_MOV_IMM(1, RMA_BASE); pc += 4;
     *c++ = A_MOV_IMM(2, 8);         pc += 4;
     uint32_t modcopy_loop = pc;
     *c++ = A_LDMIA(0, 0x07F8u);     pc += 4;
     *c++ = A_STMIA(1, 0x07F8u);     pc += 4;
     *c++ = A_SUBS_IMM(2, 2, 1);     pc += 4;
     *c++ = A_BNE(pc, modcopy_loop);  pc += 4;
-    *c++ = A_MOV_IMM(3, 1);         pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 16);     pc += 4;   /* 0x10000 */
+    *c++ = A_MOV_IMM(3, RMA_BASE); pc += 4;
     *c++ = A_ADD_IMM(4, 3, 0x40);   pc += 4;
     *c++ = A_STR(4, 3, 0);          pc += 4;
     *c++ = A_ADD_IMM(4, 3, 0x80);   pc += 4;
@@ -3284,8 +3308,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(4, 4, R2_MODULE4_CMD_RAM_TABLE_OFF & 0xFF00u);   pc += 4;
     *c++ = A_ADD_IMM(4, 4, R2_MODULE4_CMD_RAM_TABLE_OFF & 0xFFu);     pc += 4;
     *c++ = A_STR(4, 3, 0xD8);       pc += 4;   /* header4 + 24 (help/command keyword table) */
-    *c++ = A_MOV_IMM(4, 1);         pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;   /* RAM module head */
+    *c++ = A_MOV_IMM(4, RMA_BASE); pc += 4;
     /* Publish the module-list head at logical 0x564; OS_CLI and the
      * service dispatcher walk the chain from here. */
     *c++ = A_MOV_IMM(5, 0x56);      pc += 4;
@@ -3293,7 +3316,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(5, 5, 4);      pc += 4;   /* 0x564 */
     *c++ = A_STR(4, 5, 0);          pc += 4;
     /* R200-A02: apply workspace defaults through one descriptor pass
-     * (0x564 module-list head = 0x10000; 0x68 module count = 0) instead of
+     * (0x564 module-list head = RMA_BASE; 0x68 module count = 0) instead of
      * bespoke per-field stores. */
     ra_branch(&ra, "reloc_ws_bl", 0xEB000000u, rom, &c, &pc);   /* patched */
     /* R200-A04: two service dispatches.  &46 is claimed by module 0
@@ -3304,20 +3327,18 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0x46);      pc += 4;
     *c++ = A_MOV_IMM(2, 0x55);      pc += 4;
     *c++ = A_SWI(OS_Byte); pc += 4;
-    *c++ = A_MOV_IMM(6, 1);         pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 16);     pc += 4;   /* 0x10000 */
-    *c++ = A_ADD_IMM(6, 6, 0x100);  pc += 4;   /* 0x10100 */
-    *c++ = A_STR(1, 6, 0x18);       pc += 4;   /* claimed flag @0x10118 */
-    *c++ = A_STR(2, 6, 0x1C);       pc += 4;   /* returned value @0x1011C */
+    *c++ = A_MOV_IMM(6, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x100);  pc += 4;   /* RMA+0x100 */
+    *c++ = A_STR(1, 6, 0x18);       pc += 4;   /* claimed flag @RMA+0x118 */
+    *c++ = A_STR(2, 6, 0x1C);       pc += 4;   /* returned value @RMA+0x11C */
     *c++ = A_MOV_IMM(0, 143);       pc += 4;
     *c++ = A_MOV_IMM(1, 0x27);      pc += 4;
     *c++ = A_MOV_IMM(2, 0x66);      pc += 4;
     *c++ = A_SWI(OS_Byte); pc += 4;
-    *c++ = A_MOV_IMM(6, 1);         pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 16);     pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x100);  pc += 4;   /* 0x10100 */
-    *c++ = A_STR(1, 6, 0x20);       pc += 4;   /* claimed flag @0x10120 */
-    *c++ = A_STR(2, 6, 0x24);       pc += 4;   /* returned value @0x10124 */
+    *c++ = A_MOV_IMM(6, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x100);  pc += 4;   /* RMA+0x100 */
+    *c++ = A_STR(1, 6, 0x20);       pc += 4;   /* claimed flag @RMA+0x120 */
+    *c++ = A_STR(2, 6, 0x24);       pc += 4;   /* returned value @RMA+0x124 */
     uint32_t chain_loop = pc;
     *c++ = A_CMP_IMM(4, 0);         pc += 4;
     ra_branch(&ra, "i_chain_done", 0x0A000000u, rom, &c, &pc);
@@ -3458,10 +3479,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(1, 11, 12);        pc += 4;   /* last service @0xBFC (pre-claim) */
     *c++ = A_CMP_IMM(1, 0x46);      pc += 4;   /* claim Service_ModeChange */
     ra_branch(&ra, "i_m0_noclaim", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(11, 1);        pc += 4;
-    *c++ = A_MOV_LSL(11, 11, 16);   pc += 4;   /* 0x10000 */
-    *c++ = A_ADD_IMM(11, 11, 0x100);pc += 4;   /* 0x10100 */
-    *c++ = A_LDR(10, 11, 4);        pc += 4;   /* claim count @0x10104 */
+    *c++ = A_MOV_IMM(11, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(11, 11, 0x100);pc += 4;   /* RMA+0x100 */
+    *c++ = A_LDR(10, 11, 4);        pc += 4;   /* claim count @RMA+0x104 */
     *c++ = A_ADD_IMM(10, 10, 1);    pc += 4;
     *c++ = A_STR(10, 11, 4);        pc += 4;
     *c++ = A_MOV_IMM(1, 0);         pc += 4;   /* claim: R1 = 0 */
@@ -3481,38 +3501,35 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* A second module service handler: proves chain order (only reached
      * when nothing earlier claimed the service). */
     uint32_t module1_service_handler_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(11, 1);        pc += 4;
-    *c++ = A_MOV_LSL(11, 11, 16);   pc += 4;   /* 0x10000 */
-    *c++ = A_ADD_IMM(11, 11, 0x100);pc += 4;   /* 0x10100 */
-    *c++ = A_LDR(10, 11, 0);        pc += 4;   /* call count @0x10100 */
+    *c++ = A_MOV_IMM(11, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(11, 11, 0x100);pc += 4;   /* RMA+0x100 */
+    *c++ = A_LDR(10, 11, 0);        pc += 4;   /* call count @RMA+0x100 */
     *c++ = A_ADD_IMM(10, 10, 1);    pc += 4;
     *c++ = A_STR(10, 11, 0);        pc += 4;
-    *c++ = A_STR(2, 11, 0x28);      pc += 4;   /* R2 received @0x10128 */
-    *c++ = A_STR(3, 11, 0x2C);      pc += 4;   /* R3 received @0x1012C */
+    *c++ = A_STR(2, 11, 0x28);      pc += 4;   /* R2 received @RMA+0x128 */
+    *c++ = A_STR(3, 11, 0x2C);      pc += 4;   /* R3 received @RMA+0x12C */
     *c++ = A_MOV_REG(15, 14);       pc += 4;
 
     /* R200-A03: real finalisation handlers (+8), recording calls and the
      * order in which the reverse-order finalisation pass reaches them. */
     uint32_t module_finalise0_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(6, 1);         pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 16);     pc += 4;   /* 0x10000 */
-    *c++ = A_ADD_IMM(6, 6, 0x100);  pc += 4;   /* 0x10100 */
-    *c++ = A_LDR(0, 6, 8);          pc += 4;   /* count @0x10108 */
+    *c++ = A_MOV_IMM(6, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x100);  pc += 4;   /* RMA+0x100 */
+    *c++ = A_LDR(0, 6, 8);          pc += 4;   /* count @RMA+0x108 */
     *c++ = A_ADD_IMM(0, 0, 1);      pc += 4;
     *c++ = A_STR(0, 6, 8);          pc += 4;
     *c++ = A_MOV_IMM(0, 0x10);      pc += 4;   /* module 0 id */
-    *c++ = A_STR(0, 6, 16);         pc += 4;   /* last finaliser @0x10110 */
+    *c++ = A_STR(0, 6, 16);         pc += 4;   /* last finaliser @RMA+0x110 */
     *c++ = A_MOV_REG(15, 14);       pc += 4;
 
     uint32_t module_finalise1_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(6, 1);         pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 16);     pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x100);  pc += 4;   /* 0x10100 */
-    *c++ = A_LDR(0, 6, 12);         pc += 4;   /* count @0x1010C */
+    *c++ = A_MOV_IMM(6, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x100);  pc += 4;   /* RMA+0x100 */
+    *c++ = A_LDR(0, 6, 12);         pc += 4;   /* count @RMA+0x10C */
     *c++ = A_ADD_IMM(0, 0, 1);      pc += 4;
     *c++ = A_STR(0, 6, 12);         pc += 4;
     *c++ = A_MOV_IMM(0, 0x11);      pc += 4;   /* module 1 id */
-    *c++ = A_STR(0, 6, 16);         pc += 4;   /* last finaliser @0x10110 */
+    *c++ = A_STR(0, 6, 16);         pc += 4;   /* last finaliser @RMA+0x110 */
     *c++ = A_MOV_REG(15, 14);       pc += 4;
 
     servicecall_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -6031,20 +6048,23 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t run_addr_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_run_untyped", run_addr_pc);
     /* Whole sectors are read, so the rounded length has to fit. */
-    *c++ = A_CMP_IMM(6, APP_LIMIT - APP_BASE); pc += 4;
+    *c++ = A_CMP_IMM(6, 0x800000); pc += 4;   /* no address wrap below */
     ra_branch(&ra, "i_run_big0", 0x8A000000u, rom, &c, &pc);   /* BHI */
     *c++ = A_ADD_IMM(12, 6, 255);   pc += 4;
     *c++ = A_LSR_IMM(12, 12, 8);    pc += 4;   /* r12 = sectors */
+    *c++ = A_MOV_IMM(2, 0x20);      pc += 4;
+    *c++ = A_LDR(2, 2, 0);          pc += 4;   /* RAM size */
+    *c++ = A_SUB_IMM(2, 2, SYSTEM_RAM); pc += 4;   /* r2 = memory limit */
     *c++ = A_CMP_IMM(7, APP_BASE);  pc += 4;
     ra_branch(&ra, "i_run_big1", 0x3A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, APP_LIMIT); pc += 4;
+    *c++ = A_CMP_R(7, 2);           pc += 4;
     ra_branch(&ra, "i_run_big2", 0x2A000000u, rom, &c, &pc);   /* BHS */
     *c++ = A_ADD_REG_LSL(0, 7, 12, 8); pc += 4;
-    *c++ = A_CMP_IMM(0, APP_LIMIT); pc += 4;
+    *c++ = A_CMP_R(0, 2);           pc += 4;
     ra_branch(&ra, "i_run_big3", 0x8A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(1, APP_BASE);  pc += 4;
     ra_branch(&ra, "i_run_big4", 0x3A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(1, APP_LIMIT); pc += 4;
+    *c++ = A_CMP_R(1, 2);           pc += 4;
     ra_branch(&ra, "i_run_big5", 0x2A000000u, rom, &c, &pc);
     /* adfs_read uses r0 and r4-r10: r5 = sector in, r7 advances. */
     uint32_t run_sector = pc;
@@ -6063,8 +6083,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
     *c++ = A_STR(0, 3, 28);         pc += 4;   /* program running */
     *c++ = A_MOV_IMM(3, 0x1700);    pc += 4;
-    *c++ = A_MOV_IMM(0, APP_LIMIT); pc += 4;
-    *c++ = A_STR(0, 3, 0xA0);       pc += 4;   /* environment: memory limit */
+    *c++ = A_STR(2, 3, 0xA0);       pc += 4;   /* environment: memory limit */
     *c++ = A_MOV_IMM(13, SVC_STACK); pc += 4;
     *c++ = 0xE33FF000u | A_IMM12(0x0C000000u); pc += 4;   /* USR, IRQ/FIQ off */
     *c++ = 0xE1A00000u;             pc += 4;
@@ -6614,8 +6633,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(3, 3, 2);       pc += 4;   /* round up to 4 */
     *c++ = A_CMP_IMM(3, 0);          pc += 4;
     ra_branch(&ra, "i_mod_fail0", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(4, 2);          pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 16);      pc += 4;   /* 0x20000 */
+    *c++ = A_MOV_IMM(4, HEAP_BASE); pc += 4;
     uint32_t mod_loop = pc;
     *c++ = A_LDR(5, 4, 0);           pc += 4;   /* size */
     *c++ = A_CMP_R(5, 3);            pc += 4;
@@ -10795,7 +10813,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MUL(7, 5, 6);           pc += 4;   /* bank offset */
     *c++ = A_LDR(8, 4, 0);           pc += 4;   /* previous bank */
     *c++ = A_ADD_REG(9, 7, 6);       pc += 4;
-    *c++ = A_CMP_IMM(9, 0x80000);    pc += 4;   /* 512K screen arena */
+    *c++ = A_CMP_IMM(9, VIDEO_SIZE); pc += 4;
     ra_branch(&ra, "i_osb_wbank_bad", 0x8A000000u, rom, &c, &pc);
     *c++ = A_STR(5, 4, 0);           pc += 4;
     *c++ = A_MOV_REG(1, 8);          pc += 4;   /* return previous */
@@ -10820,7 +10838,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MUL(7, 5, 6);           pc += 4;
     *c++ = A_LDR(8, 4, 4);           pc += 4;   /* previous */
     *c++ = A_ADD_REG(9, 7, 6);       pc += 4;
-    *c++ = A_CMP_IMM(9, 0x80000);    pc += 4;
+    *c++ = A_CMP_IMM(9, VIDEO_SIZE); pc += 4;
     ra_branch(&ra, "i_osb_dbank_bad", 0x8A000000u, rom, &c, &pc);
     *c++ = A_STR(5, 4, 4);           pc += 4;
     *c++ = A_MOV_REG(1, 8);          pc += 4;
