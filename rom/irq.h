@@ -1,0 +1,598 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * irq.h - interrupts, the 100 Hz ticker, vectors, events and callbacks.
+ *
+ * Written from the public RISC OS 2 descriptions only.  Included by
+ * oscalls.h, whose macros and frame layout it uses.
+ *
+ * When interrupts are on.  Programs and the prompt run in USR mode with IRQs
+ * enabled.  SWIs run with them disabled, so the kernel is never entered twice
+ * at a bad moment; OS_ReadC lets them in while it waits for a key.  A tick
+ * that comes during a longer SWI is not lost: iq_poll counts it, from the
+ * end of every SWI and from the waits in the disc driver, and the routines
+ * that want it are called at the next real interrupt.
+ *
+ * The IRQ handler does its work in SVC mode, because routines called on a
+ * tick or an event may themselves call SWIs.
+ *
+ * Sources: timer 0 at 100 Hz (IRQ A bit 5), vertical sync (IRQ A bit 3) and
+ * keyboard receive (IRQ B bit 7).  Any other goes to the claimants of IrqV.
+ */
+#ifndef ROM_IRQ_H
+#define ROM_IRQ_H
+
+#define IQ_BASE    (RMA_BASE + 0x7D00u)
+#define IQ_ON      0x00u    /* not 0: the prompt has started, IRQs are in use */
+#define IQ_OWED    0x04u    /* ticks counted but not yet passed on */
+#define IQ_BUSY    0x08u    /* passing ticks on */
+#define IQ_CALL    0x0Cu    /* callback wanted */
+#define IQ_VSYNC   0x10u    /* vertical syncs not yet passed on */
+#define IQ_RETURN  0x14u    /* return address of an IRQ that does a callback */
+#define IQ_ESCAPE  0x18u    /* Escape was pressed, handler not yet called */
+#define IQ_VECTORS 0x40u    /* {vector + 1, routine, r12}, oldest first */
+#define IQ_NVEC    16u
+#define IQ_TICKERS 0x100u   /* {due, routine, r12, interval or 0} */
+#define IQ_NTICK   16u
+#define IQ_STACK   0x300u   /* IRQ mode stack, 256 bytes */
+#define IQ_SIZE    0x300u
+
+#define TICKS      0x3A0u   /* OS_ReadMonotonicTime */
+#define EVENT_MASK 0xA0u    /* + 0x1A00: bit n for event n */
+#define V_IRQ      0x02u
+#define V_EVENT    0x10u
+#define V_TICKER   0x1Cu
+#define EV_VSYNC   4u
+#define EV_KEY     11u
+#define PSR_I      0x08000000u
+#define USR_ON     0x00000000u              /* USR mode, IRQs enabled */
+#define TEQP(psr)  do { I(0xE33FF000u | A_IMM12(psr)); I(0xE1A00000u); } while (0)
+#define IQ(rd)     do { I(A_MOV_IMM(rd, RMA_BASE)); \
+                        I(A_ADD_IMM(rd, rd, IQ_BASE - RMA_BASE)); } while (0)
+
+/* In a wait that keeps IRQs off for long: counts a tick if there is one.
+ * Quick when there is none, so the disc controller is not kept waiting.
+ * Uses r0 and r10. */
+#define POLL_TICK() do { \
+        *c++ = A_MOV_IMM(10, R2_IOC_BASE); pc += 4; \
+        *c++ = A_LDRB(0, 10, 0x10); pc += 4; \
+        *c++ = A_TST_IMM(0, 0x28); pc += 4; \
+        *c++ = A_BEQ(pc, pc + 16); pc += 4; \
+        *c++ = A_STMDB(13, 0x4000u); pc += 4; \
+        oc_to(&ra, 0xEB000000u, "iq_poll", rom, &c, &pc); \
+        *c++ = A_LDMIA(13, 0x4000u); pc += 4; \
+    } while (0)
+
+static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
+{
+    uint32_t *c = *cp, pc = *pcp;
+
+    /* Called once at boot, before the first SWI: clears the workspace above
+     * the module headers.  Uses r0-r2. */
+    L("iq_clear");
+    I(A_MOV_IMM(0, RMA_BASE));
+    I(A_ADD_IMM(0, 0, 0x1000));
+    I(A_ADD_IMM(1, 0, RMA_SIZE - 0x1000));
+    I(A_MOV_IMM(2, 0));
+    L("iq_clear_word");
+    I(A_STR_POST(2, 0, 4));
+    I(A_CMP_R(0, 1));
+    BLO("iq_clear_word");
+    RET();
+
+    /* Starts or restarts interrupts, in SVC mode with IRQs off.  Forgets the
+     * routines of a program that has ended.  Keeps all registers. */
+    L("iq_start");
+    PUSH(0x5FFFu);
+    IQ(4);
+    TEQP(PSR_I | 2);
+    I(A_MOV_IMM(13, RMA_BASE));
+    I(A_ADD_IMM(13, 13, IQ_BASE + IQ_STACK - RMA_BASE));
+    TEQP(PSR_I | 3);
+    I(A_MOV_IMM(0, 0));
+    I(A_STR(0, 4, IQ_BUSY));
+    I(A_STR(0, 4, IQ_CALL));
+    I(A_STR(0, 4, IQ_ESCAPE));
+    I(A_MOV_IMM(3, 0x1A00));
+    I(A_STR(0, 3, EVENT_MASK));
+    I(A_ADD_IMM(5, 4, IQ_TICKERS));
+    I(A_MOV_IMM(6, IQ_NTICK));
+    L("iq_start_ticker");
+    I(A_LDR(1, 5, 4));
+    I(A_CMP_IMM(1, RMA_BASE));
+    I(COND_LO(A_STR(0, 5, 4)));
+    I(A_ADD_IMM(5, 5, 16));
+    I(A_SUBS_IMM(6, 6, 1));
+    BNE("iq_start_ticker");
+    I(A_MOV_IMM(6, IQ_NVEC));
+    I(A_ADD_IMM(5, 4, IQ_VECTORS + (IQ_NVEC - 1) * 12));
+    L("iq_start_vector");
+    I(A_LDR(1, 5, 0));
+    I(A_CMP_IMM(1, 0));
+    BEQ("iq_start_next");
+    I(A_LDR(1, 5, 4));
+    I(A_CMP_IMM(1, RMA_BASE));
+    BHS("iq_start_next");
+    I(A_MOV_REG(7, 5));
+    CALL("iq_drop");
+    L("iq_start_next");
+    I(A_SUB_IMM(5, 5, 12));
+    I(A_SUBS_IMM(6, 6, 1));
+    BNE("iq_start_vector");
+    I(A_LDR(0, 4, IQ_ON));
+    I(A_CMP_IMM(0, 0));
+    BNE("iq_started");
+    I(A_MOV_IMM(0, 1));
+    I(A_STR(0, 4, IQ_ON));
+    I(A_MOV_IMM(12, R2_IOC_BASE));
+    I(A_MOV_IMM(0, (20000 - 1) & 0xFF));        /* 2 MHz / 20000 */
+    I(A_STRB(0, 12, 0x40));
+    I(A_MOV_IMM(0, (20000 - 1) >> 8));
+    I(A_STRB(0, 12, 0x44));
+    I(A_STRB(0, 12, 0x48));                     /* go */
+    I(A_MOV_IMM(0, 0x28));
+    I(A_STRB(0, 12, 0x14));                     /* clear old requests */
+    I(A_STRB(0, 12, 0x18));                     /* timer 0, vertical sync */
+    I(A_MOV_IMM(0, 0x80));
+    I(A_STRB(0, 12, 0x28));                     /* keyboard receive */
+    L("iq_started");
+    POP(0x5FFFu);
+    RET();
+
+    /* Counts a waiting tick or vertical sync, with IRQs off.  Before the
+     * prompt it does nothing.  Keeps all registers but r14. */
+    L("iq_poll");
+    PUSH(0x1003u);
+    IQ(12);
+    I(A_LDR(0, 12, IQ_ON));
+    I(A_CMP_IMM(0, 0));
+    BEQ("iq_poll_end");
+    I(A_MOV_IMM(0, R2_IOC_BASE));
+    I(A_LDRB(0, 0, 0x10));
+    I(A_TST_IMM(0, 0x28));
+    BEQ("iq_poll_end");
+    I(A_AND_IMM(0, 0, 0x28));
+    I(A_MOV_IMM(1, R2_IOC_BASE));
+    I(A_STRB(0, 1, 0x14));                      /* clear them */
+    I(A_TST_IMM(0, 0x08));
+    I(COND_NE(A_LDR(1, 12, IQ_VSYNC)));
+    I(COND_NE(A_ADD_IMM(1, 1, 1)));
+    I(COND_NE(A_STR(1, 12, IQ_VSYNC)));
+    I(A_TST_IMM(0, 0x20));
+    BEQ("iq_poll_end");
+    I(A_LDR(1, 12, IQ_OWED));
+    I(A_ADD_IMM(1, 1, 1));
+    I(A_STR(1, 12, IQ_OWED));
+    I(A_MOV_IMM(0, TICKS));
+    I(A_LDR(1, 0, 0));
+    I(A_ADD_IMM(1, 1, 1));
+    I(A_STR(1, 0, 0));
+    L("iq_poll_end");
+    POP(0x1003u);
+    RET();
+
+    /* The IRQ vector. */
+    L("iq_irq");
+    I(A_SUB_IMM(14, 14, 4));
+    PUSH(0x500Fu);
+    TEQP(PSR_I | 3);
+    PUSH(0x4FF0u);
+    I(A_MOV_IMM(12, R2_IOC_BASE));
+    I(A_LDRB(4, 12, 0x14));
+    I(A_LDRB(5, 12, 0x24));
+    I(A_AND_IMM(4, 4, 0x28));
+    I(A_AND_IMM(5, 5, 0x80));
+    I(A_ORR_REG(4, 4, 5));
+    I(A_CMP_IMM(4, 0));
+    I(COND_EQ(A_MOV_IMM(12, V_IRQ)));
+    TO(0x0B000000u, "iq_vector");
+    CALL("iq_poll");
+    /* The program's last error must survive the routines called here. */
+    I(A_MOV_IMM(4, 0x1A00));
+    I(A_LDR(5, 4, 0));
+    I(A_LDR(6, 4, 4));
+    I(A_LDR(7, 4, 8));
+    PUSH(0x00F0u);
+    CALL("iq_keys");
+    CALL("iq_pass");
+    POP(0x00F0u);
+    I(A_STR(5, 4, 0));
+    I(A_STR(6, 4, 4));
+    I(A_STR(7, 4, 8));
+    POP(0x4FF0u);
+    TEQP(PSR_I | 2);
+    /* A callback, if this goes back to USR mode with IRQs enabled. */
+    I(A_LDR(0, 13, 20));
+    I(A_TST_IMM(0, 3));
+    I(COND_EQ(A_TST_IMM(0, PSR_I)));
+    BNE("iq_return");
+    IQ(1);
+    I(A_LDR(0, 1, IQ_CALL));
+    I(A_CMP_IMM(0, 0));
+    BEQ("iq_return");
+    I(A_LDR(0, 13, 20));
+    I(A_STR(0, 1, IQ_RETURN));
+    I(A_LDMIA(13, 0x500Fu));
+    TEQP(PSR_I | 3);
+    IQ(14);
+    I(A_LDR(14, 14, IQ_RETURN));
+    B("iq_callback");
+    L("iq_return");
+    I(0xE8FD900Fu);                             /* LDMFD r13!,{r0-r3,r12,pc}^ */
+
+    /* End of a SWI, for the return address in r14: does the callback if one
+     * is wanted and it is a good moment.  r11 and r12 are on the stack. */
+    L("iq_swi_end");
+    I(A_TST_IMM(14, 3));
+    I(COND_EQ(A_TST_IMM(14, PSR_I)));
+    BNE("iq_swi_return");
+    IQ(12);
+    I(A_LDR(12, 12, IQ_CALL));
+    I(A_CMP_IMM(12, 0));
+    BEQ("iq_swi_return");
+    POP(0x1800u);
+    B("iq_callback");
+    L("iq_swi_return");
+    POP(0x1800u);
+    I(A_MOVS_PC_R14);
+
+    /* Calls the callback handler in SVC mode with IRQs off, after storing
+     * r0-r15 in its buffer.  It returns to the program by loading them. */
+    L("iq_callback");
+    PUSH(0x1800u);
+    IQ(12);
+    I(A_MOV_IMM(11, 0));
+    I(A_STR(11, 12, IQ_CALL));
+    I(A_MOV_IMM(12, 0x1700));
+    I(A_LDR(11, 12, 0xF4));                     /* environment slot 7 */
+    I(A_CMP_IMM(11, 0));
+    I(COND_NE(A_LDR(12, 12, 0xFC)));
+    I(COND_NE(A_CMP_IMM(12, 0)));               /* no buffer */
+    I(COND_EQ(A_LDMIA(13, 0x1800u)));
+    I(COND_EQ(A_MOVS_PC_R14));
+    I(A_STMIA(12, 0x07FFu));
+    POP(0x0003u);                               /* the program's r11, r12 */
+    I(A_STMIA(12, 0x0003u));
+    I(0xE8CC6000u);                             /* STMIA r12,{r13,r14}^ */
+    I(0xE1A00000u);
+    I(A_STR(14, 12, 8));
+    I(A_MOV_IMM(0, 0x1700));
+    I(A_LDR(1, 0, 0xF4));
+    I(A_LDR(12, 0, 0xF8));
+    I(A_MOV_IMM(13, SVC_STACK));
+    I(A_MOV_REG(15, 1));
+
+    /* Reads the keyboard; calls the escape handler if Escape was pressed.
+     * Keeps all registers but r14. */
+    L("iq_keys");
+    PUSH(0x5FFFu);
+    CALL("x_key_scan");
+    IQ(4);
+    I(A_LDR(0, 4, IQ_ESCAPE));
+    I(A_CMP_IMM(0, 0));
+    I(COND_NE(A_MOV_IMM(0, 0)));
+    I(COND_NE(A_STR(0, 4, IQ_ESCAPE)));
+    TO(0x1B000000u, "iq_escape");
+    POP(0x5FFFu);
+    RET();
+
+    /* Calls the escape handler: r11 bit 6 set, r12 = its workspace.  It
+     * returns 1 in r12 to ask for a callback.  Keeps r13 only. */
+    L("iq_escape");
+    PUSH(0x4000u);
+    I(A_MOV_IMM(3, 0x1800));
+    I(A_LDR(4, 3, 0x0C));                       /* environment slot 9 */
+    I(A_CMP_IMM(4, 0));
+    BEQ("iq_escape_end");
+    I(A_LDR(12, 3, 0x10));
+    I(A_MOV_IMM(11, 0x40));
+    I(A_MOV_REG(14, 15));
+    I(A_MOV_REG(15, 4));
+    CALL("iq_ask");
+    L("iq_escape_end");
+    POP(0x4000u);
+    RET();
+
+    /* A handler returned r12: 1 asks for a callback.  Uses r0. */
+    L("iq_ask");
+    I(A_CMP_IMM(12, 1));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    IQ(0);
+    I(A_STR(12, 0, IQ_CALL));
+    RET();
+
+    /* Passes on the ticks and vertical syncs counted so far. */
+    L("iq_pass");
+    PUSH(0x5FFFu);
+    IQ(4);
+    I(A_LDR(0, 4, IQ_BUSY));
+    I(A_CMP_IMM(0, 0));
+    BNE("iq_pass_end");
+    I(A_MOV_IMM(0, 1));
+    I(A_STR(0, 4, IQ_BUSY));
+    L("iq_pass_tick");
+    I(A_LDR(0, 4, IQ_OWED));
+    I(A_SUBS_IMM(0, 0, 1));
+    BMI("iq_pass_sync");
+    I(A_STR(0, 4, IQ_OWED));
+    CALL("iq_tick");
+    B("iq_pass_tick");
+    L("iq_pass_sync");
+    I(A_LDR(0, 4, IQ_VSYNC));
+    I(A_SUBS_IMM(0, 0, 1));
+    BMI("iq_pass_done");
+    I(A_STR(0, 4, IQ_VSYNC));
+    I(A_MOV_IMM(0, EV_VSYNC));
+    CALL("iq_event");
+    B("iq_pass_sync");
+    L("iq_pass_done");
+    I(A_MOV_IMM(0, 0));
+    I(A_STR(0, 4, IQ_BUSY));
+    L("iq_pass_end");
+    POP(0x5FFFu);
+    RET();
+
+    /* One tick: the routines that are due, then TickerV.  Keeps r4. */
+    L("iq_tick");
+    PUSH(0x4010u);
+    I(A_ADD_IMM(5, 4, IQ_TICKERS));
+    I(A_MOV_IMM(6, IQ_NTICK));
+    L("iq_tick_next");
+    I(A_LDR(7, 5, 4));
+    I(A_CMP_IMM(7, 0));
+    BEQ("iq_tick_skip");
+    I(A_MOV_IMM(0, TICKS));
+    I(A_LDR(0, 0, 0));
+    I(A_LDR(1, 5, 0));
+    I(A_SUB_REG(0, 0, 1));
+    I(A_CMP_IMM(0, 0));
+    BMI("iq_tick_skip");
+    I(A_LDR(2, 5, 12));
+    I(A_CMP_IMM(2, 0));
+    I(COND_NE(A_ADD_REG(1, 1, 2)));
+    I(COND_NE(A_STR(1, 5, 0)));
+    I(COND_EQ(A_STR(2, 5, 4)));                 /* once only */
+    I(A_LDR(12, 5, 8));
+    PUSH(0x0060u);
+    I(A_MOV_REG(14, 15));
+    I(A_MOV_REG(15, 7));
+    POP(0x0060u);
+    L("iq_tick_skip");
+    I(A_ADD_IMM(5, 5, 16));
+    I(A_SUBS_IMM(6, 6, 1));
+    BNE("iq_tick_next");
+    I(A_MOV_IMM(12, V_TICKER));
+    CALL("iq_vector");
+    POP(0x4010u);
+    RET();
+
+    /* Event r0 with r1, r2 as its arguments, if it is enabled: EventV, then
+     * the event handler.  Keeps all registers but r14. */
+    L("iq_event");
+    PUSH(0x5FFFu);
+    I(A_MOV_IMM(3, 0x1A00));
+    I(A_LDR(3, 3, EVENT_MASK));
+    I(A_MOV_IMM(4, 1));
+    I(A_MOV_LSL_REG(4, 4, 0));
+    I(A_TST_REG(3, 4));
+    BEQ("iq_event_end");
+    I(A_MOV_IMM(12, V_EVENT));
+    CALL("iq_vector");
+    I(A_CMP_IMM(12, 0));
+    BNE("iq_event_end");
+    I(A_MOV_IMM(3, 0x1800));
+    I(A_LDR(4, 3, 0x18));                       /* environment slot 10 */
+    I(A_CMP_IMM(4, 0));
+    BEQ("iq_event_end");
+    I(A_LDR(12, 3, 0x1C));
+    I(A_MOV_REG(14, 15));
+    I(A_MOV_REG(15, 4));
+    CALL("iq_ask");
+    L("iq_event_end");
+    POP(0x5FFFu);
+    RET();
+
+    /* Calls the claimants of vector r12, the latest first, with r0-r9 and
+     * their own r12.  One returns to r14 to pass the call on, or to the
+     * address on the stack to keep it.  Returns r12 = 1 if one kept it; r10
+     * and r11 are used, r0-r9 are what they left. */
+    L("iq_vector");
+    PUSH(0x4000u);
+    PUSH(0x1000u);
+    I(A_MOV_IMM(11, (IQ_NVEC - 1) * 12));
+    L("iq_vector_next");
+    IQ(10);
+    I(A_ADD_IMM(10, 10, IQ_VECTORS));
+    I(A_ADD_REG(10, 10, 11));
+    PUSH(0x0800u);
+    I(A_LDR(11, 10, 0));
+    I(A_LDR(12, 13, 4));
+    I(A_ADD_IMM(12, 12, 1));
+    I(A_CMP_R(11, 12));
+    BNE("iq_vector_skip");
+    I(A_LDR(12, 10, 8));
+    I(A_LDR(10, 10, 4));
+    CALL("iq_vector_call");
+    /* kept */
+    I(A_MOV_IMM(12, 1));
+    I(A_ADD_IMM(13, 13, 8));
+    POP(0x8000u);
+    L("iq_vector_call");
+    PUSH(0x4000u);
+    I(A_MOV_REG(14, 15));
+    I(A_MOV_REG(15, 10));
+    I(A_ADD_IMM(13, 13, 4));                    /* passed on */
+    L("iq_vector_skip");
+    POP(0x0800u);
+    I(A_SUBS_IMM(11, 11, 12));
+    TO(0x5A000000u, "iq_vector_next");          /* BPL */
+    I(A_MOV_IMM(12, 0));
+    I(A_ADD_IMM(13, 13, 4));
+    POP(0x8000u);
+
+    /* Removes the vector entry at r7, moving the later ones down.  Uses
+     * r7-r10. */
+    L("iq_drop");
+    IQ(10);
+    I(A_ADD_IMM(10, 10, IQ_VECTORS + (IQ_NVEC - 1) * 12));
+    L("iq_drop_next");
+    I(A_CMP_R(7, 10));
+    I(COND_CS(A_MOV_IMM(8, 0)));
+    I(COND_CS(A_STR(8, 7, 0)));
+    I(COND_CS(A_MOV_REG(15, 14)));
+    for (uint32_t i = 0; i < 12; i += 4) {
+        I(A_LDR(8, 7, 12 + i));
+        I(A_STR(8, 7, i));
+    }
+    I(A_ADD_IMM(7, 7, 12));
+    B("iq_drop_next");
+
+    /* ---- SWIs ---- */
+
+    /* OS_Claim, OS_AddToVector and OS_Release: r0 = vector, r1 = routine,
+     * r2 = its r12.  OS_Claim first removes an entry just like the new one. */
+    L("iq_claim");
+    I(A_CMP_IMM(0, 0x20));
+    FAIL_IF(IF_HS, E_VECTOR);
+    CALL("iq_find");
+    I(A_CMP_IMM(7, 0));
+    TO(0x1B000000u, "iq_drop");
+    B("iq_add");
+    L("iq_add_swi");
+    I(A_CMP_IMM(0, 0x20));
+    FAIL_IF(IF_HS, E_VECTOR);
+    L("iq_add");
+    IQ(7);
+    I(A_ADD_IMM(7, 7, IQ_VECTORS));
+    I(A_MOV_IMM(8, IQ_NVEC));
+    L("iq_add_next");
+    I(A_LDR(9, 7, 0));
+    I(A_CMP_IMM(9, 0));
+    BEQ("iq_add_here");
+    I(A_ADD_IMM(7, 7, 12));
+    I(A_SUBS_IMM(8, 8, 1));
+    BNE("iq_add_next");
+    FAIL(E_RMA);
+    L("iq_add_here");
+    I(A_STR(1, 7, 4));
+    I(A_STR(2, 7, 8));
+    I(A_ADD_IMM(9, 0, 1));
+    I(A_STR(9, 7, 0));
+    B("oc_ret");
+    L("iq_release");
+    CALL("iq_find");
+    I(A_CMP_IMM(7, 0));
+    FAIL_IF(IF_EQ, E_NOVECTOR);
+    CALL("iq_drop");
+    B("oc_ret");
+    /* r7 = latest entry for r0-r2, or 0.  Uses r8-r10. */
+    L("iq_find");
+    IQ(10);
+    I(A_ADD_IMM(10, 10, IQ_VECTORS));
+    I(A_ADD_IMM(7, 10, IQ_NVEC * 12));
+    I(A_ADD_IMM(8, 0, 1));
+    L("iq_find_next");
+    I(A_CMP_R(7, 10));
+    I(COND_EQ(A_MOV_IMM(7, 0)));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    I(A_SUB_IMM(7, 7, 12));
+    I(A_LDR(9, 7, 0));
+    I(A_CMP_R(9, 8));
+    I(COND_EQ(A_LDR(9, 7, 4)));
+    I(COND_EQ(A_CMP_R(9, 1)));
+    I(COND_EQ(A_LDR(9, 7, 8)));
+    I(COND_EQ(A_CMP_R(9, 2)));
+    BNE("iq_find_next");
+    RET();
+
+    /* OS_CallAfter, OS_CallEvery: r0 = centiseconds, r1 = routine, r2 = its
+     * r12.  OS_CallEvery repeats every r0 + 1.  OS_RemoveTickerEvent: r0 =
+     * routine, r1 = its r12. */
+    L("iq_every");
+    I(A_ADD_IMM(3, 0, 1));
+    I(A_MOV_REG(0, 3));
+    B("iq_ticker");
+    L("iq_after");
+    I(A_MOV_IMM(3, 0));
+    L("iq_ticker");
+    I(A_CMP_IMM(0, 0));
+    FAIL_IF(0x4A000000u, E_TIME);
+    IQ(7);
+    I(A_ADD_IMM(7, 7, IQ_TICKERS));
+    I(A_MOV_IMM(8, IQ_NTICK));
+    L("iq_ticker_next");
+    I(A_LDR(9, 7, 4));
+    I(A_CMP_IMM(9, 0));
+    BEQ("iq_ticker_here");
+    I(A_ADD_IMM(7, 7, 16));
+    I(A_SUBS_IMM(8, 8, 1));
+    BNE("iq_ticker_next");
+    FAIL(E_RMA);
+    L("iq_ticker_here");
+    I(A_MOV_IMM(9, TICKS));
+    I(A_LDR(9, 9, 0));
+    I(A_ADD_REG(9, 9, 0));
+    I(A_STR(9, 7, 0));
+    I(A_STR(2, 7, 8));
+    I(A_STR(3, 7, 12));
+    I(A_STR(1, 7, 4));
+    B("oc_ret");
+    L("iq_remove");
+    IQ(7);
+    I(A_ADD_IMM(7, 7, IQ_TICKERS));
+    I(A_MOV_IMM(8, IQ_NTICK));
+    L("iq_remove_next");
+    I(A_LDR(9, 7, 4));
+    I(A_CMP_R(9, 0));
+    I(COND_EQ(A_LDR(9, 7, 8)));
+    I(COND_EQ(A_CMP_R(9, 1)));
+    I(COND_EQ(A_MOV_IMM(9, 0)));
+    I(COND_EQ(A_STR(9, 7, 4)));
+    BEQ("oc_ret");
+    I(A_ADD_IMM(7, 7, 16));
+    I(A_SUBS_IMM(8, 8, 1));
+    BNE("iq_remove_next");
+    B("oc_ret");
+
+    /* OS_GenerateEvent: r0 = event, r1, r2 = its arguments. */
+    L("iq_generate");
+    I(A_CMP_IMM(0, 32));
+    I(COND_LO(A_MOV_REG(4, 0)));
+    TO(0x3B000000u, "iq_event");
+    B("oc_ret");
+
+    /* OS_SetCallBack, OS_IntOn, OS_IntOff, OS_EnterOS.  The last three
+     * change the state that the SWI returns to.  The byte at &16C8 is what
+     * the boot test reads. */
+    L("iq_setcallback");
+    IQ(4);
+    I(A_MOV_IMM(5, 1));
+    I(A_STR(5, 4, IQ_CALL));
+    B("oc_ret");
+    L("iq_intoff");
+    I(A_MOV_IMM(5, 1));
+    I(A_MOV_IMM(6, PSR_I));
+    B("iq_int");
+    L("iq_inton");
+    I(A_MOV_IMM(5, 0));
+    I(A_MOV_IMM(6, 0));
+    L("iq_int");
+    I(A_MOV_IMM(4, 0x1600));
+    I(A_STRB(5, 4, 0xC8));
+    IQ(4);
+    I(A_LDR(4, 4, IQ_ON));
+    I(A_CMP_IMM(4, 0));
+    BEQ("oc_ret");
+    I(A_LDR(4, 13, F_LR));
+    I(A_BIC_IMM(4, 4, PSR_I));
+    I(A_ORR_REG(4, 4, 6));
+    I(A_STR(4, 13, F_LR));
+    B("oc_ret");
+    L("iq_enteros");
+    I(A_LDR(4, 13, F_LR));
+    I(A_ORR_IMM(4, 4, 3));
+    I(A_STR(4, 13, F_LR));
+    B("oc_ret");
+
+    *cp = c;
+    *pcp = pc;
+}
+#endif

@@ -15,6 +15,10 @@ GetEnv, Exit, ReadUnsigned, GenerateError = 0x10, 0x11, 0x21, 0x2B
 File, Args, BGet, BPut, GBPB, Find, ReadLine, Control = range(0x08, 0x10)
 ReadVarVal, SetVarVal, ChangeEnvironment, WriteN = 0x23, 0x24, 0x40, 0x46
 WriteI = 0x100
+Byte, ReadC, IntOn, IntOff, SetCallBack = 0x06, 0x04, 0x13, 0x14, 0x1B
+Claim, Release, GenerateEvent, AddToVector = 0x1F, 0x20, 0x22, 0x47
+CallAfter, CallEvery, RemoveTickerEvent, ReadMonotonicTime = 0x3B, 0x3C, 0x3D, 0x42
+EventV, TickerV = 0x10, 0x1C
 NoSuchSWI = 0x1E6
 
 class Asm:
@@ -338,6 +342,112 @@ def exittest():
     a.finish()
     return a.done()
 
+def counter(a, name, tail=0xE1A0F00E):
+    """A routine that adds 1 to the word at r12, then does `tail` (default:
+    MOV pc,r14)."""
+    a.label(name)
+    a.w(0xE92D0003); a.w(0xE59C0000); a.add(0, 0, 1); a.w(0xE58C0000)
+    a.w(0xE8BD0003); a.w(tail)
+
+def irqtest():
+    """Interrupts while a program runs: every wait here is a loop that calls
+    no SWI, so only an interrupt can change the counters."""
+    a = Checks('IrqTest')
+    waits = [0]
+    def clear(n):
+        a.lea(12, n); a.mov(0, 0); a.w(0xE58C0000)
+    def wait(n, count, letter):         # until word n >= count, or give up
+        waits[0] += 1; w = f'w{waits[0]}'
+        a.lea(12, n); a.movi(7, 0x100000)
+        a.label(w); a.w(0xE59C0000); a.cmp(0, count); a.b_(w + 'x', CS)
+        a.w(0xE2577001); a.b_(w, NE); a.check(letter, AL)
+        a.label(w + 'x')
+    def spin(n=0x40000):
+        waits[0] += 1; a.movi(7, n)
+        a.label(f'w{waits[0]}'); a.w(0xE2577001); a.b_(f'w{waits[0]}', NE)
+    def routine(to, n):
+        a.lea(1, to); a.lea(2, n)
+    # A: OS_CallEvery; the interval is r0 + 1 centiseconds
+    a.mov(0, 0); routine('count', 'n1'); a.swi(CallEvery)
+    a.swi(ReadMonotonicTime); a.movr(10, 0)
+    wait('n1', 20, 'A')
+    # B: the centisecond clock kept the same time
+    a.swi(ReadMonotonicTime); a.w(0xE040000A)       # SUB r0,r0,r10
+    a.cmp(0, 18); a.check('B', CC); a.cmp(0, 23); a.check('B', CS)
+    # C: OS_RemoveTickerEvent stops it
+    a.lea(0, 'count'); a.lea(1, 'n1'); a.swi(RemoveTickerEvent)
+    clear('n1'); spin(); a.lea(12, 'n1'); a.w(0xE59C0000); a.cmp(0, 0); a.check('C', NE)
+    # D: OS_CallAfter calls once
+    a.mov(0, 3); routine('count', 'n1'); a.swi(CallAfter)
+    wait('n1', 1, 'D'); spin(); a.w(0xE59C0000); a.cmp(0, 1); a.check('D', NE)
+    # E: TickerV, claimed and released
+    clear('n1'); a.mov(0, TickerV); routine('count', 'n1'); a.swi(Claim)
+    wait('n1', 5, 'E')
+    a.mov(0, TickerV); routine('count', 'n1'); a.swi(Release)
+    clear('n1'); spin(); a.lea(12, 'n1'); a.w(0xE59C0000); a.cmp(0, 0); a.check('E', NE)
+    a.mov(0, TickerV); routine('count', 'n1'); a.swi(X | Release); a.check('E', VC)
+    a.mov(0, 0x20); a.swi(X | Claim); a.check('E', VC)
+    # F: vertical sync events reach the event handler, unless EventV keeps them
+    a.mov(0, 10); routine('event', 'n2'); a.mov(3, 0); a.swi(ChangeEnvironment)
+    a.mov(0, 14); a.mov(1, 4); a.swi(Byte)
+    wait('n2', 3, 'F')
+    a.mov(0, EventV); routine('keep', 'n1'); a.swi(Claim)
+    clear('n1'); wait('n1', 3, 'G')
+    a.lea(12, 'n2'); a.w(0xE59C0000); a.movr(5, 0); spin()
+    a.lea(12, 'n2'); a.w(0xE59C0000); a.cmpr(0, 5); a.check('G', NE)
+    a.mov(0, EventV); routine('keep', 'n1'); a.swi(Release)
+    a.mov(0, 13); a.mov(1, 4); a.swi(Byte)
+    # H: OS_GenerateEvent only passes on an event that is enabled
+    clear('n2'); a.mov(0, 9); a.swi(GenerateEvent)
+    a.w(0xE59C0000); a.cmp(0, 0); a.check('H', NE)
+    a.mov(0, 14); a.mov(1, 9); a.swi(Byte); a.mov(0, 9); a.swi(GenerateEvent)
+    a.lea(12, 'n2'); a.w(0xE59C0000); a.cmp(0, 1); a.check('H', NE)
+    # I: OS_IntOff holds interrupts back and OS_IntOn lets them in
+    a.mov(0, 0); routine('count', 'n1'); a.swi(CallEvery); wait('n1', 1, 'I')
+    a.swi(IntOff); clear('n1'); spin(); a.lea(12, 'n1'); a.w(0xE59C0000)
+    a.movr(5, 0); a.swi(IntOn); a.cmp(5, 0); a.check('I', NE); wait('n1', 1, 'I')
+    # J: an interrupt keeps all registers and the flags
+    for r in range(15):
+        if r != 13:
+            a.mov(r, 0x40 + r)
+    a.movi(0, 0x20000)
+    a.label('hold'); a.w(0xE2500001); a.w(0x1AFFFFFD)   # SUBS r0,r0,#1; BNE
+    a.check('J', NE)
+    for r in (1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 14):
+        a.cmp(r, 0x40 + r); a.check('J', NE)
+    a.lea(0, 'count'); a.lea(1, 'n1'); a.swi(RemoveTickerEvent)
+    # K: a callback, asked for from a ticker routine
+    a.mov(0, 7); routine('callback', 'n2'); a.lea(3, 'regs'); a.swi(ChangeEnvironment)
+    clear('n2'); a.mov(0, 1); routine('ask', 'n1'); a.swi(CallAfter)
+    a.mov(6, 77); wait('n2', 1, 'K'); a.cmp(6, 77); a.check('K', NE)
+    a.finish()
+    counter(a, 'count')
+    counter(a, 'keep', 0xE8BD8000)                      # LDMFD r13!,{pc}
+    counter(a, 'event')
+    a.label('ask'); a.w(0xE92D4000); a.swi(SetCallBack); a.w(0xE8BD8000)
+    a.label('callback'); a.w(0xE59C0000); a.add(0, 0, 1); a.w(0xE58C0000)
+    a.adr(14, 'regs'); a.w(0xE8DE7FFF); a.w(0xE1A00000)  # LDMIA r14,{r0-r14}^
+    a.w(0xE59EE03C); a.w(0xE1B0F00E)                    # LDR r14,[r14,#60]; MOVS pc,r14
+    a.label('n1'); a.w(0); a.label('n2'); a.w(0)
+    a.label('regs'); a.b += bytes(64)
+    return a.done()
+
+def esctest():
+    """Escape is noticed while the program runs and calls no SWI."""
+    a = Checks('EscTest')
+    a.mov(0, 0); a.mov(1, 0); a.lea(2, 'escape'); a.mov(3, 0); a.swi(Control)
+    a.swi(WriteS); a.text('Press Escape'); a.swi(NewLine)
+    a.lea(12, 'seen'); a.movi(7, 0x4000000)
+    a.label('loop'); a.w(0xE59C0000); a.cmp(0, 0); a.b_('done', NE)
+    a.w(0xE2577001); a.b_('loop', NE); a.check('A', AL)
+    a.label('done'); a.swi(ReadC); a.check('B', CC); a.cmp(0, 27); a.check('B', NE)
+    a.mov(0, 126); a.swi(Byte); a.cmp(1, 0xFF); a.check('C', NE)
+    a.finish()
+    a.label('escape'); a.w(0xE92D0003); a.adr(0, 'seen'); a.mov(1, 1); a.w(0xE5801000)
+    a.w(0xE8BD0003); a.w(0xE1A0F00E)
+    a.label('seen'); a.w(0)
+    return a.done()
+
 def bigprog(size=40 * 1024):
     """Longer than 32 KB: checks its own last word, then writes and reads all
     memory from its end to the limit given by OS_GetEnv."""
@@ -476,4 +586,5 @@ def build():
             'Returns': returns(), 'Fault': fault(), 'Undef': undef(),
             'FileTest': filetest(), 'VarTest': vartest(), 'LineTest': linetest(),
             'CtrlTest': handler(), 'ExitTest': exittest(), 'MemTest': bigprog(),
-            'WriteTest': writetest(), 'OutTest': outtest()}
+            'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(),
+            'EscTest': esctest()}
