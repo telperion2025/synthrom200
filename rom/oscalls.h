@@ -13,7 +13,15 @@
  *
  * File handles are 1-4.  Slot h is at 0x1400 + 16 * (h - 1): state (1 open,
  * 3 open and read past the end), data address, extent, pointer.  ADFS files
- * have the data address OC_ADFS and their start sector at 0x1440 + 8 * (h - 1).
+ * have the data address OC_ADFS, their start sector at 0x1440 + 8 * (h - 1)
+ * and a record at OC_FILES + 32 * (h - 1), OF_* below.
+ *
+ * Writing.  A file on an old-map disc is one run of sectors.  One that
+ * outgrows its run gets the free sectors after it, or is copied to a run at
+ * least twice as long; what is left over is freed when it is closed.  The new run is written and entered in the
+ * directory before the old one is freed, so a crash can lose sectors but
+ * never gives two files the same ones.  The buffered sector is written back
+ * when another one is needed and when any file is closed.
  */
 #ifndef ROM_OSCALLS_H
 #define ROM_OSCALLS_H
@@ -28,12 +36,19 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_TAG     0x40u        /* +: number of the sector in OC_BUF + 1, or 0;
                                  * then the saved directory and return address */
 #define OC_NAME    0x7F00u      /* file name in use, ended by 0 */
+#define OC_FILES   (RMA_BASE + 0x3800u)  /* 4 records of 32 bytes */
+#define OF_FLAGS   0u           /* 1: may be written, 2: was changed */
+#define OF_DIR     4u           /* sector of its directory */
+#define OF_SPACE   8u           /* sectors allocated */
+#define OF_NAME    12u          /* name in the directory, 10 bytes */
+#define OC_STATE   (RMA_BASE + 0x3880u)  /* +0 frame address for oc_abort,
+                                          * +4 not 0: OC_BUF not yet on disc */
 #define OC_DIR     0x3800u      /* directory buffer: entries from +5 */
 #define OC_VARS    (RMA_BASE + 0x1000u)  /* system variables */
 #define OC_NVARS   32
 #define OC_VARSIZE 0x140u       /* +0 type + 1, +4 length, +16 name, +64 value */
 #define OC_ERRORS  0x75000u     /* ROM offset: {number, text[32]} */
-#define OC_DEFAULT 0x75400u     /* ROM offset: default handler, MOV pc, r14 */
+#define OC_DEFAULT 0x754F0u     /* ROM offset: default handler, MOV pc, r14 */
 
 #define OC_ERROR_LIST(X) \
     X(E_CHANNEL,   0x0DE, "Bad file handle") \
@@ -48,7 +63,17 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_FULL,      0x0C6, "Disc full") \
     X(E_DISC,      9,     "Disc read error") \
     X(E_REASON,    2,     "Bad reason code") \
-    X(E_CREATE,    3,     "Cannot open new files yet") \
+    X(E_OPEN,      0x0C2, "File open") \
+    X(E_ACCESS,    0x0BD, "Access violation") \
+    X(E_CHANGED,   0x0C8, "Disc changed") \
+    X(E_WRITE,     0x0C7, "Disc error") \
+    X(E_BADNAME,   0x0CC, "Bad name") \
+    X(E_NOTDIR,    0x0AF, "Not a directory") \
+    X(E_RENAME,    0x0B0, "Bad rename") \
+    X(E_EXISTS,    0x0C4, "Already exists") \
+    X(E_INUSE,     0x096, "Can't delete current directory") \
+    X(E_SELFCOPY,  0x1C1, "Can't copy into itself") \
+    X(E_NOADDR,    0x1C0, "Bad address") \
     X(E_NOVAR,     0x124, "System variable not found") \
     X(E_VARTYPE,   0x122, "Bad variable type") \
     X(E_VARROOM,   0x123, "No room for variable") \
@@ -107,6 +132,15 @@ static void oc_error_table(uint32_t *rom)
 #define IF_HS 0x2A000000u
 #define IF_LO 0x3A000000u
 #define IF_HI 0x8A000000u
+/* Fail from any depth, once oc_frame has been called. */
+#define ABORT_IF(cond, err) do { I(A_MOV_IMM(12, err)); TO(cond, "oc_abort"); } while (0)
+#define ABORT(err) ABORT_IF(0xEA000000u, err)
+/* rd = file record of slot r4 */
+#define RECORD(rd) do { I(A_SUB_IMM(rd, 4, 0x1400)); I(A_MOV_LSL(rd, rd, 1)); \
+                        I(A_ADD_IMM(rd, rd, RMA_BASE)); \
+                        I(A_ADD_IMM(rd, rd, OC_FILES - RMA_BASE)); } while (0)
+#define STATE(rd) do { I(A_MOV_IMM(rd, RMA_BASE)); \
+                       I(A_ADD_IMM(rd, rd, OC_STATE - RMA_BASE)); } while (0)
 #define CARRY_SET() do { I(A_LDR(12, 13, F_LR)); I(A_ORR_IMM(12, 12, C_FLAG)); \
                          I(A_STR(12, 13, F_LR)); } while (0)
 #define CARRY_CLEAR() do { I(A_LDR(12, 13, F_LR)); I(A_BIC_IMM(12, 12, C_FLAG)); \
@@ -121,6 +155,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_ADD_IMM(12, 13, F_R0));
     I(A_LDM_NOWB(12, 0x000Fu));
     B("x_done");
+    L("oc_abort");
+    STATE(1);
+    I(A_LDR(13, 1, 0));
     L("oc_fail");
     I(A_MOV_LSL(1, 12, 5));
     I(A_ADD_REG_LSL(1, 1, 12, 2));             /* index * 36 */
@@ -148,6 +185,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(6, 4, 0));
     I(A_CMP_IMM(6, 0));
     FAIL_IF(IF_EQ, E_CHANNEL);
+    L("oc_frame");                              /* uses r7 */
+    STATE(7);
+    I(A_STR(13, 7, 0));
     RET();
 
     /* r4/r5 = slot, r2 = position -> r7 = address of that byte, good to the
@@ -161,28 +201,331 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(5, 5, 0));
     I(A_LSR_IMM(6, 2, 8));
     I(A_ADD_REG(5, 5, 6));
-    I(A_ADD_IMM(6, 5, 1));
-    I(A_MOV_IMM(8, OC_TEXT));
-    I(A_LDR(9, 8, OC_TAG));
-    I(A_CMP_R(6, 9));
-    BEQ("oc_byte_hit");
-    I(A_MOV_IMM(9, 0));
-    I(A_STR(9, 8, 0));
-    I(A_MOV_IMM(7, OC_BUF));
-    CALL("x_read");
-    I(A_CMP_IMM(0, 0));
-    BEQ("oc_byte_bad");
-    I(A_ADD_IMM(6, 5, 1));
-    I(A_MOV_IMM(8, OC_TEXT));
-    I(A_STR(6, 8, OC_TAG));
-    L("oc_byte_hit");
+    I(A_MOV_IMM(3, 0));
+    CALL("oc_buffer");
     POP(0x4D7Eu);
     I(A_AND_IMM(7, 2, 0xFF));
     I(A_ADD_IMM(7, 7, OC_BUF));
     RET();
-    L("oc_byte_bad");
-    POP(0x4D7Eu);
-    FAIL(E_DISC);
+
+    /* Brings sector r5 into OC_BUF; if r3 is not 0 it is a new sector and
+     * the buffer is cleared.  Uses r0, r1, r3, r5-r10. */
+    L("oc_buffer");
+    I(A_ADD_IMM(6, 5, 1));
+    I(A_MOV_IMM(8, OC_TEXT));
+    I(A_LDR(9, 8, OC_TAG));
+    I(A_CMP_R(6, 9));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    PUSH(0x4000u);
+    CALL("oc_flush");
+    I(A_MOV_IMM(9, 0));
+    I(A_STR(9, 8, OC_TAG));
+    I(A_MOV_IMM(7, OC_BUF));
+    I(A_CMP_IMM(3, 0));
+    BEQ("oc_buffer_read");
+    I(A_MOV_IMM(3, 0x100));
+    L("oc_buffer_clear");
+    I(A_SUBS_IMM(3, 3, 1));
+    I(A_STRB_REG(9, 7, 3));
+    BNE("oc_buffer_clear");
+    B("oc_buffer_tag");
+    L("oc_buffer_read");
+    PUSH(0x183Eu);
+    CALL("x_read");
+    POP(0x183Eu);
+    I(A_CMP_IMM(0, 0));
+    ABORT_IF(IF_EQ, E_DISC);
+    L("oc_buffer_tag");
+    I(A_ADD_IMM(6, 5, 1));
+    I(A_MOV_IMM(8, OC_TEXT));
+    I(A_STR(6, 8, OC_TAG));
+    POP(0x4000u);
+    RET();
+
+    /* Writes the buffered sector if it was changed.  Keeps all registers. */
+    L("oc_flush");
+    PUSH(0x5FFFu);
+    STATE(8);
+    I(A_LDR(0, 8, 4));
+    I(A_CMP_IMM(0, 0));
+    BEQ("oc_flush_end");
+    I(A_MOV_IMM(0, 0));
+    I(A_STR(0, 8, 4));
+    I(A_MOV_IMM(9, OC_TEXT));
+    I(A_LDR(5, 9, OC_TAG));
+    I(A_SUBS_IMM(5, 5, 1));
+    BMI("oc_flush_end");
+    I(A_MOV_IMM(7, OC_BUF));
+    CALL("x_write");
+    I(A_CMP_IMM(0, 0));
+    BNE("oc_flush_end");
+    I(A_MOV_IMM(9, OC_TEXT));
+    I(A_STR(0, 9, OC_TAG));
+    ABORT(E_WRITE);
+    L("oc_flush_end");
+    POP(0x5FFFu);
+    RET();
+
+    /* r4/r5 = ADFS slot that may be written, r0 = byte: writes it at the
+     * pointer and moves that on.  Keeps all registers. */
+    L("oc_put");
+    PUSH(0x5FFFu);
+    I(A_LDR(2, 4, 12));
+    RECORD(11);
+    I(A_LDR(3, 11, OF_SPACE));
+    I(A_MOV_LSL(3, 3, 8));
+    I(A_CMP_R(2, 3));
+    BLO("oc_put_room");
+    CALL("oc_grow");
+    L("oc_put_room");
+    I(A_LDR(5, 5, 0));
+    I(A_LSR_IMM(6, 2, 8));
+    I(A_ADD_REG(5, 5, 6));
+    I(A_MOV_IMM(3, 0));
+    I(A_TST_IMM(2, 0xFF));
+    I(A_LDR(6, 4, 8));
+    BNE("oc_put_old");
+    I(A_CMP_R(2, 6));
+    I(COND_CS(A_MOV_IMM(3, 1)));                /* at the end: a new sector */
+    L("oc_put_old");
+    CALL("oc_buffer");
+    I(A_LDR(0, 13, 0));
+    I(A_AND_IMM(7, 2, 0xFF));
+    I(A_ADD_IMM(7, 7, OC_BUF));
+    I(A_STRB(0, 7, 0));
+    STATE(8);
+    I(A_MOV_IMM(0, 1));
+    I(A_STR(0, 8, 4));
+    I(A_STR(0, 4, 0));
+    I(A_MOV_IMM(0, 3));
+    I(A_STR(0, 11, OF_FLAGS));
+    I(A_ADD_IMM(2, 2, 1));
+    I(A_STR(2, 4, 12));
+    I(A_LDR(6, 4, 8));
+    I(A_CMP_R(2, 6));
+    I(COND_CS(A_STR(2, 4, 8)));
+    POP(0x5FFFu);
+    RET();
+
+    /* Gives slot r4/r5 more sectors, so that position r2 is inside them.
+     * Keeps all registers.  Frame: +0 new sector, +4 sectors, +8 old sector,
+     * +12 sectors still to copy, +16 r0-r12. */
+    L("oc_grow");
+    PUSH(0x5FFFu);
+    I(A_SUB_IMM(13, 13, 16));
+    CALL("oc_flush");
+    I(A_MOV_IMM(8, OC_TEXT));
+    I(A_MOV_IMM(0, 0));
+    I(A_STR(0, 8, OC_TAG));
+    I(A_LDR(0, 5, 0));
+    I(A_STR(0, 13, 8));
+    I(A_LDR(0, 4, 8));
+    I(A_ADD_IMM(0, 0, 0xFF));
+    I(A_LSR_IMM(0, 0, 8));
+    I(A_STR(0, 13, 12));
+    RECORD(9);
+    I(A_LDR(0, 9, OF_SPACE));
+    I(A_MOV_LSL(0, 0, 1));
+    I(A_CMP_IMM(0, 16));
+    I(COND_LO(A_MOV_IMM(0, 16)));
+    I(A_LSR_IMM(10, 2, 8));
+    I(A_ADD_IMM(10, 10, 1));                    /* sectors needed */
+    I(A_CMP_R(0, 10));
+    I(COND_LO(A_MOV_REG(0, 10)));
+    I(A_STR(0, 13, 4));
+    /* The sectors after the file: as many as wanted, 15 to spare, or none. */
+    I(A_LDR(11, 9, OF_SPACE));
+    I(A_CMP_IMM(11, 0));
+    BEQ("oc_grow_move");
+    for (unsigned i = 0; i < 3; i++) {
+        if (i == 1) I(A_ADD_IMM(0, 10, 15));
+        if (i == 2) I(A_MOV_REG(0, 10));
+        I(A_SUB_REG(0, 0, 11));
+        I(A_MOV_REG(8, 0));
+        I(A_LDR(1, 13, 8));
+        I(A_ADD_REG(1, 1, 11));
+        CALL("x_extend");
+        I(A_CMP_IMM(0, 0));
+        BNE("oc_grow_here");
+    }
+    L("oc_grow_move");
+    I(A_LDR(0, 13, 4));
+    CALL("x_alloc");
+    I(A_CMP_IMM(0, 0));
+    BNE("oc_grow_got");
+    I(A_STR(10, 13, 4));                        /* no room for spare ones */
+    I(A_MOV_REG(0, 10));
+    CALL("x_alloc");
+    I(A_CMP_IMM(0, 0));
+    ABORT_IF(IF_EQ, E_FULL);
+    L("oc_grow_got");
+    I(A_STR(0, 13, 0));
+    I(A_MOV_IMM(10, 0));
+    L("oc_grow_copy");
+    I(A_LDR(0, 13, 12));
+    I(A_CMP_R(10, 0));
+    BHS("oc_grow_copied");
+    static const char *const io[] = { "x_read", "x_write" };
+    for (unsigned i = 0; i < 2; i++) {
+        I(A_LDR(5, 13, i ? 0 : 8));
+        I(A_ADD_REG(5, 5, 10));
+        I(A_MOV_IMM(7, OC_BUF));
+        PUSH(0x0400u);
+        CALL(io[i]);
+        POP(0x0400u);
+        I(A_CMP_IMM(0, 0));
+        BEQ("oc_grow_bad");
+    }
+    I(A_ADD_IMM(10, 10, 1));
+    B("oc_grow_copy");
+    L("oc_grow_bad");
+    I(A_LDR(0, 13, 0));
+    I(A_LDR(1, 13, 4));
+    CALL("x_free");
+    ABORT(E_DISC);
+    L("oc_grow_copied");
+    I(A_LDR(4, 13, 16 + 16));
+    I(A_LDR(5, 13, 16 + 20));
+    I(A_LDR(0, 13, 0));
+    I(A_STR(0, 5, 0));
+    RECORD(9);
+    I(A_LDR(1, 9, OF_SPACE));
+    I(A_LDR(0, 13, 4));
+    I(A_STR(0, 9, OF_SPACE));
+    I(A_MOV_IMM(0, 3));
+    I(A_STR(0, 9, OF_FLAGS));
+    CALL("oc_entry");
+    I(A_LDR(0, 13, 8));
+    I(A_CMP_IMM(1, 0));
+    BEQ("oc_grow_end");
+    CALL("x_free");
+    B("oc_grow_end");
+    L("oc_grow_here");
+    I(A_ADD_REG(11, 11, 8));
+    I(A_STR(11, 9, OF_SPACE));
+    L("oc_grow_end");
+    I(A_ADD_IMM(13, 13, 16));
+    POP(0x5FFFu);
+    RET();
+
+    /* Writes the extent, start sector and time of slot r4 to its directory
+     * entry, which must still be there.  Keeps all registers. */
+    L("oc_entry");
+    PUSH(0x5FFFu);
+    RECORD(9);
+    I(A_MOV_IMM(0, 0));
+    I(A_MOV_IMM(1, OC_NAME));
+    I(A_STR(0, 1, 0xF8));                       /* really read the directory */
+    I(A_LDR(5, 9, OF_DIR));
+    I(A_MOV_IMM(7, OC_DIR));
+    PUSH(0x0210u);
+    CALL("x_read_dir");
+    POP(0x0210u);
+    I(A_CMP_IMM(0, 0));
+    ABORT_IF(IF_EQ, E_DISC);
+    I(A_MOV_IMM(8, OC_DIR));
+    I(A_ADD_IMM(8, 8, 5));
+    I(A_MOV_IMM(3, 47));
+    L("oc_entry_next");
+    I(A_MOV_REG(0, 9));
+    CALL("oc_same_name");
+    BEQ("oc_entry_found");
+    I(A_ADD_IMM(8, 8, 26));
+    I(A_SUBS_IMM(3, 3, 1));
+    BNE("oc_entry_next");
+    ABORT(E_CHANGED);
+    L("oc_entry_found");
+    I(A_LDR(0, 4, 8));
+    I(A_ADD_IMM(7, 8, 18));
+    CALL("oc_put_word");
+    I(A_SUB_IMM(5, 4, 0x1400));
+    I(A_LSR_IMM(5, 5, 1));
+    I(A_ADD_IMM(5, 5, 0x1440));
+    I(A_LDR(0, 5, 0));
+    for (uint32_t i = 0; i < 3; i++) {
+        I(A_STRB(0, 8, 22 + i));
+        I(A_LSR_IMM(0, 0, 8));
+    }
+    I(A_ADD_IMM(7, 8, 10));
+    CALL("oc_word");
+    I(A_LSR_IMM(2, 0, 20));
+    I(A_ADD_IMM(2, 2, 1));
+    I(A_CMP_IMM(2, 0x1000));                    /* has it a type? */
+    BNE("oc_entry_write");
+    I(A_MOV_LSL(2, 0, 12));
+    I(A_LSR_IMM(2, 2, 20));
+    CALL("oc_stamp");
+    I(A_MOV_REG(0, 2));
+    CALL("oc_put_word");
+    I(A_ADD_IMM(7, 8, 14));
+    I(A_MOV_REG(0, 3));
+    CALL("oc_put_word");
+    L("oc_entry_write");
+    I(A_LDR(5, 9, OF_DIR));
+    CALL("oc_write_dir");
+    POP(0x5FFFu);
+    RET();
+    /* Writes OC_DIR to sector r5. */
+    L("oc_write_dir");
+    PUSH(0x4000u);
+    I(A_MOV_IMM(7, OC_DIR));
+    I(A_ADD_IMM(1, 7, 0x400));
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 1, 0xFF));                      /* no directory check byte */
+    CALL("x_write_dir");
+    I(A_CMP_IMM(0, 0));
+    ABORT_IF(IF_EQ, E_WRITE);
+    POP(0x4000u);
+    RET();
+    /* Z set if directory entry r8 has the name in file record r0.
+     * Uses r0-r2, r7. */
+    L("oc_same_name");
+    I(A_ADD_IMM(7, 0, OF_NAME));
+    I(A_MOV_IMM(1, 0));
+    L("oc_same_char");
+    I(A_LDRB_REG(0, 8, 1));
+    I(A_AND_IMM(0, 0, 0x7F));
+    I(A_LDRB_REG(2, 7, 1));
+    I(A_CMP_R(0, 2));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_ADD_IMM(1, 1, 1));
+    I(A_CMP_IMM(1, 10));
+    BNE("oc_same_char");
+    RET();
+    /* r8 = directory entry in directory r11 -> r0 = 0 if the file is not
+     * open, 1 if it is, 2 or more if it may be written.  Keeps the rest. */
+    L("oc_is_open");
+    PUSH(0x43FEu);
+    I(A_MOV_IMM(4, 0x1400));
+    I(A_MOV_IMM(3, 0));
+    I(A_CMP_IMM(8, 0));
+    BEQ("oc_is_open_end");
+    L("oc_is_open_slot");
+    I(A_LDR(0, 4, 0));
+    I(A_CMP_IMM(0, 0));
+    BEQ("oc_is_open_next");
+    I(A_LDR(0, 4, 4));
+    I(A_CMP_IMM(0, OC_ADFS));
+    BNE("oc_is_open_next");
+    RECORD(9);
+    I(A_LDR(0, 9, OF_DIR));
+    I(A_CMP_R(0, 11));
+    BNE("oc_is_open_next");
+    I(A_MOV_REG(0, 9));
+    CALL("oc_same_name");
+    BNE("oc_is_open_next");
+    I(A_LDR(0, 9, OF_FLAGS));
+    I(A_TST_IMM(0, 1));
+    I(A_ORR_IMM(3, 3, 1));
+    I(COND_NE(A_ORR_IMM(3, 3, 2)));
+    L("oc_is_open_next");
+    I(A_ADD_IMM(4, 4, 16));
+    I(A_CMP_IMM(4, 0x1440));
+    BNE("oc_is_open_slot");
+    L("oc_is_open_end");
+    I(A_MOV_REG(0, 3));
+    POP(0x43FEu);
+    RET();
 
     /* OS_BGet: r1 = handle -> r0 = byte, C clear; C set at the end. */
     L("oc_bget");
@@ -208,25 +551,36 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CARRY_SET();
     B("oc_ret");
 
-    /* Fails unless slot r4 can be written: only RAM files can. */
+    /* Fails unless slot r4 can be written.  Z set: it is an ADFS file. */
     L("oc_writable");
     I(A_LDR(7, 4, 4));
     I(A_CMP_IMM(7, OC_ADFS));
-    FAIL_IF(IF_EQ, E_UPDATE);
+    BEQ("oc_writable_adfs");
     I(A_CMP_IMM(7, ROM_BASE_ADDR));
     FAIL_IF(IF_HS, E_UPDATE);
+    RET();                                      /* C clear: not equal */
+    L("oc_writable_adfs");
+    RECORD(7);
+    I(A_LDR(7, 7, OF_FLAGS));
+    I(A_TST_IMM(7, 1));
+    FAIL_IF(IF_EQ, E_UPDATE);
+    I(A_CMP_R(0, 0));
     RET();
 
     /* OS_BPut: r0 = byte, r1 = handle. */
     L("oc_bput");
     CALL("oc_slot");
-    CALL("oc_writable");
-    I(A_LDR(2, 4, 12));
-    I(A_CMP_IMM(2, 0x100));                     /* RAM files hold 256 bytes */
-    FAIL_IF(IF_HS, E_FULL);
     I(A_LDR(12, 13, F_NUM));
     I(A_ORR_IMM(12, 12, SWI_KEEP));
     I(A_STR(12, 13, F_NUM));                    /* r0-r3 come back unchanged */
+    CALL("oc_writable");
+    BNE("oc_bput_ram");
+    CALL("oc_put");
+    B("oc_ret");
+    L("oc_bput_ram");
+    I(A_LDR(2, 4, 12));
+    I(A_CMP_IMM(2, 0x100));                     /* RAM files hold 256 bytes */
+    FAIL_IF(IF_HS, E_FULL);
     I(A_MOV_REG(2, 0));
     I(A_MOV_REG(0, 1));
     I(A_MOV_REG(1, 2));
@@ -236,8 +590,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("oc_args");
     I(A_CMP_IMM(1, 0));
     BNE("oc_args_file");
-    I(A_CMP_IMM(0, 0xFF));                      /* ensure all files */
-    BEQ("oc_ret");
+    I(A_CMP_IMM(0, 0xFF));
+    BEQ("oc_args_ensure_all");
     I(A_CMP_IMM(0, 0));
     FAIL_IF(IF_NE, E_CHANNEL);
     I(A_MOV_IMM(4, 0x324));                     /* current filing system */
@@ -259,14 +613,20 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, 1));
     BEQ("oc_args_set");
     I(A_CMP_IMM(0, 3));
-    FAIL_IF(IF_EQ, E_UPDATE);
+    BEQ("oc_args_extent");
     I(A_CMP_IMM(0, 5));
     BEQ("oc_args_eof");
     I(A_CMP_IMM(0, 0xFF));
-    BEQ("oc_ret");
+    BEQ("oc_args_ensure");
     I(A_CMP_IMM(0, 4));
     FAIL_IF(IF_NE, E_REASON);
-    I(A_ADD_IMM(2, 9, 0xFF));                   /* allocated: whole sectors */
+    I(A_LDR(7, 4, 4));                          /* space allocated */
+    I(A_CMP_IMM(7, OC_ADFS));
+    RECORD(7);
+    I(COND_EQ(A_LDR(2, 7, OF_SPACE)));
+    I(COND_EQ(A_MOV_LSL(2, 2, 8)));
+    BEQ("oc_args_r2");
+    I(A_ADD_IMM(2, 9, 0xFF));
     I(A_BIC_IMM(2, 2, 0xFF));
     B("oc_args_r2");
     L("oc_args_eof");
@@ -278,11 +638,81 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     B("oc_ret");
     L("oc_args_set");
     I(A_CMP_R(2, 9));
-    FAIL_IF(IF_HI, E_OUTSIDE);
+    BLS("oc_args_ptr");
+    I(A_LDR(7, 4, 4));
+    I(A_CMP_IMM(7, OC_ADFS));
+    FAIL_IF(IF_NE, E_OUTSIDE);
+    RECORD(7);
+    I(A_LDR(7, 7, OF_FLAGS));
+    I(A_TST_IMM(7, 1));
+    FAIL_IF(IF_EQ, E_OUTSIDE);
+    CALL("oc_extend");
+    L("oc_args_ptr");
     I(A_STR(2, 4, 12));
     I(A_MOV_IMM(6, 1));
     I(A_STR(6, 4, 0));
     B("oc_ret");
+    L("oc_args_extent");
+    CALL("oc_writable");
+    FAIL_IF(IF_NE, E_REASON);
+    CALL("oc_extend");
+    I(A_STR(2, 4, 8));
+    I(A_CMP_R(8, 2));
+    I(COND_CS(A_MOV_REG(8, 2)));
+    I(A_STR(8, 4, 12));
+    RECORD(7);
+    I(A_MOV_IMM(6, 3));
+    I(A_STR(6, 7, OF_FLAGS));
+    B("oc_ret");
+    L("oc_args_ensure_all");
+    CALL("oc_frame");
+    I(A_MOV_IMM(4, 0x1400));
+    L("oc_args_ensure_slot");
+    I(A_LDR(6, 4, 0));
+    I(A_CMP_IMM(6, 0));
+    BEQ("oc_args_ensure_next");
+    CALL("oc_ensure");
+    L("oc_args_ensure_next");
+    I(A_ADD_IMM(4, 4, 16));
+    I(A_CMP_IMM(4, 0x1440));
+    BNE("oc_args_ensure_slot");
+    B("oc_ret");
+    L("oc_args_ensure");
+    CALL("oc_ensure");
+    B("oc_ret");
+
+    /* Puts what was written to slot r4 on the disc.  Uses r6, r7. */
+    L("oc_ensure");
+    I(A_LDR(6, 4, 4));
+    I(A_CMP_IMM(6, OC_ADFS));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    RECORD(7);
+    I(A_LDR(6, 7, OF_FLAGS));
+    I(A_TST_IMM(6, 2));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    PUSH(0x4000u);
+    CALL("oc_flush");
+    CALL("oc_entry");
+    I(A_MOV_IMM(6, 1));
+    I(A_STR(6, 7, OF_FLAGS));
+    POP(0x4000u);
+    RET();
+
+    /* Writes zeros at the end of writable ADFS slot r4/r5 until its extent
+     * is at least r2.  Uses r0, r6. */
+    L("oc_extend");
+    PUSH(0x4000u);
+    I(A_MOV_IMM(0, 0));
+    L("oc_extend_byte");
+    I(A_LDR(6, 4, 8));
+    I(A_CMP_R(6, 2));
+    BHS("oc_extend_end");
+    I(A_STR(6, 4, 12));
+    CALL("oc_put");
+    B("oc_extend_byte");
+    L("oc_extend_end");
+    POP(0x4000u);
+    RET();
 
     /* OS_Find: r0 = 0 closes r1 (0 = all); &4x or &Cx opens r1 -> r0 =
      * handle, or 0 if there is no such file. */
@@ -295,6 +725,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_close");
     B("oc_ret");
     L("oc_find_all");
+    CALL("oc_frame");
     I(A_MOV_IMM(4, 0x1400));
     L("oc_find_each");
     I(A_LDR(6, 4, 0));
@@ -306,26 +737,96 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(4, 0x1440));
     BNE("oc_find_each");
     B("oc_ret");
-    L("oc_close");                              /* slot r4; uses r6, r7 */
+    /* Closes slot r4, even if writing what is left of it fails.  Uses r6. */
+    L("oc_close");
+    PUSH(0x4FBFu);
     I(A_MOV_IMM(6, 0));
     I(A_STR(6, 4, 0));
     I(A_MOV_IMM(7, 0x314));                     /* open-file count */
     I(A_LDR(6, 7, 0));
     I(A_SUB_IMM(6, 6, 1));
     I(A_STR(6, 7, 0));
+    I(A_LDR(6, 4, 4));
+    I(A_CMP_IMM(6, OC_ADFS));
+    BNE("oc_close_end");
+    RECORD(9);
+    I(A_LDR(6, 9, OF_FLAGS));
+    I(A_TST_IMM(6, 2));
+    BEQ("oc_close_end");
+    CALL("oc_flush");
+    I(A_SUB_IMM(5, 4, 0x1400));
+    I(A_LSR_IMM(5, 5, 1));
+    I(A_ADD_IMM(5, 5, 0x1440));
+    I(A_LDR(8, 5, 0));                          /* sector */
+    I(A_LDR(2, 4, 8));
+    I(A_ADD_IMM(2, 2, 0xFF));
+    I(A_LSR_IMM(2, 2, 8));                      /* sectors used */
+    I(A_LDR(1, 9, OF_SPACE));
+    I(A_SUB_REG(1, 1, 2));                      /* sectors to spare */
+    I(A_CMP_IMM(2, 0));
+    I(COND_EQ(A_STR(2, 5, 0)));                 /* an empty file has none */
+    CALL("oc_entry");
+    I(A_ADD_REG(0, 8, 2));
+    I(A_CMP_IMM(1, 0));
+    BEQ("oc_close_end");
+    CALL("x_free");
+    L("oc_close_end");
+    POP(0x4FBFu);
     RET();
+
     L("oc_find_open");
     I(A_MOV_IMM(10, 2));
     CALL("oc_adfs_only");
+    CALL("oc_frame");
+    CALL("oc_flush");
     I(A_AND_IMM(4, 0, 0xC0));
-    I(A_CMP_IMM(4, 0x80));
-    FAIL_IF(IF_EQ, E_CREATE);
-    I(A_TST_IMM(0, 0x40));
+    I(A_CMP_IMM(4, 0));
     FAIL_IF(IF_EQ, E_REASON);
-    CALL("oc_resolve");
+    I(A_CMP_IMM(4, 0x80));
+    BNE("oc_find_existing");
+    /* Output: always a new, empty file. */
+    CALL("oc_lookup");
+    BEQ("oc_find_create");
+    CALL("oc_replace");
+    L("oc_find_create");
+    CALL("oc_new_name");
+    I(A_MOV_IMM(2, 0xFF0));
+    I(A_ORR_IMM(2, 2, 0x0D));                   /* type &FFD data */
+    CALL("oc_stamp");
+    I(A_MOV_IMM(4, 0));
+    I(A_MOV_IMM(5, 0));
+    PUSH(0x0030u);                              /* nothing to save */
+    CALL("oc_save");
+    I(A_ADD_IMM(13, 13, 8));
+    I(A_CMP_IMM(1, 0));
+    FAIL_IF(IF_EQ, E_NOTFOUND);
+    I(A_CMP_IMM(0, 1));
+    FAIL_IF(IF_NE, E_FULL);
+    I(A_LDR(1, 13, F_R1));
+    L("oc_find_existing");
+    CALL("oc_lookup");
     BEQ("oc_find_none");
     I(A_CMP_IMM(9, 2));
     FAIL_IF(IF_EQ, E_ISDIR);
+    CALL("oc_attr");
+    I(A_LDR(1, 13, F_R0));
+    I(A_TST_IMM(1, 0x80));
+    BNE("oc_find_write");
+    I(A_TST_IMM(0, 1));
+    FAIL_IF(IF_EQ, E_ACCESS);
+    CALL("oc_is_open");
+    I(A_CMP_IMM(0, 2));
+    FAIL_IF(IF_HS, E_OPEN);
+    B("oc_find_ready");
+    L("oc_find_write");
+    I(A_TST_IMM(0, 8));
+    FAIL_IF(IF_NE, E_LOCKED);
+    I(A_TST_IMM(0, 2));
+    FAIL_IF(IF_EQ, E_ACCESS);
+    CALL("oc_is_open");
+    I(A_CMP_IMM(0, 0));
+    FAIL_IF(IF_NE, E_OPEN);
+    L("oc_find_ready");
     I(A_MOV_IMM(4, 0x1400));
     I(A_MOV_IMM(0, 1));
     L("oc_find_slot");
@@ -345,13 +846,31 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_STR(6, 4, 8));                          /* extent */
     I(A_MOV_IMM(7, 0));
     I(A_STR(7, 4, 12));
-    I(A_MOV_IMM(8, OC_TEXT));                    /* the disc may be another one */
-    I(A_STR(7, 8, OC_TAG));
+    I(A_MOV_IMM(2, OC_TEXT));                   /* the disc may be another one */
+    I(A_STR(7, 2, OC_TAG));
     I(A_MOV_LSL(7, 0, 3));
     I(A_ADD_IMM(7, 7, 0x1400));
     I(A_ADD_IMM(7, 7, 0x38));                   /* 0x1440 + 8 * (handle - 1) */
     I(A_STR(5, 7, 0));
     I(A_STR(6, 7, 4));
+    RECORD(7);
+    I(A_LDR(1, 13, F_R0));
+    I(A_AND_IMM(1, 1, 0x80));
+    I(A_LSR_IMM(1, 1, 7));
+    I(A_STR(1, 7, OF_FLAGS));
+    I(A_STR(11, 7, OF_DIR));
+    I(A_ADD_IMM(1, 6, 0xFF));
+    I(A_LSR_IMM(1, 1, 8));
+    I(A_STR(1, 7, OF_SPACE));
+    I(A_ADD_IMM(7, 7, OF_NAME));
+    I(A_MOV_IMM(2, 0));
+    L("oc_find_name");
+    I(A_LDRB_REG(1, 8, 2));
+    I(A_AND_IMM(1, 1, 0x7F));
+    I(A_STRB_REG(1, 7, 2));
+    I(A_ADD_IMM(2, 2, 1));
+    I(A_CMP_IMM(2, 10));
+    BNE("oc_find_name");
     I(A_MOV_IMM(7, 0x314));
     I(A_LDR(6, 7, 0));
     I(A_ADD_IMM(6, 6, 1));
@@ -401,8 +920,56 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(9, 0));                         /* never: clears Z */
     RET();
 
-    /* Copies the name at r1 to OC_NAME, ended by 0.  Uses r0, r1, r4. */
+    /* The same, but a disc that cannot be read is an error.  Needs
+     * oc_frame. */
+    L("oc_lookup");
+    PUSH(0x4000u);
+    CALL("oc_resolve");
+    POP(0x4000u);
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(1, OC_NAME));
+    I(A_LDR(1, 1, 0xF8));                       /* a directory was read? */
+    I(A_CMP_IMM(1, 0));
+    ABORT_IF(IF_EQ, E_DISC);
+    I(A_CMP_R(0, 0));
+    RET();
+
+    /* Copies the name at r1 to OC_NAME, ended by 0.  A filing system name
+     * ("ADFS:") and a disc ("ADFS::name." or ":0.") are left out: there is
+     * one of each.  Uses r0, r1, r4, r12. */
     L("oc_copy_name");
+    I(A_MOV_REG(4, 1));
+    I(A_MOV_IMM(12, 0));                        /* after the last colon */
+    L("oc_name_colon");
+    I(A_LDRB_POST(0, 4, 1));
+    I(A_CMP_IMM(0, ':'));
+    I(COND_EQ(A_MOV_REG(12, 4)));
+    I(A_CMP_IMM(0, 0x20));
+    BHI("oc_name_colon");
+    I(A_CMP_IMM(12, 0));
+    BEQ("oc_name_start");
+    I(A_SUB_IMM(4, 12, 1));
+    I(A_CMP_R(4, 1));                           /* a disc after ":" or "::" */
+    I(A_MOV_REG(1, 12));
+    BEQ("oc_name_disc");
+    I(A_SUB_IMM(4, 4, 1));
+    I(A_LDRB(0, 4, 0));
+    I(A_CMP_IMM(0, ':'));
+    BNE("oc_name_start");
+    L("oc_name_disc");
+    I(A_LDRB(0, 1, 0));
+    I(A_CMP_IMM(0, 0x21));
+    BLO("oc_name_root");
+    I(A_ADD_IMM(1, 1, 1));
+    I(A_CMP_IMM(0, '.'));
+    BNE("oc_name_disc");
+    B("oc_name_start");
+    L("oc_name_root");
+    I(A_MOV_IMM(4, OC_NAME));
+    I(A_MOV_IMM(0, '$'));
+    I(A_STR(0, 4, 0));
+    RET();
+    L("oc_name_start");
     I(A_MOV_IMM(4, OC_NAME));
     L("oc_resolve_name");
     I(A_LDRB_POST(0, 1, 1));
@@ -413,6 +980,40 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_STRB_POST(0, 4, 1));
     I(A_CMP_IMM(0, 0));
     BNE("oc_resolve_name");
+    RET();
+
+    /* Fails unless the last part of OC_NAME can be the name of a new object.
+     * oc_check_name returns r0 = 0 if it can.  Uses r0-r3. */
+    L("oc_new_name");
+    PUSH(0x4000u);
+    CALL("oc_check_name");
+    POP(0x4000u);
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    ABORT(E_BADNAME);
+    L("oc_check_name");
+    I(A_MOV_IMM(1, OC_NAME));
+    I(A_MOV_IMM(2, 0));                         /* length */
+    I(A_MOV_IMM(3, 0));                         /* bad characters */
+    L("oc_check_char");
+    I(A_LDRB_POST(0, 1, 1));
+    I(A_CMP_IMM(0, 0));
+    BEQ("oc_check_end");
+    I(A_ADD_IMM(2, 2, 1));
+    I(A_CMP_IMM(0, '.'));
+    I(COND_EQ(A_MOV_IMM(2, 0)));
+    I(COND_EQ(A_MOV_IMM(3, 0)));
+    static const char bad[] = "*#$&@^%:\"\\|";
+    for (unsigned i = 0; bad[i]; i++) {
+        I(A_CMP_IMM(0, (uint32_t)bad[i]));
+        I(COND_EQ(A_MOV_IMM(3, 1)));
+    }
+    B("oc_check_char");
+    L("oc_check_end");
+    I(A_MOV_REG(0, 3));
+    I(A_SUB_IMM(2, 2, 1));
+    I(A_CMP_IMM(2, 10));
+    I(COND_CS(A_MOV_IMM(0, 1)));
     RET();
 
     /* The next three run x_delete, x_mkdir or x_save, which work on a name
@@ -466,6 +1067,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(8, 0));
     CALL("x_resolve");
     POP(0x0002u);
+    I(A_SUB_IMM(6, 1, 1));
+    I(A_MOV_IMM(4, '.'));                       /* OC_NAME as it was */
+    I(A_STRB(4, 6, 0));
     I(A_CMP_IMM(0, 0));
     I(COND_EQ(A_MOV_IMM(1, 0)));
     BEQ("oc_parent_done");
@@ -527,13 +1131,13 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_TST_IMM(0, 1));
     I(COND_NE(A_LDR(2, 13, F_R4)));
     I(A_LDR(3, 4, 8));
+    I(A_CMP_IMM(0, 3));
+    BLO("oc_gbpb_write");
     I(A_CMP_R(2, 3));
     FAIL_IF(IF_HI, E_OUTSIDE);
     I(A_STR(2, 4, 12));
     I(A_MOV_IMM(6, 1));
     I(A_STR(6, 4, 0));
-    I(A_CMP_IMM(0, 3));
-    BLO("oc_gbpb_write");
     L("oc_gbpb_block");
     I(A_CMP_IMM(10, 0));
     BEQ("oc_gbpb_end");
@@ -559,6 +1163,20 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     B("oc_gbpb_block");
     L("oc_gbpb_write");
     CALL("oc_writable");
+    BNE("oc_gbpb_ram");
+    CALL("oc_extend");
+    I(A_STR(2, 4, 12));
+    L("oc_gbpb_byte");
+    I(A_CMP_IMM(10, 0));
+    BEQ("oc_gbpb_put_end");
+    I(A_LDRB_POST(0, 8, 1));
+    CALL("oc_put");
+    I(A_SUB_IMM(10, 10, 1));
+    B("oc_gbpb_byte");
+    L("oc_gbpb_ram");
+    I(A_CMP_R(2, 3));
+    FAIL_IF(IF_HI, E_OUTSIDE);
+    I(A_STR(2, 4, 12));
     I(A_LDR(1, 13, F_R1));
     L("oc_gbpb_put");
     I(A_CMP_IMM(10, 0));
@@ -637,7 +1255,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, 0x21));
     I(COND_LO(A_MOV_IMM(5, 0)));                /* empty: current directory */
     BLO("oc_names_read");
-    CALL("oc_resolve");
+    CALL("oc_frame");
+    CALL("oc_lookup");
     FAIL_IF(IF_EQ, E_NOTFOUND);
     I(A_CMP_IMM(9, 2));
     FAIL_IF(IF_NE, E_NOTFOUND);
@@ -799,11 +1418,23 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, 12));
     FAIL_IF(IF_HS, E_REASON);
     L("oc_file_known");
-    CALL("oc_resolve");
+    CALL("oc_frame");
+    CALL("oc_flush");
+    CALL("oc_lookup");
     I(COND_EQ(A_MOV_IMM(9, 0)));                /* r9 = 0: no such object */
     I(A_LDR(0, 13, F_R0));
     I(A_CMP_IMM(0, 5));
     BEQ("oc_file_info");
+    I(A_CMP_IMM(9, 1));                         /* an open file is left alone */
+    BNE("oc_file_reason");
+    CALL("oc_is_open");
+    I(A_LDR(1, 13, F_R0));
+    I(A_CMP_IMM(1, 0xFF));
+    I(COND_EQ(A_BIC_IMM(0, 0, 1)));             /* but may be loaded too */
+    I(A_CMP_IMM(0, 0));
+    FAIL_IF(IF_NE, E_OPEN);
+    I(A_MOV_REG(0, 1));
+    L("oc_file_reason");
     I(A_CMP_IMM(0, 6));
     BEQ("oc_file_delete");
     I(A_CMP_IMM(0, 8));
@@ -866,14 +1497,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
         I(A_STRB(0, 8, attr[i][0]));
     }
     L("oc_change_write");
-    I(A_MOV_IMM(7, OC_DIR));
-    I(A_ADD_IMM(1, 7, 0x400));
-    I(A_MOV_IMM(0, 0));
-    I(A_STRB(0, 1, 0xFF));                      /* no directory check byte */
     I(A_MOV_REG(5, 11));
-    CALL("x_write_dir");
-    I(A_CMP_IMM(0, 0));
-    FAIL_IF(IF_EQ, E_DISC);
+    CALL("oc_write_dir");
     B("oc_ret");
 
     /* r2 = file type -> r2/r3 = load/exec with the type and the time. */
@@ -973,6 +1598,16 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDRB(0, 8, 2));
     I(A_TST_IMM(0, 0x80));
     FAIL_IF(IF_NE, E_LOCKED);
+    CALL("oc_new_name");                        /* no wildcards */
+    I(A_CMP_IMM(9, 2));
+    BNE("oc_delete_file");
+    I(A_MOV_IMM(4, 0x1F00));
+    for (unsigned i = 0; i < 2; i++) {          /* *Dir and *Lib directories */
+        I(A_LDR(0, 4, i ? 0xB0 : 0x90));
+        I(A_CMP_R(0, 5));
+        FAIL_IF(IF_EQ, E_INUSE);
+    }
+    L("oc_delete_file");
     CALL("oc_info");
     CALL("oc_delete");
     I(A_CMP_IMM(0, 0));
@@ -986,7 +1621,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(9, 2));
     BEQ("oc_ret");
     I(A_CMP_IMM(9, 1));
-    FAIL_IF(IF_EQ, E_LOCKED);
+    FAIL_IF(IF_EQ, E_EXISTS);
+    CALL("oc_new_name");
     CALL("oc_mkdir");
     I(A_CMP_IMM(1, 0));
     FAIL_IF(IF_EQ, E_NOTFOUND);
@@ -999,15 +1635,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("oc_file_save");
     I(A_CMP_IMM(9, 0));
     BEQ("oc_save_new");
-    I(A_CMP_IMM(9, 2));
-    FAIL_IF(IF_EQ, E_ISDIR);
-    I(A_LDRB(0, 8, 2));
-    I(A_TST_IMM(0, 0x80));
-    FAIL_IF(IF_NE, E_LOCKED);
-    CALL("oc_delete");
-    I(A_CMP_IMM(0, 0));
-    FAIL_IF(IF_EQ, E_DISC);
+    CALL("oc_replace");
     L("oc_save_new");
+    CALL("oc_new_name");
     I(A_LDR(0, 13, F_R0));
     I(A_LDR(2, 13, F_R2));
     I(A_LDR(3, 13, F_R3));
@@ -1021,6 +1651,23 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, 1));
     FAIL_IF(IF_NE, E_FULL);
     B("oc_ret");
+
+    /* Deletes the file oc_resolve found, to make way for a new one. */
+    L("oc_replace");
+    PUSH(0x4000u);
+    I(A_CMP_IMM(9, 2));
+    ABORT_IF(IF_EQ, E_ISDIR);
+    CALL("oc_is_open");
+    I(A_CMP_IMM(0, 0));
+    ABORT_IF(IF_NE, E_OPEN);
+    I(A_LDRB(0, 8, 2));
+    I(A_TST_IMM(0, 0x80));
+    ABORT_IF(IF_NE, E_LOCKED);
+    CALL("oc_delete");
+    I(A_CMP_IMM(0, 0));
+    ABORT_IF(IF_EQ, E_WRITE);
+    POP(0x4000u);
+    RET();
 
     /* ---- system variables ---- */
 
@@ -1466,6 +2113,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     *cp = c;
     *pcp = pc;
 }
+
+#include "commands.h"
+
 #undef I
 #undef L
 #undef B

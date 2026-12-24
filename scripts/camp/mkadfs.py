@@ -110,8 +110,8 @@ def build(path, programs=None):
     s0, s1 = bytearray(SECT), bytearray(SECT)
     put3(s0, 0, next_free)
     put3(s1, 0, TOTAL - next_free)
-    s0[0xF7:0xFC] = b'BootC'
-    s1[0xF6:0xFB] = b'amp\0\0'
+    disc = b'BootCamp'.ljust(10, b'\0')        # its letters alternate
+    s0[0xF7:0xFC], s1[0xF6:0xFB] = disc[::2], disc[1::2]
     put3(s0, 0xFC, TOTAL)
     s1[0xFB:0xFD] = b'\x34\x12'
     s1[0xFD] = 0
@@ -141,6 +141,14 @@ def list_dir(data, sector):
         off += 26
     return out
 
+def read_file(path, name):
+    """Contents of the file with that path, such as 'Docs.Note'."""
+    data, sector = open(path, 'rb').read(), 2
+    for part in name.split('.'):
+        e = next(e for e in list_dir(data, sector) if e['name'].lower() == part.lower())
+        sector = e['sector']
+    return data[sector * SECT:sector * SECT + e['len']]
+
 def check_disc(path):
     """Directory order and free-space accounting for an image."""
     data = open(path, 'rb').read()
@@ -148,7 +156,7 @@ def check_disc(path):
     total = get3(s0, 0xFC)
     nfree = s1[0xFE] // 3
     free = sum(get3(s1, i * 3) for i in range(nfree))
-    owned, unsorted, names, seen = set(range(2)), [], {}, set()
+    owned, shared, unsorted, names, seen = set(range(2)), [], [], {}, set()
     def walk(sector, path):
         if sector in seen:
             return
@@ -163,14 +171,15 @@ def check_disc(path):
             if 'D' in e['attrs']:
                 walk(e['sector'], path + '.' + e['name'])
             else:
-                owned.update(range(e['sector'], e['sector'] + max(1, (e['len'] + SECT - 1) // SECT)))
+                for n in range(e['sector'], e['sector'] + (e['len'] + SECT - 1) // SECT):
+                    shared.append(n) if n in owned else owned.add(n)
     walk(2, '$')
     freeset = set()
     for i in range(nfree):
         st = get3(s0, i * 3)
         freeset.update(range(st, st + get3(s1, i * 3)))
     return dict(names=names, unsorted=unsorted, total=total, free=len(freeset), used=len(owned),
-                overlap=len(owned & freeset), lost=total - len(owned | freeset))
+                overlap=len(owned & freeset) + len(shared), lost=total - len(owned | freeset))
 
 if __name__ == '__main__':
     print('used sectors', build(sys.argv[1] if len(sys.argv) > 1 else 'bootcamp.adl'), 'of', TOTAL)
