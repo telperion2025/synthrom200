@@ -24,9 +24,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - the screen is not blank (screenshots in `arculator-out/`);
 - the displayed picture matches screen memory line for line (nothing
   overlays the text);
-- the 140 self-test marker words written during boot match
-  `scripts/arculator-markers.expected` (0x1a4, a timer count, is not
-  compared; 0x194, an installed handler address, must be non-zero);
+- the 143 self-test marker words written during boot match
+  `scripts/arculator-markers.expected` (0x194, an installed handler
+  address, must only be non-zero);
 - typing `HEAP` with Shift held + Return leaves `HEAP` in the line buffer
   and raises error 6 (`Unknown command`);
 - typing `help` + Return makes `*HELP` list its 4 command names.
@@ -59,14 +59,25 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   3 extend a file, moving it when the space after it is used. Up to four
   files can be open. Only old-map discs (ADFS L and D) can be written.
 - **System variables:** 32 variables of up to 255 bytes: strings and
-  numbers. `<Name>` works in commands. Macros are not expanded, `OS_SetVarVal`
-  does not process its string (GSTrans), and code variables are missing.
+  numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
+  `OS_EvaluateExpression` work. `OS_GSInit`, `OS_GSRead` and code variables
+  are missing.
 - **Programs:** `Name`, `*Run Name` and `/Name` load Absolute (&FF8) files and
   files with load/execution addresses from ADFS and run them in USR mode.
   A program can install error, escape and exit handlers with `OS_Control`
   or `OS_ChangeEnvironment`; they are forgotten when it ends. Processor
-  exceptions still end the program without calling its error handler, and
-  events are not delivered.
+  exceptions still end the program without calling its error handler.
+- **Interrupts** (`rom/irq.h`): programs and the prompt run with interrupts
+  on; SWIs run with them off, except while `OS_ReadC` waits for a key. The
+  100 Hz timer, vertical sync and the keyboard interrupt. The clock ticks and
+  Escape works while a program calls no SWI. `OS_CallAfter`, `OS_CallEvery`,
+  `OS_Claim`, `OS_Release`, `OS_AddToVector`, `OS_GenerateEvent` and
+  `OS_SetCallBack` work. Only IrqV, EventV and TickerV are called. The events are
+  vertical sync (4), interval timer (5) and key transition (11).
+- **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
+  at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
+  14 and 15 work; 15 only sets the time until the next reset and only takes
+  the 5-byte form.
 - **Discs:** boot only reads the disc in drive 0; it does not write to it.
 - **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
   RAM module area at &1800000 with the module list head at 0x564; module
@@ -77,8 +88,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Keyboard:** full Archimedes keyboard protocol over the KART (HRST/RAK1/
   RAK2 handshake, two-byte key data acknowledged with BACK/SACK). Key codes
   are the documented low-level key numbers. Shift and Escape are verified
-  at the prompt; Ctrl is tested by the Ctrl-U check. Caps Lock is handled by
-  `key_feed` but not part of the CI tests.
+  at the prompt; Ctrl is tested by the Ctrl-U check. Print and F1-F12 type
+  the text set with `*Key`. Caps Lock is handled by `key_feed` but not part of
+  the CI tests.
 - **Command line:** `*` prompt with echo; blank lines and leading spaces are
   ignored; module commands match case-insensitively and by abbreviation;
   errors raised by a command are printed.
@@ -93,10 +105,15 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*Stamp`, `*Type`,
   `*Up`, `*Wipe`. They take paths, abbreviations with `.` and, where RISC OS
   2 does, wildcards in the last name; mistakes print the syntax. New files
-  are all dated 01-Jan-2026, because the clock is not read yet.
-- **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`, `*Set`,
-  `*If/*Else/*EndIf`, `*Error`, `*Desktop` (stub); several are partial, see
-  the backlog.
+  get the time of the clock.
+- **Kernel commands** (`rom/oscommands.h`): `*Echo`, `*Error`, `*Eval`,
+  `*Exec`, `*FX`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
+  `*SetEval`, `*SetMacro`, `*Show`, `*Spool`, `*SpoolOn`, `*Time`, `*Unset`.
+  Lines that start with `|` are comments. `*Opt 4` is stored on the disc but
+  boot does not act on it.
+- **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`, `*Desktop`
+  (stub); several are partial, see the backlog. `*Obey` and aliases
+  (`Alias$...`) are missing.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
@@ -125,7 +142,10 @@ behaviour no real Archimedes has:
 ## Known gaps
 
 - Most of RISC OS 2.00 is missing or stubbed: see the backlog.
-- Hardware IRQs stay masked; the keyboard is polled.
+- Interrupts are off during a SWI, so routines called by the timer run late
+  when a program is in a long call. No tick of the clock is lost.
+- Negative `INKEY` (`OS_Byte` 129 scanning for one key) always says that the
+  key is not pressed.
 - The boot path still runs the self-test probes that write the marker
   words at physical 0x100-0x1FF and 0x540-0x67F.
 - `*DESKTOP` is a stub that prints a banner.
