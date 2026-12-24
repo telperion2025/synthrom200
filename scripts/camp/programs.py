@@ -13,7 +13,7 @@ import sys, camp, mkadfs, progs
 
 DISC = f'{camp.OUT}/programs.adl'
 HELLO = ['Hello from a program', '*']
-# command, expected output lines (a trailing '…' matches any ending)
+# command, expected output lines
 CHECKS = [
     ('Hello', HELLO),
     ('run Hello', HELLO),
@@ -25,7 +25,8 @@ CHECKS = [
     ('run ReadMe', ['No run action for this file type']),
     ('run Nope', ['File not found']),
     ('Nope', ['Unknown command']),
-    ('Fault', ['Abort on data transfer at …']),
+    ('Fault', ['Abort on data transfer at &00008004']),
+    ('Undef', ['Undefined instruction at &00008000']),
     ('help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP']),   # the prompt still works
 ]
 
@@ -36,10 +37,6 @@ def output(rows, cmd):
     if at is None or rows[-1] != '*':
         return None
     return [r for r in rows[at + 1:-1] if r]
-
-def matches(got, want):
-    return got is not None and len(got) == len(want) and all(
-        g.startswith(w[:-1]) if w.endswith('…') else g == w for g, w in zip(got, want))
 
 def main():
     mkadfs.build(DISC, progs.build())
@@ -52,7 +49,7 @@ def main():
         for cmd, want in CHECKS:
             rows, _, _ = s.run(cmd)
             got = output(rows, cmd)
-            ok = matches(got, want)
+            ok = got == want
             failed += not ok
             res.append(dict(cmd=cmd, ok=ok, out=got))
             print(f'{"PASS" if ok else "FAIL"}  {cmd}: {got if got is not None else rows}', flush=True)
