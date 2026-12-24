@@ -21,7 +21,7 @@ Clean-room boundary (strict):
   RPCEmu Extended); they are used as behaviour references and test
   platforms and credited only:
   - Arculator (GPL v2) - https://github.com/sarah-walker-pcem/arculator
-    (downloaded from the fork https://github.com/philpem/arculator)
+    (downloaded from the copy https://github.com/telperion2025/arculator)
     (the reference emulator for this ROM)
   - RPCEmu (GPL v2) - https://www.marutan.net/rpcemu/index.php
   - RPCEmu Extended - https://github.com/andrewtimmins/rpcemu-extended
