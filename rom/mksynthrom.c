@@ -7488,11 +7488,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;
     *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;
+    *c++ = A_LDRB(6, 4, 4);         pc += 4;   /* track of the last seek */
     *c++ = A_STRB(8, 4, 4);         pc += 4;
     *c++ = A_STRB(8, 4, 12);        pc += 4;
     *c++ = A_MOV_IMM(0, 0x10);      pc += 4;
     *c++ = A_STRB(0, 4, 0);         pc += 4;
-    *c++ = A_MOV_IMM(6, 0x100000);   pc += 4;
+    /* Longer for a longer seek; a drive with no disc never finishes one. */
+    *c++ = A_ADD_REG(6, 6, 8);      pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 13);     pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x40000); pc += 4;
     uint32_t ar_seek = pc;
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
     *c++ = A_TST_IMM(0, 0x01);      pc += 4;
@@ -7565,11 +7569,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;
     *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;   /* 0x03310000 */
+    *c++ = A_LDRB(6, 4, 4);         pc += 4;   /* track of the last seek */
     *c++ = A_STRB(8, 4, 4);         pc += 4;   /* track register */
     *c++ = A_STRB(8, 4, 12);        pc += 4;   /* seek target */
     *c++ = A_MOV_IMM(0, 0x10);      pc += 4;
     *c++ = A_STRB(0, 4, 0);         pc += 4;   /* seek */
-    *c++ = A_MOV_IMM(6, 0x100000);   pc += 4;
+    /* Longer for a longer seek; a drive with no disc never finishes one. */
+    *c++ = A_ADD_REG(6, 6, 8);      pc += 4;
+    *c++ = A_MOV_LSL(6, 6, 13);     pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x40000); pc += 4;
     uint32_t aw_seek = pc;
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
     *c++ = A_TST_IMM(0, 0x01);      pc += 4;
