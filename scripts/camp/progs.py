@@ -394,9 +394,86 @@ def writetest():
     a.label('blockend'); a.label('buf'); a.b += bytes(304)
     return a.done()
 
+OUT_BYTES = 10000
+def out_contents():
+    """What outtest() leaves in Docs.Out."""
+    d = bytearray((i ^ i >> 8) & 255 for i in range(OUT_BYTES)) + bytes(1990)
+    d[5] = ord('Z')
+    return bytes(d) + b'abcdefgh' + bytes(52)
+
+def outtest():
+    """Writing to open files: OS_Find, OS_BPut, OS_Args, OS_GBPB."""
+    a = Checks('Output')
+    def args(reason, value=None):       # handle in r10; result in r2
+        a.mov(0, reason); a.movr(1, 10)
+        if value is not None:
+            a.ldr(2, f'v{value}')
+        a.swi(Args)
+    def refused(letter, number):
+        a.check(letter, VC); a.ldrr(5, 0); a.eq(letter, 5, number)
+    # A: opening for output makes a file that is there, empty and open
+    a.mov(0, 0x80); a.lea(1, 'out'); a.swi(Find); a.movr(10, 0)
+    a.cmp(0, 0); a.check('A', EQ)
+    a.mov(0, 5); a.lea(1, 'out'); a.swi(File); a.eq('A', 0, 1); a.eq('A', 4, 0)
+    # B: OS_BPut keeps its registers and moves the pointer and extent
+    a.mov(4, 0); a.ldr(3, f'v{OUT_BYTES}')
+    a.label('put'); a.w(0xE0240424); a.movr(1, 10); a.swi(BPut)    # EOR r0,r4,r4,LSR #8
+    a.cmpr(1, 10); a.check('B', NE)
+    a.add(4, 4, 1); a.cmpr(4, 3); a.b_('put', CC)
+    args(0); a.eq('B', 2, OUT_BYTES); args(2); a.eq('B', 2, OUT_BYTES)
+    # C: it cannot be opened again, deleted or read past the end
+    a.mov(0, 0x40); a.lea(1, 'out'); a.swi(X | Find); refused('C', 0xC2)
+    a.mov(0, 6); a.lea(1, 'out'); a.swi(X | File); refused('C', 0xC2)
+    a.movr(1, 10); a.swi(BGet); a.check('C', CC)
+    # D: overwrite one byte in the middle; the extent stays
+    args(1, 5); a.mov(0, ord('Z')); a.movr(1, 10); a.swi(BPut)
+    args(2); a.eq('D', 2, OUT_BYTES)
+    # E: OS_GBPB past the end fills the gap with zeros
+    a.mov(0, 1); a.movr(1, 10); a.lea(2, 'text'); a.mov(3, 8); a.ldr(4, 'v11990'); a.swi(GBPB)
+    a.eq('E', 3, 0); a.eq('E', 4, 11998); a.lea(5, 'text8'); a.cmpr(2, 5); a.check('E', NE)
+    # F: the pointer and the extent can be moved past the end, and back
+    args(1, 12500); args(2); a.eq('F', 2, 12500)
+    args(3, 12050); args(2); a.eq('F', 2, 12050); args(0); a.eq('F', 2, 12050)
+    # G: a second file, written a byte at a time in turn with the first
+    a.mov(0, 0x80); a.lea(1, 'two'); a.swi(Find); a.movr(11, 0)
+    args(1, 12040); a.mov(4, 0)
+    a.label('turn'); a.movr(0, 4); a.movr(1, 11); a.swi(BPut)
+    a.mov(0, 0); a.movr(1, 10); a.cmp(4, 10); a.swi(BPut, CC)
+    a.add(4, 4, 1); a.cmpi(4, 0x400); a.b_('turn', CC)
+    args(2); a.eq('G', 2, 12050)
+    a.mov(0, 0); a.movr(1, 11); a.swi(Find)
+    a.mov(0, 0); a.movr(1, 10); a.swi(Find)
+    # H: closed: the catalogue has the length, the handle is no longer valid
+    a.mov(0, 5); a.lea(1, 'out'); a.swi(File); a.eq('H', 4, 12050)
+    a.mov(0, 5); a.lea(1, 'two'); a.swi(File); a.eq('H', 4, 0x400)
+    a.mov(0, 0); a.movr(1, 10); a.swi(X | BPut); refused('H', 0xDE)
+    # I: a file open for input cannot be written
+    a.mov(0, 0x40); a.lea(1, 'two'); a.swi(Find); a.movr(10, 0)
+    a.mov(0, 0); a.movr(1, 10); a.swi(X | BPut); refused('I', 0xC1)
+    a.mov(0, 0); a.movr(1, 10); a.swi(Find)
+    # J: update: add to the end, then read from the start
+    a.mov(0, 0xC0); a.lea(1, 'two'); a.swi(Find); a.movr(10, 0)
+    args(1, 0x400); a.mov(0, ord('!')); a.movr(1, 10); a.swi(BPut)
+    args(1, 5); a.movr(1, 10); a.swi(BGet); a.eq('J', 0, 5)
+    args(1, 0x400); a.movr(1, 10); a.swi(BGet); a.eq('J', 0, ord('!'))
+    a.mov(0, 0); a.mov(1, 0); a.swi(Find)
+    # K: a file that is not there cannot be updated
+    a.mov(0, 0xC0); a.lea(1, 'none'); a.swi(Find); a.eq('K', 0, 0)
+    # L: an empty file
+    a.mov(0, 0x80); a.lea(1, 'empty'); a.swi(Find); a.movr(1, 0); a.mov(0, 0); a.swi(Find)
+    a.mov(0, 0x40); a.lea(1, 'empty'); a.swi(Find); a.movr(1, 0); a.swi(BGet); a.check('L', CC)
+    a.mov(0, 0); a.swi(Find)
+    a.finish()
+    for v in (5, 0x400, OUT_BYTES, 11990, 12040, 12050, 12500):
+        a.label(f'v{v}'); a.w(v)
+    for n, t in (('out', 'Docs.Out'), ('two', 'Two2'), ('none', 'Docs.None'), ('empty', 'Empty')):
+        a.label(n); a.text(t)
+    a.label('text'); a.b += b'abcdefgh'; a.label('text8'); a.w(0)
+    return a.done()
+
 def build():
     return {'SwiTest': switest(), 'GenErr': generr(), 'BadSwi': badswi(),
             'Returns': returns(), 'Fault': fault(), 'Undef': undef(),
             'FileTest': filetest(), 'VarTest': vartest(), 'LineTest': linetest(),
             'CtrlTest': handler(), 'ExitTest': exittest(), 'MemTest': bigprog(),
-            'WriteTest': writetest()}
+            'WriteTest': writetest(), 'OutTest': outtest()}
