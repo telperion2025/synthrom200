@@ -12653,16 +12653,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(1, 8, 20);         pc += 4;
     *c++ = A_LSR_IMM(1, 0, 24);      pc += 4;
     *c++ = A_STRB(1, 8, 21);         pc += 4;
-    *c++ = A_MOV_IMM(11, 0x1F);      pc += 4;
-    *c++ = A_MOV_LSL(11, 11, 8);     pc += 4;
-    *c++ = A_ADD_IMM(11, 11, 0x90);  pc += 4;
-    *c++ = A_LDR(11, 11, 0);         pc += 4;   /* CSD parent */
-    *c++ = A_CMP_IMM(11, 0);         pc += 4;
-    ra_branch(&ra, "i_ap_parent_ok", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(11, 2);         pc += 4;
-    uint32_t ap_parent_ok = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    ra_patch_val(&ra, "i_ap_parent_ok", ap_parent_ok);
-    *c++ = A_MOV_REG(5, 11);         pc += 4;
+    *c++ = A_MOV_IMM(5, 0x7F00); pc += 4;
+    *c++ = A_LDR(5, 5, 0xFC); pc += 4;      /* the directory in the buffer */
     *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* 0x3800 */
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
@@ -12937,7 +12929,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
+    *c++ = A_MOV_IMM(5, 0x7F00); pc += 4;
+    *c++ = A_LDR(5, 5, 0xFC); pc += 4;      /* the directory in the buffer */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
@@ -12993,7 +12986,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(1, 1, 8); pc += 4;
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_STRB(0, 1, 1279); pc += 4;
-    *c++ = A_MOV_REG(5, 11); pc += 4;   /* parent directory sector */
+    *c++ = A_MOV_IMM(5, 0x7F00); pc += 4;
+    *c++ = A_LDR(5, 5, 0xFC); pc += 4;      /* the directory in the buffer */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 8); pc += 4;
     *c++ = A_BL(pc, adfs_write_dir_pc); pc += 4;
