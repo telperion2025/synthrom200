@@ -26,6 +26,7 @@ not been built yet, `run.sh` builds it by running that script.
 | `keys.py` | Line editing and the keyboard: Backspace, Delete, Ctrl-U, Caps Lock, symbols, a 300-character line, cursor keys, F1 after `*Key`, Tab, auto-repeat, Ctrl-L/G, keypad |
 | `vdu.py` | Text colours and mode changes (modes 1, 2, 8, 9, 12, 15 and back to 0) using VDU codes typed as Ctrl keys |
 | `disc.py` | Builds an ADFS L floppy (`mkadfs.py`) and runs three sessions: boot only (the disc must not change), then a session of filing commands, then a reboot. After each one it checks the directory order and the free-space map |
+| `programs.py` | Runs programs from a floppy (`progs.py`: SWI numbers, X bit, error handling, registers, arguments) and checks that the disc is unchanged. It must pass; CI runs it |
 | `robust.py` | A 3-minute idle, 30 commands typed ahead, a burst of 60 keys, and Ctrl-Break |
 | `report.py` | Turns the JSON results into `report.md` |
 
@@ -49,6 +50,6 @@ Only mode 0 text is decoded.
 ## Caveats
 
 - The checks detect the specific broken behaviour that was found. When a command starts giving real RISC OS output, a check may need updating. The evidence column shows what was seen.
-- Findings 5 to 7, 11 and 24 are marked MANUAL because they concern the SWI table, other disc formats or documentation, which the harness can't judge.
+- Findings 5, 6, 11 and 24 are marked MANUAL because they concern the SWI table, other disc formats or documentation, which the harness can't judge.
 - Screen reading assumes mode 0 with the ROM's font. Mode tests only record PNGs, so look at them.
 - Arculator polls the X keyboard every 10 ms. Keys typed faster than that are lost in the emulator, not in the ROM, so the burst test types at 25 ms per key.
