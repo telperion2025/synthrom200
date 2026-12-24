@@ -18,7 +18,8 @@ bundled.**
 
 ## Used at test time but NOT bundled
 
-- **Arculator** (GPL v2, https://github.com/sarah-walker-pcem/arculator) — the
+- **Arculator** (GPL v2, https://github.com/sarah-walker-pcem/arculator;
+  downloaded from the fork https://github.com/philpem/arculator) — the
   reference emulator. `scripts/arculator-test.sh` clones a pinned commit into
   the ignored `.arculator/` directory, adds a small trace hook to that local
   copy and builds it. Nothing from Arculator is committed here or enters the
