@@ -42,7 +42,8 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OF_SPACE   8u           /* sectors allocated */
 #define OF_NAME    12u          /* name in the directory, 10 bytes */
 #define OC_STATE   (RMA_BASE + 0x3880u)  /* +0 frame address for oc_abort,
-                                          * +4 not 0: OC_BUF not yet on disc */
+                                          * +4 not 0: OC_BUF not yet on disc,
+                                          * +8 not 0: in OS_ReadLine */
 #define OC_DIR     0x3800u      /* directory buffer: entries from +5 */
 #define OC_VARS    (RMA_BASE + 0x1000u)  /* system variables */
 #define OC_NVARS   32
@@ -1946,6 +1947,10 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     /* OS_ReadLine: r0 = buffer (bit 31: echo only what is stored, bit 30:
      * echo r4 instead), r1 = most characters, r2/r3 = lowest/highest
      * -> r1 = length, C set if Escape ended it.  The buffer ends in CR. */
+    /* The cursor keys move in the line, and typing and deleting work where the
+     * cursor is; Ctrl-U deletes the line.
+     * r4 = buffer, r5 = length, r6 = flags, r7 = most, r8/r9 = limits,
+     * r10 = cursor. */
     L("oc_readline");
     I(A_BIC_IMM(4, 0, 0xC0000000u));
     I(A_MOV_REG(6, 0));
@@ -1953,19 +1958,24 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_AND_IMM(8, 2, 0xFF));
     I(A_AND_IMM(9, 3, 0xFF));
     I(A_MOV_IMM(5, 0));
+    I(A_MOV_IMM(10, 0));
     L("oc_line_key");
+    I(A_MOV_IMM(1, 1));                         /* let cursor keys through */
+    STATE(0);
+    I(A_STR(1, 0, 8));
     I(A_SWI(OS_ReadC));
+    I(A_MOV_IMM(1, 0));
+    STATE(2);
+    I(A_STR(1, 2, 8));
     BHS("oc_line_escape");
-    I(A_CMP_IMM(0, 13));
-    BEQ("oc_line_end");
-    I(A_CMP_IMM(0, 10));
-    BEQ("oc_line_end");
-    I(A_CMP_IMM(0, 127));
-    BEQ("oc_line_delete");
-    I(A_CMP_IMM(0, 8));
-    BEQ("oc_line_delete");
-    I(A_CMP_IMM(0, 21));
-    BEQ("oc_line_clear");
+    static const struct { uint8_t key; const char *to; } key[] = {
+        { 13, "oc_line_end" }, { 10, "oc_line_end" }, { 127, "oc_line_delete" },
+        { 8, "oc_line_delete" }, { 21, "oc_line_clear" },
+        { KEY_LEFT, "oc_line_left" }, { KEY_RIGHT, "oc_line_right" } };
+    for (unsigned i = 0; i < sizeof key / sizeof key[0]; i++) {
+        I(A_CMP_IMM(0, key[i].key));
+        BEQ(key[i].to);
+    }
     I(A_CMP_R(0, 8));
     BLO("oc_line_reject");
     I(A_CMP_R(0, 9));
@@ -1973,10 +1983,23 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_R(5, 7));
     I(COND_CS(A_MOV_IMM(0, 7)));                /* full: beep */
     BHS("oc_line_echo");
-    I(A_STRB_REG(0, 4, 5));
+    I(A_MOV_REG(1, 5));
+    L("oc_line_open");                          /* make room at the cursor */
+    I(A_CMP_R(1, 10));
+    BEQ("oc_line_store_char");
+    I(A_SUB_IMM(1, 1, 1));
+    I(A_LDRB_REG(2, 4, 1));
+    I(A_ADD_IMM(3, 1, 1));
+    I(A_STRB_REG(2, 4, 3));
+    B("oc_line_open");
+    L("oc_line_store_char");
+    I(A_STRB_REG(0, 4, 10));
     I(A_ADD_IMM(5, 5, 1));
-    I(A_TST_IMM(6, 0x40000000u));
-    I(COND_NE(A_LDRB(0, 13, F_R4)));
+    CALL("oc_line_draw");                       /* from the cursor to the end */
+    I(A_ADD_IMM(10, 10, 1));
+    I(A_SUB_REG(1, 5, 10));
+    CALL("oc_line_back");
+    B("oc_line_key");
     L("oc_line_echo");
     I(A_SWI(OS_WriteC));
     B("oc_line_key");
@@ -1985,21 +2008,78 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     BNE("oc_line_key");
     B("oc_line_echo");
     L("oc_line_delete");
-    I(A_CMP_IMM(5, 0));
+    I(A_CMP_IMM(10, 0));
     BEQ("oc_line_key");
+    I(A_SUB_IMM(10, 10, 1));
     I(A_SUB_IMM(5, 5, 1));
     I(A_SWI(OS_WriteI + 127));
+    I(A_CMP_R(10, 5));
+    BEQ("oc_line_key");
+    I(A_MOV_REG(1, 10));
+    L("oc_line_shut");                          /* close the gap */
+    I(A_ADD_IMM(3, 1, 1));
+    I(A_LDRB_REG(2, 4, 3));
+    I(A_STRB_REG(2, 4, 1));
+    I(A_MOV_REG(1, 3));
+    I(A_CMP_R(1, 5));
+    BNE("oc_line_shut");
+    CALL("oc_line_draw");
+    I(A_SWI(OS_WriteI + ' '));
+    I(A_SUB_REG(1, 5, 10));
+    I(A_ADD_IMM(1, 1, 1));
+    CALL("oc_line_back");
+    B("oc_line_key");
+    L("oc_line_left");
+    I(A_CMP_IMM(10, 0));
+    BEQ("oc_line_key");
+    I(A_SUB_IMM(10, 10, 1));
+    I(A_SWI(OS_WriteI + 8));
+    B("oc_line_key");
+    L("oc_line_right");
+    I(A_CMP_R(10, 5));
+    BEQ("oc_line_key");
+    I(A_SWI(OS_WriteI + 9));
+    I(A_ADD_IMM(10, 10, 1));
     B("oc_line_key");
     L("oc_line_clear");
+    CALL("oc_line_draw");
+    I(A_MOV_IMM(10, 0));
+    L("oc_line_clear_char");
     I(A_CMP_IMM(5, 0));
     BEQ("oc_line_key");
     I(A_SWI(OS_WriteI + 127));
     I(A_SUB_IMM(5, 5, 1));
-    B("oc_line_clear");
+    B("oc_line_clear_char");
+    /* Prints the line from the cursor on.  Uses r0-r3. */
+    L("oc_line_draw");
+    PUSH(0x4400u);
+    L("oc_line_draw_char");
+    I(A_CMP_R(10, 5));
+    BEQ("oc_line_drawn");
+    I(A_LDRB_REG(0, 4, 10));
+    I(A_TST_IMM(6, 0x40000000u));
+    I(COND_NE(A_LDRB(0, 13, F_R4 + 8)));        /* the character to echo */
+    I(A_SWI(OS_WriteC));
+    I(A_ADD_IMM(10, 10, 1));
+    B("oc_line_draw_char");
+    L("oc_line_drawn");
+    POP(0x4400u);
+    RET();
+    /* Moves the cursor back r1 characters. */
+    L("oc_line_back");
+    PUSH(0x4100u);
+    I(A_MOV_REG(8, 1));
+    L("oc_line_back_char");
+    I(A_CMP_IMM(8, 0));
+    I(COND_EQ(A_LDMIA(13, 0x8100u)));
+    I(A_SWI(OS_WriteI + 8));
+    I(A_SUB_IMM(8, 8, 1));
+    B("oc_line_back_char");
     L("oc_line_escape");
     CARRY_SET();
     B("oc_line_store");
     L("oc_line_end");
+    CALL("oc_line_draw");
     I(A_SWI(OS_NewLine));
     CARRY_CLEAR();
     L("oc_line_store");

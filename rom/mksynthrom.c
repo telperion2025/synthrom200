@@ -540,6 +540,10 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
  * Left Shift &4C, Right Shift &58, Left Ctrl &3B, Right Ctrl &61, Alt &5E,
  * Alt Gr &60, Caps Lock &5D.  All are below &80, so bit 7 can mark release
  * and the shifted table at +&80 never overlaps the unshifted one. */
+/* Cursor keys.  They edit the line in OS_ReadLine; at other times they are
+ * ignored. */
+#define KEY_LEFT  0x8C
+#define KEY_RIGHT 0x8D
 static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 0x5F,' ',' '},
     { 0x11,'1','!'},
@@ -594,6 +598,25 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 0x1E,127,127} /* Backspace */,
     { 0x34,127,127} /* Delete */,
     { 0x26,9,9}     /* Tab */,
+    { 0x23,'/','/'} /* keypad */,
+    { 0x24,'*','*'},
+    { 0x25,'#','#'},
+    { 0x37,'7','7'},
+    { 0x38,'8','8'},
+    { 0x39,'9','9'},
+    { 0x3A,'-','-'},
+    { 0x48,'4','4'},
+    { 0x49,'5','5'},
+    { 0x4A,'6','6'},
+    { 0x4B,'+','+'},
+    { 0x5A,'1','1'},
+    { 0x5B,'2','2'},
+    { 0x5C,'3','3'},
+    { 0x65,'0','0'},
+    { 0x66,'.','.'},
+    { 0x67,13,13}   /* Enter */,
+    { 0x62,KEY_LEFT,KEY_LEFT},
+    { 0x64,KEY_RIGHT,KEY_RIGHT},
 };
 #define R2_KEYMAP_OFF       0x72000u
 #define R2_MODE_TABLE_OFF   0x71400u       /* 16 modes x 8 words (32 bytes) */
@@ -834,6 +857,28 @@ static uint32_t A_ORR_REG_LSL(int rd, int rn, int rm, int n)
 { return 0xE1800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | ((uint32_t)(n & 31) << 7) | (uint32_t)rm; }
 static uint32_t A_ADD_REG_LSL(int rd, int rn, int rm, int n)
 { return 0xE0800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | ((uint32_t)(n & 31) << 7) | (uint32_t)rm; }
+/* At the left edge, VDU 8 and 127 go to the end of the row above, if there is
+ * one in the window.  r3 = VDU variables; uses r0-r2. */
+static void emit_row_back(uint32_t **cp, uint32_t *pcp)
+{
+    uint32_t *c = *cp, pc = *pcp;
+    *c++ = A_MOV_IMM(2, 0x74);       pc += 4;
+    *c++ = A_LDRB(0, 2, 0);          pc += 4;   /* pixel y */
+    *c++ = A_LDR(1, 3, 20);          pc += 4;   /* top */
+    *c++ = A_MOV_LSL(1, 1, 3);       pc += 4;
+    *c++ = A_CMP_R(1, 0);            pc += 4;
+    *c++ = COND_LO(A_SUB_IMM(0, 0, 8)); pc += 4;
+    *c++ = COND_LO(A_STRB(0, 2, 0)); pc += 4;
+    *c++ = COND_LO(A_LSR_IMM(0, 0, 3)); pc += 4;
+    *c++ = COND_LO(A_STR(0, 3, 0x1C)); pc += 4;
+    *c++ = COND_LO(A_LDR(0, 3, 16)); pc += 4;   /* right */
+    *c++ = COND_LO(A_MOV_IMM(2, 0x70)); pc += 4;
+    *c++ = COND_LO(A_STRB(0, 2, 0)); pc += 4;
+    *c++ = COND_LO(A_STR(0, 3, 0x18)); pc += 4;
+    *cp = c;
+    *pcp = pc;
+}
+
 /* Tidying the ADFS directory buffer at 0x3800 (47 entries of 26 bytes from
  * +5) and *Rename.  T() branches to a label of this function. */
 static void emit_adfs_names(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp,
@@ -1261,7 +1306,8 @@ static void check_layout(void)
         { "stacks",          0x5100u, 0x1F00u },
         { "error text",      R2_ERRBLK, 0x100u },
         { "command tail",    R2_ENVSTR, 0x100u },
-        { "open files",      OC_FILES, 0x88u },
+        { "line buffer",     0x4000u, 0x100u },
+        { "open files",      OC_FILES, 0x8Cu },
         { "variables",       OC_VARS, OC_NVARS * OC_VARSIZE },
         { "star commands",   CM_WORK, CM_SIZE },
         { "application",     APP_BASE, R2_SCREEN_OFF - 0x8000u - APP_BASE },
@@ -2994,22 +3040,18 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SWI(OS_WriteC); pc += 4;
     /* r5 = line buffer 0x4000, r6 = length; r5/r6 survive SWI calls (the
      * dispatcher preserves r4-r10/lr but not r0-r3). */
-    *c++ = A_MOV_IMM(5, 0x40);      pc += 4;
-    *c++ = A_MOV_LSL(5, 5, 8);      pc += 4;   /* r5 = line buffer 0x4000 */
-    *c++ = A_MOV_IMM(6, 0);         pc += 4;   /* r6 = length */
+    *c++ = A_MOV_IMM(5, 0x4000);    pc += 4;
     uint32_t sup_loop = pc;
-    *c++ = A_SWI(OS_ReadC); pc += 4;   /* OS_ReadC (blocking) -> r0 */
-    *c++ = A_CMP_IMM(0, 27);        pc += 4;
-    ra_branch(&ra, "sup_esc", 0x0A000000u, rom, &c, &pc);   /* ESC aborts the line */
-    *c++ = A_STRB_REG(0, 5, 6);     pc += 4;   /* buf[r6] = char */
-    *c++ = A_ADD_IMM(6, 6, 1);      pc += 4;
-    *c++ = A_CMP_IMM(0, 13);        pc += 4;
-    ra_branch(&ra, "sup_cr", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_REG(0, 5);         pc += 4;
+    *c++ = A_MOV_IMM(1, 255);       pc += 4;
+    *c++ = A_MOV_IMM(2, ' ');       pc += 4;
+    *c++ = A_MOV_IMM(3, 255);       pc += 4;
+    *c++ = A_SWI(OS_ReadLine);      pc += 4;
+    ra_branch(&ra, "sup_esc", 0x2A000000u, rom, &c, &pc);   /* C: Escape */
     /* Replace the CR with NUL: the CLI matchers end a word at NUL or space. */
-    *c++ = A_SUB_IMM(6, 6, 1);      pc += 4;
+    *c++ = A_MOV_REG(6, 1);         pc += 4;
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
-    *c++ = A_STRB_REG(0, 5, 6);     pc += 4;   /* NUL-terminate */
-    *c++ = A_SWI(OS_NewLine); pc += 4;
+    *c++ = A_STRB_REG(0, 5, 6);     pc += 4;
     *c++ = A_CMP_IMM(6, 0);         pc += 4;   /* empty line: nothing to run */
     ra_branch(&ra, "sup_empty", 0x0A000000u, rom, &c, &pc);
     ra_patch_sym(&ra, "sup_empty", "sup_noerr_pc");
@@ -3057,22 +3099,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, ' ');       pc += 4;
     *c++ = A_SWI(OS_WriteC); pc += 4;
     *c++ = A_B(pc, sup_loop);       pc += 4;
-    uint32_t sup_echo = ra_label(&ra, "sup_echo", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
-    *c++ = A_SWI(OS_WriteC); pc += 4;   /* echo char */
-    *c++ = A_B(pc, sup_loop);       pc += 4;
-    /* E04: ESC aborts the current line - set the escape-pending flag,
-     * drop the buffered line, newline and reprint the prompt. */
-    uint32_t sup_esc_pc = ra_label(&ra, "sup_esc_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
-    *c++ = A_MOV_IMM(0, 125);       pc += 4;   /* OS_Byte 125: set escape */
-    *c++ = A_SWI(OS_Byte); pc += 4;
-    *c++ = A_MOV_IMM(6, 0);         pc += 4;   /* drop line buffer */
-    *c++ = A_SWI(OS_NewLine); pc += 4;
-    *c++ = A_MOV_IMM(0, '*');       pc += 4;
-    *c++ = A_SWI(OS_WriteC); pc += 4;
-    *c++ = A_MOV_IMM(0, ' ');       pc += 4;
-    *c++ = A_SWI(OS_WriteC); pc += 4;
-    *c++ = A_B(pc, sup_loop);       pc += 4;
-    ra_patch_sym(&ra, "sup_cr", "sup_echo");
+    /* Escape drops the line and is acknowledged here. */
+    ra_label(&ra, "sup_esc_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_MOV_IMM(0, 126);       pc += 4;
+    *c++ = A_SWI(OS_Byte);          pc += 4;
+    *c++ = A_SWI(OS_NewLine);       pc += 4;
+    for (const char *t = "Escape"; *t; t++) {
+        *c++ = A_SWI(OS_WriteI + (uint32_t)*t); pc += 4;
+    }
+    *c++ = A_SWI(OS_NewLine);       pc += 4;
+    ra_branch(&ra, "sup_esc_done", 0xEA000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "sup_esc_done", "sup_noerr_pc");
     ra_patch_sym(&ra, "sup_esc", "sup_esc_pc");
     ra_patch_sym(&ra, "sup_desk", "sup_desk_pc");
 
@@ -3971,6 +4008,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_wc_v23", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 19);         pc += 4;
     ra_branch(&ra, "i_wc_v19", 0x0A000000u, rom, &c, &pc);
+    /* Other control characters print nothing (VDU 7: there is no sound). */
+    *c++ = A_CMP_IMM(0, 0x20);       pc += 4;
+    ra_branch(&ra, "i_wc_nothing", 0x3A000000u, rom, &c, &pc);
     ra_branch(&ra, "i_wc_draw", 0xEA000000u, rom, &c, &pc);
     uint32_t wc_v17_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(1, 1);          pc += 4;
@@ -4310,7 +4350,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_wc22_exit", 0xEA000000u, rom, &c, &pc);
     ra_patch_val(&ra, "i_wc22_done", wc22_done_pc);
 
-    /* VDU 8: cursor left, clamped to the window's left edge. */
+    /* VDU 8: cursor left, or to the end of the row above. */
     uint32_t wc_c8_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
@@ -4324,6 +4364,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(0, 3, 0x18);        pc += 4;
     ra_branch(&ra, "i_wc8_exit", 0xEA000000u, rom, &c, &pc);
     uint32_t wc8_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    emit_row_back(&c, &pc);
     ra_branch(&ra, "i_wc8_done2", 0xEA000000u, rom, &c, &pc);
 
     /* VDU 9: cursor right, wrapping to the left edge and advancing a row. */
@@ -4419,10 +4460,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDRB(0, 2, 0);          pc += 4;
     *c++ = A_LDR(1, 3, 8);           pc += 4;
     *c++ = A_CMP_R(0, 1);            pc += 4;
-    ra_branch(&ra, "i_wc127_move", 0xDA000000u, rom, &c, &pc);
+    ra_branch(&ra, "i_wc127_up", 0xDA000000u, rom, &c, &pc);
     *c++ = A_SUB_IMM(0, 0, 1);       pc += 4;
     *c++ = A_STRB(0, 2, 0);          pc += 4;
     *c++ = A_STR(0, 3, 0x18);        pc += 4;
+    ra_branch(&ra, "i_wc127_move", 0xEA000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_wc127_up", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    emit_row_back(&c, &pc);
     uint32_t wc127_erase_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(2, 0x74);       pc += 4;
     *c++ = A_LDRB(1, 2, 0);          pc += 4;   /* pixel y */
@@ -4521,6 +4565,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_wc127_done", wc_ret_pc);
     ra_patch_val(&ra, "i_wc_draw", wc_draw_pc);
     ra_patch_val(&ra, "i_wc_ret5", wc_ret_pc);
+    ra_patch_val(&ra, "i_wc_nothing", wc_ret_pc);
     ra_patch_val(&ra, "i_wc_ret6", wc_ret_pc);
     ra_patch_val(&ra, "i_wc_ret7", wc_ret_pc);
     ra_patch_val(&ra, "i_wc_ret8", wc_ret_pc);
@@ -6564,6 +6609,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_kf_c4", 0xCA000000u, rom, &c, &pc);
     *c++ = A_AND_IMM(1, 1, 0x1F); pc += 4;
     uint32_t kf_noc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_CMP_IMM(1, 0x80); pc += 4;
+    ra_branch(&ra, "i_kf_plain", 0x3A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(3, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, OC_STATE - RMA_BASE); pc += 4;
+    *c++ = A_LDR(3, 3, 8); pc += 4;           /* in OS_ReadLine? */
+    *c++ = A_CMP_IMM(3, 0); pc += 4;
+    ra_branch(&ra, "i_kf_nocursor", 0x0A000000u, rom, &c, &pc);
+    ra_patch_val(&ra, "i_kf_plain", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_LDRB(2, 4, 8); pc += 4;
     *c++ = A_CMP_IMM(2, 32); pc += 4;
     ra_branch(&ra, "i_kf_done_148", 0xAA000000u, rom, &c, &pc);
@@ -6718,6 +6771,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_hi_100", kf_hi);
     ra_patch_val(&ra, "i_kf_load_116", kf_load);
     ra_patch_val(&ra, "i_kf_done_136", kf_done);
+    ra_patch_val(&ra, "i_kf_nocursor", kf_done);
     ra_patch_val(&ra, "i_kf_ctrl_44", kf_ctrl_pc);
     ra_patch_val(&ra, "i_kf_ctrl_48", kf_ctrl_pc);
     ra_patch_val(&ra, "i_kf_alt_52", kf_alt_pc);
