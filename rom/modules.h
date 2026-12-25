@@ -970,7 +970,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     L("md_swi_next");
     I(A_LDR(4, 4, MN_NEXT));
     I(A_CMP_IMM(4, 0));
-    BEQ("swi_unknown");
+    BEQ("iq_unknown");
     I(A_LDR(6, 4, MN_CHUNK));
     I(A_CMP_R(6, 5));
     BNE("md_swi_next");
@@ -989,6 +989,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_MOV_REG(15, 10));
     I(A_MOV_REG(10, 15));                       /* its flags */
     TEQP(PSR_I | 3);
+    /* Results r0-r9, flags r10 */
+    L("md_swi_done");
     I(A_MOV_REG(11, 13));
     I(A_STMIA(11, 0x03F0u));
     I(A_LDR(11, 13, F_LR));

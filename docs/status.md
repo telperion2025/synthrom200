@@ -55,6 +55,16 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `OS_GBPB`, `OS_Find`), `OS_ReadLine`, `OS_Control`, `OS_ReadVarVal` and
   `OS_SetVarVal` use the RISC OS 2 registers and preserve the rest
   (`rom/oscalls.h`). Some other calls may corrupt r1-r3.
+- **Vectors:** a claimed WrchV, ReadCV, CLIV, ByteV, WordV, FileV, ArgsV,
+  BGetV, BPutV, GBPBV, FindV, ReadLineV, FSControlV, MouseV, UpCallV,
+  ChangeEnvironmentV or SpriteV gets that call before the ROM does, UKSWIV
+  gets calls that do not exist, and `OS_CallAVector` works. The claimants of
+  IrqV, EventV and TickerV and of devices (`OS_ClaimDeviceVector`) get
+  interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
+- **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
+  `OS_SerialOp` and `OS_PrintChar` find no device, `OS_ChangedBox` gives the
+  whole screen, and `OS_ReadMemMapEntries`, `OS_SetMemMapEntries`,
+  `OS_BreakPt` and `OS_CRC` are missing.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. ADFS files can be opened for
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
@@ -160,6 +170,24 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   boot does not act on it.
 - **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`, `*Desktop`
   (stub); several are partial, see the backlog.
+
+## Real software tried
+
+By hand, in a separate ARM2 emulator, with copies that are not in this
+repository:
+
+- **ArcEm 1.50** (GPL, sourceforge.net/projects/arcem): the modules
+  ArcemModes, ArcEmSupport, ArcEmScrollWheel, HostFSFiler and ArcEmKey load,
+  answer `*Help` and can be killed. HostFS finds no emulator and refuses to
+  start, as it should. ArcemModes needs a service call for new screen modes
+  that the ROM does not make.
+- **CRC RevEng 3.0.6** (GPL, sourceforge.net/projects/reveng), the statically
+  linked C program for "ARM Tube OS": help, list of models, checksums of text
+  and of a file, and a search all work. Its C library was made for processors
+  with `MRS`, which the ARM2 of an A3000 does not have, so the emulator had to
+  provide that; on an ARM2 it stops with "No store left".
+- Programs that need the Shared C Library do not run: the only copies tried
+  are compressed in a way that needs RISC OS 3.10.
 
 ## Fixed in the Arculator bring-up (December 2026)
 

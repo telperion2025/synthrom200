@@ -18,6 +18,11 @@ WriteI = 0x100
 Byte, Word, ReadC, IntOn, IntOff, SetCallBack = 0x06, 0x07, 0x04, 0x13, 0x14, 0x1B
 GSTrans, EvaluateExpression, SubstituteArgs = 0x27, 0x2D, 0x43
 Module, ServiceCall, UpCall, SWINumberToString, SWINumberFromString = 0x1E, 0x30, 0x33, 0x38, 0x39
+CallAVector = 0x34
+EnterOS, SetEnv, WriteEnv = 0x16, 0x12, 0x48
+ClaimDeviceVector, ReleaseDeviceVector, DelinkApplication, RelinkApplication = 0x4B, 0x4C, 0x4D, 0x4E
+ReadMemMapInfo, AddCallBack, ReadDefaultHandler, SerialOp, ReadSysInfo = 0x51, 0x54, 0x55, 0x57, 0x58
+Confirm, ChangedBox, ReadDynamicArea = 0x59, 0x5A, 0x5C
 Claim, Release, GenerateEvent, AddToVector = 0x1F, 0x20, 0x22, 0x47
 CallAfter, CallEvery, RemoveTickerEvent, ReadMonotonicTime = 0x3B, 0x3C, 0x3D, 0x42
 EventV, TickerV = 0x10, 0x1C
@@ -418,7 +423,7 @@ def irqtest():
     a.mov(0, TickerV); routine('count', 'n1'); a.swi(Release)
     clear('n1'); spin(); a.lea(12, 'n1'); a.w(0xE59C0000); a.cmp(0, 0); a.check('E', NE)
     a.mov(0, TickerV); routine('count', 'n1'); a.swi(X | Release); a.check('E', VC)
-    a.mov(0, 0x20); a.swi(X | Claim); a.check('E', VC)
+    a.mov(0, 0x24); a.swi(X | Claim); a.check('E', VC)
     # F: vertical sync events reach the event handler, unless EventV keeps them
     a.mov(0, 10); routine('event', 'n2'); a.mov(3, 0); a.swi(ChangeEnvironment)
     a.mov(0, 14); a.mov(1, 4); a.swi(Byte)
@@ -462,6 +467,113 @@ def irqtest():
     a.w(0xE59EE03C); a.w(0xE1B0F00E)                    # LDR r14,[r14,#60]; MOVS pc,r14
     a.label('n1'); a.w(0); a.label('n2'); a.w(0)
     a.label('regs'); a.b += bytes(64)
+    return a.done()
+
+def vectest():
+    """Software vectors: calls that a program sees, changes and answers."""
+    a = Checks('Vectors')
+    def vector(swi, number, to, r12='text'):
+        a.mov(0, number); a.lea(1, to); a.lea(2, r12); a.swi(swi)
+    # A: WrchV gets every character, however it is printed
+    a.lea(4, 'text'); a.mov(0, 4); a.w(0xE5840000)
+    vector(Claim, 3, 'collect'); a.swi(WriteS); a.text('One'); a.swi(NewLine)
+    a.lea(0, 'two'); a.swi(Write0); a.lea(0, 'two'); a.mov(1, 2); a.swi(WriteN)
+    a.swi(WriteI + ord('3')); a.mov(0, ord('4')); a.swi(WriteC)
+    vector(Release, 3, 'collect'); a.lea(4, 'text'); a.w(0xE5940000); a.eq('A', 0, 4 + 11)
+    a.lea(1, 'text'); a.add(1, 1, 4); a.lea(2, 'want'); a.mov(3, 11); a.call('same')
+    # B: ByteV answers one call, fails one and passes the others on
+    vector(Claim, 6, 'bytev'); a.mov(0, 0xEE); a.mov(1, 0); a.mov(2, 9); a.swi(X | Byte)
+    a.check('B', CC); a.eq('B', 1, 77); a.eq('B', 2, 9)
+    a.mov(0, 0xED); a.swi(X | Byte); a.check('B', VC); a.ldrr(1, 0); a.eq('B', 1, 0x123)
+    a.mov(0, 129); a.mov(1, 0); a.mov(2, 0xFF); a.swi(X | Byte); a.check('B', VS); a.eq('B', 1, 0xA1)
+    # C: OS_CallAVector, with and without a claimant
+    a.mov(9, 6); a.mov(0, 0xEE); a.swi(X | CallAVector); a.check('C', VS); a.eq('C', 1, 77)
+    vector(Release, 6, 'bytev')
+    a.mov(9, 6); a.mov(0, 129); a.mov(1, 0); a.mov(2, 0xFF); a.swi(X | CallAVector); a.eq('C', 1, 0xA1)
+    a.mov(9, 0x30); a.swi(X | CallAVector); a.check('C', VC)
+    # D: UKSWIV gets a SWI that does not exist
+    a.mov(0, 5); a.swi(X | 0x5F00F); a.check('D', VC); vector(Claim, 0x18, 'unknown')
+    a.mov(0, 5); a.swi(X | 0x5F00F); a.check('D', VS); a.eq('D', 0, 6)
+    a.swi(X | 0x5F00E); a.check('D', VC); a.ldrr(1, 0); a.eq('D', 1, 0x1E6)
+    vector(Release, 0x18, 'unknown'); a.swi(X | 0x5F00F); a.check('D', VC)
+    a.finish()
+    a.label('same'); a.w(0xE4D10001); a.w(0xE4D24001); a.cmpr(0, 4); a.b_('fail', NE)
+    a.w(0xE2533001); a.w(0x1AFFFFF9); a.w(0xE1A0F00E)
+    a.label('collect'); a.w(0xE59CA000); a.w(0xE7CC000A); a.w(0xE28AA001); a.w(0xE58CA000)
+    a.w(0xE8BD8000)
+    a.label('bytev'); a.cmp(0, 0xEE); a.w(0x03A0104D); a.w(0x08BD8000)   # MOVEQ; LDMEQFD {pc}
+    a.cmp(0, 0xED); a.w(0x11A0F00E); a.adr(0, 'error'); a.w(0xE8BD4000); a.w(0xE39EF201)
+    a.label('unknown'); a.ldr(10, 'number'); a.cmpr(11, 10); a.w(0x11A0F00E)
+    a.add(0, 0, 1); a.cmp(0, 0); a.w(0xE8BD8000)
+    a.label('number'); a.w(0x5F00F); a.label('error'); a.w(0x123); a.text('Odd')
+    a.label('text'); a.b += bytes(64); a.label('two'); a.b += b'2b\0'
+    a.label('want'); a.b += b'One\n\r2b2b34'; a.b += bytes(-len(a.b) % 4)
+    return a.done()
+
+def kerneltest():
+    """Kernel calls from &4B up, and OS_SetEnv."""
+    a = Checks('Kernel')
+    # A: a call that fails keeps all registers but r0
+    for r in range(1, 9): a.mov(r, r)
+    a.swi(X | 0x5F); a.check('A', VC)
+    for r in range(1, 9): a.eq('A', r, r)
+    # B: OS_SetEnv reads the handlers and sets one
+    for r in range(8): a.mov(r, 0)
+    a.swi(X | SetEnv); a.check('B', VS); a.eq('B', 3, 0); a.cmpr(1, 2); a.check('B', NE)
+    for r in range(8): a.mov(r, 0)
+    a.lea(4, 'count'); a.swi(X | SetEnv); a.movr(6, 4)
+    a.mov(0, 1); a.mov(1, 0); a.mov(2, 0); a.mov(3, 0); a.swi(X | ChangeEnvironment)
+    a.lea(5, 'count'); a.cmpr(1, 5); a.check('B', NE)
+    a.mov(0, 1); a.movr(1, 6); a.swi(X | ChangeEnvironment)
+    # C: memory: pages, areas, the size of the screen
+    a.swi(X | ReadMemMapInfo); a.check('C', VS); a.eq('C', 1, 128); a.movr(5, 0)
+    a.mov(0, 1); a.swi(X | ReadDynamicArea); a.check('C', VS)
+    a.w(0xE1A05205); a.cmpr(1, 5); a.check('C', NE)     # 1/8 of the memory
+    a.mov(0, 2); a.swi(X | ReadDynamicArea); a.eq('C', 1, 163840)
+    a.mov(0, 9); a.swi(X | ReadDynamicArea); a.check('C', VC)
+    a.mov(0, 0); a.swi(X | ReadSysInfo); a.eq('C', 0, 163840)
+    a.mov(0, 6); a.swi(X | ReadSysInfo); a.check('C', VC)
+    # D: OS_ReadDefaultHandler, OS_ChangedBox, OS_SerialOp, OS_PrintChar
+    a.mov(0, 6); a.swi(X | ReadDefaultHandler); a.check('D', VS)
+    a.w(0xE1A01C21); a.eq('D', 1, 3); a.eq('D', 2, 0)   # in the ROM
+    a.mov(0, 1); a.swi(X | ChangedBox); a.eq('D', 0, 0); a.ldrr(4, 1); a.eq('D', 4, 1)
+    a.mov(0, 0); a.swi(X | ChangedBox); a.eq('D', 0, 1); a.w(0xE591400C); a.eq('D', 4, 639)
+    a.mov(0, 3); a.mov(1, 65); a.swi(X | SerialOp); a.check('D', CC)
+    a.mov(0, 9); a.swi(X | SerialOp); a.check('D', VC)
+    # E: OS_Confirm, with the answer put in the keyboard buffer
+    def confirm(key):
+        a.mov(0, 138); a.mov(1, 0); a.mov(2, ord(key)); a.swi(X | Byte); a.swi(X | Confirm)
+    confirm('Y'); a.check('E', NE); a.eq('E', 0, ord('y'))
+    confirm('n'); a.check('E', EQ); a.eq('E', 0, ord('n')); confirm('Q'); a.check('E', CS)
+    # F: OS_AddCallBack calls once, in order
+    a.lea(0, 'count'); a.lea(1, 'n1'); a.swi(X | AddCallBack); a.lea(12, 'n1'); a.ldrr(0, 12)
+    a.eq('F', 0, 1); a.swi(X | IntOn); a.ldrr(0, 12); a.eq('F', 0, 1)
+    # G: OS_ClaimDeviceVector: timer 1 of the IOC, 100 times a second
+    a.mov(0, 6); a.lea(1, 'timer'); a.lea(2, 'n2'); a.swi(X | ClaimDeviceVector); a.check('G', VS)
+    def ioc(r, v): a.mov(0, v); a.w(0xE5C40000 | r)     # STRB r0,[r4,#r]
+    def mask(op):
+        a.swi(EnterOS); a.movi(4, 0x3200000)
+        if op == 0xE3800040: ioc(0x50, 0x20); ioc(0x54, 0x4E); ioc(0x58, 0); ioc(0x14, 0x40)
+        a.w(0xE5D40018); a.w(op); a.w(0xE5C40018)       # ORR or BIC r0,r0,#&40
+        a.w(0xE33FF000); a.w(0xE1A00000)                # TEQP pc,#0
+    mask(0xE3800040); a.lea(12, 'n2'); a.movi(7, 0x100000)
+    a.label('wait'); a.ldrr(0, 12); a.cmp(0, 5); a.b_('five', CS)
+    a.w(0xE2577001); a.b_('wait', NE); a.check('G', AL); a.label('five')
+    mask(0xE3C00040); a.mov(0, 6); a.lea(1, 'timer'); a.lea(2, 'n2')
+    a.swi(X | ReleaseDeviceVector); a.check('G', VS); a.swi(X | ReleaseDeviceVector); a.check('G', VC)
+    # H: OS_DelinkApplication and OS_RelinkApplication
+    a.lea(0, 'n1'); a.mov(1, 16); a.swi(X | DelinkApplication); a.check('H', VS)
+    a.lea(0, 'n1'); a.swi(X | RelinkApplication); a.check('H', VS)
+    # I: OS_WriteEnv sets what OS_GetEnv gives
+    a.lea(0, 'line'); a.lea(1, 'time'); a.swi(X | WriteEnv); a.check('I', VS)
+    a.swi(GetEnv); a.ldrr(3, 0); a.lea(4, 'line'); a.ldrr(4, 4); a.cmpr(3, 4); a.check('I', NE)
+    a.ldrr(3, 2); a.lea(4, 'time'); a.ldrr(4, 4); a.cmpr(3, 4); a.check('I', NE)
+    a.finish()
+    a.label('line'); a.text('New line'); a.label('time'); a.b += bytes(range(1, 9))
+    counter(a, 'count')
+    a.label('timer'); a.mov(0, 0x40); a.w(0xE5C30014)   # STRB r0,[r3,#&14]
+    a.w(0xE59C0000); a.add(0, 0, 1); a.w(0xE58C0000); a.w(0xE1A0F00E)
+    a.label('n1'); a.b += bytes(16); a.label('n2'); a.w(0)
     return a.done()
 
 def esctest():
@@ -755,6 +867,7 @@ def testmodule():
     a.swi(NewLine); a.swi(Exit)
     a.label('init')
     a.w(0xE92D4000)                         # STMFD r13!,{r14}
+    a.swi(X | 0x5F)                         # unknown: only sets V
     a.ldrb(0, 10, 0); a.cmp(0, ord('F')); a.b_('refuse', EQ)
     a.mov(0, 6); a.mov(3, 16); a.swi(X | Module)
     a.w(0x68BD8000)                         # LDMVSFD r13!,{pc}
@@ -1341,7 +1454,7 @@ def build():
             'Returns': returns(), 'Fault': fault(), 'Undef': undef(),
             'FileTest': filetest(), 'VarTest': vartest(), 'LineTest': linetest(),
             'CtrlTest': handler(), 'ExitTest': exittest(), 'MemTest': bigprog(),
-            'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(),
+            'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(), 'VecTest': vectest(), 'KernelTest': kerneltest(),
             'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest(),
             'ModTest': modtest(), 'ConvTest': convtest(), 'HeapTest': heaptest(),
             'VduTest': vdutest(), 'SpriteTest': spritetest(),

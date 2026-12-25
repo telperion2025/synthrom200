@@ -102,6 +102,7 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_HEAPINIT,  0x181, "Heap too small") \
     X(E_NOHEAP,    0x182, "Not a heap") \
     X(E_VERSION,   0x0F7, "ROM200 2.00") \
+    X(E_AREA,      0x1C3, "Unknown dynamic area") \
     X(E_MODE,      0x019, "Bad mode") \
     X(E_NOSPRITES, 0x082, "No sprite memory") \
     X(E_SPRITEROOM, 0x083, "Not enough room for sprites") \
@@ -179,6 +180,7 @@ static void oc_error_table(uint32_t *rom)
                         I(A_ADD_IMM(rd, rd, OC_FILES - RMA_BASE)); } while (0)
 #define STATE(rd) do { I(A_MOV_IMM(rd, RMA_BASE)); \
                        I(A_ADD_IMM(rd, rd, OC_STATE - RMA_BASE)); } while (0)
+#define A_AND_REG(rd, rn, rm) (0xE0000000u | (uint32_t)(rn) << 16 | (uint32_t)(rd) << 12 | (uint32_t)(rm))
 #define CARRY_SET() do { I(A_LDR(12, 13, F_LR)); I(A_ORR_IMM(12, 12, C_FLAG)); \
                          I(A_STR(12, 13, F_LR)); } while (0)
 #define CARRY_CLEAR() do { I(A_LDR(12, 13, F_LR)); I(A_BIC_IMM(12, 12, C_FLAG)); \

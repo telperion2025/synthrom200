@@ -58,6 +58,8 @@ CHECKS = [
     ('HeapTest', ['Heap passed']),
     ('VduTest', ['VDU passed']),
     ('SpriteTest', ['Sprite passed']),
+    ('VecTest', ['Vectors passed']),
+    ('KernelTest', ['Kernel passed']),
     # modules
     ('modules', ['No modules loaded']),
     ('rmload TestMod', []),

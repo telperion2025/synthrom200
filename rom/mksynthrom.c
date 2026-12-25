@@ -3508,6 +3508,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDR(5, 4, 0);          pc += 4;
     *c++ = A_ADD_IMM(5, 5, 1);      pc += 4;
     *c++ = A_STR(5, 4, 0);          pc += 4;   /* SWI count (r4/r5 are saved) */
+    *c++ = A_CMP_IMM(12, OS_WriteN);  pc += 4;
+    oc_to(&ra, 0x9A000000u, "iq_swi", rom, &c, &pc);    /* BLS */
+    ra_label(&ra, "iq_swi_default", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_MOV_IMM(6, 0);          pc += 4;   /* table index */
     /* OS_WriteI+n: SWI &100+n writes the low byte through OS_WriteC. */
     *c++ = A_CMP_IMM(12, OS_WriteI);     pc += 4;
@@ -6089,6 +6092,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* OS_ReadSysInfo (SWI &58): reason 9 returns version strings. */
     uint32_t readsysinfo_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    oc_when_started(&ra, "cs_sysinfo", rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 9); pc += 4;
     ra_branch(&ra, "i_rsi_reason", 0x1A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(1, 8); pc += 4;
@@ -9415,6 +9419,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * default RISC OS error handler does; the prompt prints the text. */
     ra_label(&ra, "swi_ret_err_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_sym(&ra, "swi_ret_err", "swi_ret_err_pc");
+    *c++ = 0xE99D000Eu;             pc += 4;   /* LDMIB r13,{r1-r3}: an error keeps them */
     *c++ = A_ORR_IMM(14, 14, 0x10000000u); pc += 4;
     *c++ = A_TST_IMM(14, 3);        pc += 4;
     *c++ = COND_NE(A_BIC_IMM(11, 14, 0xFC000003u)); pc += 4;
@@ -9458,8 +9463,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* No program: it was the prompt, or a module that does not handle it. */
     ra_label(&ra, "swi_ret_noprog_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_TST_IMM(12, OS_X);     pc += 4;
-    *c++ = COND_EQ(A_BIC_IMM(11, 14, 0xFC000003u)); pc += 4;
-    *c++ = COND_EQ(A_CMP_IMM(11, ROM_BASE_ADDR)); pc += 4;
+    ra_branch(&ra, "swi_ret_nostop_x", 0x1A000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "swi_ret_nostop_x", "swi_ret");
+    *c++ = A_BIC_IMM(11, 14, 0xFC000003u); pc += 4;
+    *c++ = A_CMP_IMM(11, ROM_BASE_ADDR); pc += 4;
     oc_to(&ra, 0x3A000000u, "sup_prog_err", rom, &c, &pc);
     ra_branch(&ra, "swi_ret_nostop", 0xEA000000u, rom, &c, &pc);
     ra_patch_sym(&ra, "swi_ret_nostop", "swi_ret");
