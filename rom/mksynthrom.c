@@ -10288,6 +10288,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[fsm + 6] = 0;
     rom[fsm + 7] = 0;
 
+    md_c_image(rom, pc);
+
     /* Single resolution pass for every symbolic fixup in the image. */
     ra_resolve(&ra, rom);
 }

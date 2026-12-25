@@ -24,12 +24,12 @@ test: asm_test
 
 
 mksynthrom: mksynthrom.c asm.h oscalls.h commands.h irq.h \
-		oscommands.h start.h modules.h calls.h vdu.h bytes.h sprites.h gstrans.h clock.h input.h
+		oscommands.h start.h modules.h calls.h vdu.h bytes.h sprites.h gstrans.h clock.h input.h c/image.inc
 	$(CC) $(ROM_CFLAGS) -o $@ $<
 
 
 asm_test: asm_test.c asm.h oscalls.h commands.h irq.h \
-		oscommands.h start.h modules.h calls.h vdu.h bytes.h sprites.h gstrans.h clock.h input.h mksynthrom.c
+		oscommands.h start.h modules.h calls.h vdu.h bytes.h sprites.h gstrans.h clock.h input.h c/image.inc mksynthrom.c
 	$(CC) $(ROM_CFLAGS) -o $@ asm_test.c
 
 
