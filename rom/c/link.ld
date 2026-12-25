@@ -31,6 +31,6 @@ SECTIONS
     ASSERT(. <= 0x8F00, "BASIC has too many variables")
     . = 0x01806300;
     .kbss (NOLOAD) : { *(.kernel_bss) }
-    ASSERT(. <= 0x01807300, "the kernel has too many variables")
+    ASSERT(. <= 0x01807200, "the kernel has too many variables")
     /DISCARD/ : { *(.comment) *(.ARM.*) *(.note*) }
 }

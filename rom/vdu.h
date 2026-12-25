@@ -69,11 +69,16 @@
 #define VD_ROW     0x100u       /* part of a pixel row, for copies: 164 words */
 #define VD_CURSOR  0x0F8u       /* not 0: the text cursor is on the screen; see
                                  * c/kernel.c, and VD_APPEND in oscalls.h */
+#define VD_ECF     0x3F8u       /* 0, or drawing with this pattern of ECF_TABLE;
+                                 * bits 0-2: the action */
 #define VD_ARC     0x400u       /* the part of an ellipse to draw, see el_span */
 #define VD_EDGE    0x400u       /* leftmost and rightmost x of 256 rows; or the
                                  * points of a flood fill */
 #define VD_SIZE    0xC00u
 #define VD_STACK   512u
+
+#define ECF_TABLE  0x7200u      /* from RMA_BASE: 5 patterns of 8 words, for the
+                                 * rows of pixels upwards; see c/kernel.c */
 
 #define VD_ROM     0x79200u     /* ROM offsets: bytes after each code */
 #define VD_MODES   (VD_ROM + 0x20u)     /* struct vdu_mode */
@@ -809,7 +814,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_18");
     I(A_LDRB(2, 9, 0));
     I(A_LDRB(0, 9, 1));
-    I(A_AND_IMM(2, 2, 7));
+    I(A_AND_IMM(2, 2, 0x7F));
     I(A_TST_IMM(0, 0x80));
     I(A_ADD_IMM(1, 11, VD_GFC));
     I(COND_NE(A_ADD_IMM(1, 1, 4)));
@@ -908,7 +913,11 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(0, 9, 0));
     I(A_CMP_IMM(0, 32));
     BHS("vd_23_character");
-    I(A_CMP_IMM(0, 2));
+    I(A_CMP_IMM(0, 6));                         /* 0-5, 11-15: in C */
+    I(COND_LO(A_MOV_REG(0, 9)));
+    BLO("kc_vdu23");
+    I(A_SUB_IMM(1, 0, 11));
+    I(A_CMP_IMM(1, 5));
     I(COND_LO(A_MOV_REG(0, 9)));
     BLO("kc_vdu23");
     I(A_CMP_IMM(0, 17));
@@ -934,11 +943,24 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_23_tint");                            /* 0-3 text, graphics; tint */
     I(A_LDRB(0, 9, 1));
     I(A_LDRB(1, 9, 2));
+    I(A_CMP_IMM(0, 5));
+    BEQ("vd_23_swap");
     I(A_CMP_IMM(0, 4));
-    I(COND_CS(A_MOV_REG(15, 14)));
+    I(COND_CS(A_MOV_REG(0, 9)));
+    BHS("kc_vdu23");
     I(A_LSR_IMM(1, 1, 6));
     I(A_ADD_IMM(2, 11, VD_TFT));
     I(A_STR_INDEX(1, 2, 0));
+    B("vd_colour_words");
+    L("vd_23_swap");                            /* the text colours */
+    V(0, VD_TFC);
+    V(1, VD_TBC);
+    SV(1, VD_TFC);
+    SV(0, VD_TBC);
+    V(0, VD_TFT);
+    V(1, VD_TBT);
+    SV(1, VD_TFT);
+    SV(0, VD_TBT);
     B("vd_colour_words");
     L("vd_23_scroll");                          /* extent, direction */
     I(A_LDRB(0, 9, 2));
@@ -1123,6 +1145,17 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* Action r0 (GCOL) and colour word r1 -> VD_AND, VD_EOR.  Uses r0-r3. */
     L("gp_set");
+    I(A_LSR_IMM(2, 0, 4));
+    I(A_SUB_IMM(2, 2, 1));
+    I(A_CMP_IMM(2, 5));                         /* 16-95: patterns */
+    I(COND_CS(A_MOV_IMM(2, 0)));
+    I(COND_LO(A_MOV_IMM(3, RMA_BASE)));
+    I(COND_LO(A_ADD_IMM(3, 3, ECF_TABLE)));
+    I(COND_LO(A_ADD_REG_LSL(2, 3, 2, 5)));
+    I(A_AND_IMM(0, 0, 7));
+    I(COND_LO(A_ORR_REG(2, 2, 0)));
+    SV(2, VD_ECF);
+    L("gp_set_action");
     I(A_MOV_IMM(2, 0));
     I(A_MVN(3, 2));                             /* old AND r2 EOR r3 */
     I(A_ADD_REG_LSL(15, 15, 0, 3));
@@ -1225,6 +1258,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_R(0, 1));
     I(COND_GT(A_MOV_REG(15, 14)));
     PUSH(0x47F0u);
+    I(A_AND_IMM(8, 2, 7));
     V(3, VD_YMAX);
     I(A_SUB_REG(2, 3, 2));
     V(3, VD_BPR);
@@ -1247,6 +1281,15 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LSL_BY(4, 0, 4));                       /* mask of the first word */
     I(A_RSB_IMM(5, 5, 31));
     I(A_LSR_REG(5, 0, 5));                      /* and of the last */
+    V(1, VD_ECF);
+    I(A_CMP_IMM(1, 0));
+    BEQ("gp_span_plain");
+    I(A_AND_IMM(0, 1, 7));
+    I(A_BIC_IMM(1, 1, 7));
+    I(A_ADD_REG_LSL(1, 1, 8, 2));
+    I(A_LDR(1, 1, 0));
+    CALL("gp_set_action");
+    L("gp_span_plain");
     V(2, VD_AND);
     V(3, VD_EOR);
     I(A_CMP_IMM(7, 0));

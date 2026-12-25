@@ -26,7 +26,7 @@ flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
        -ffreestanding -fno-builtin -fno-strict-aliasing -fno-common
        -ffunction-sections -Wall -Wextra -Werror"
 objects= jobs=
-for name in basicmod calls crt basic expr tokens assembler fp kernel \
+for name in basicmod calls crt basic expr tokens assembler fp kernel path \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
             desktopmod manager filer; do
     if [ -f "$name.S" ]; then

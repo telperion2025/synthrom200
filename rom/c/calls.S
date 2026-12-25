@@ -9,3 +9,4 @@
         .word   k_mouse_move, k_mouse_button, k_mouse, k_word21
         .word   k_byte106, k_vdu23, k_cursors, k_flush_mouse
         .word   k_read_map, k_set_map, k_program_end
+        .word   k_ecf_origin, k_path

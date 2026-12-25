@@ -240,6 +240,9 @@ BASIC_CHECKS = [
     ('BASIC -quit BArith', ['Numbers and text passed']),
     ('BASIC -quit BFlow', ['Statements passed']),
     ('BASIC -quit BAsm', ['Assembler passed']),
+    (['BASIC -quit BPat', 'show BPat$Result'], ['BPat$Result : Patterns passed 33'],
+     'show BPat$Result'),
+    ('BASIC -quit BPath', ['Paths passed 22']),
     # The desktop ends when its program tells all tasks to quit.
     (['desktop BASIC -quit BWimp', 'show BWimp$Result'], ['BWimp$Result : Windows passed'],
      'show BWimp$Result'),

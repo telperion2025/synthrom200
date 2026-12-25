@@ -126,7 +126,7 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | R200-F07 | Format | Open | P1 | M | `OS_FSControl 6`/`*Format` produces a mountable old-map image. |
 | R200-F08 | New-map (E+/F) support | Open | P1 | L | New-map directories and free-space structures; old-map remains the default. |
 | R200-F09 | Hard disc / IDE backend | Open | P1 | L | ADFS hard-disc geometry and partition handling. |
-| R200-F10 | Wildcards, CSD and library paths | Partial (synthrom200: *DIR/*LIB + CSD-relative resolve) | P0 | M | `adfs_resolve` matches `#` (one character) and a trailing `*` (rest of the component); validated with `OS_File 0` on `!*` against ARC-01/03. The `@` (CSD) and `%` (library) path elements resolve via their stored sectors. **synthrom200:** `*DIR` and `*LIB` are now reached by the CLI (previously unreachable despite code existing), the missing command strings are emitted, and unprefixed paths start at the CSD (`0x1F90`) rather than always at the root. No-disc boot checks verify `DIR $`→CSD 2 and `LIB $`→LIBSEC 2. `File$Path`, named/relative path end-to-end (blocked by ADFS active-FS mount activation) and disc-backed tests remain. |
+| R200-F10 | Wildcards, CSD and library paths | Partial (synthrom200: *DIR/*LIB + CSD-relative resolve) | P0 | M | `adfs_resolve` matches `#` (one character) and a trailing `*` (rest of the component); validated with `OS_File 0` on `!*` against ARC-01/03. The `@` (CSD) and `%` (library) path elements resolve via their stored sectors. **synthrom200:** `*DIR` and `*LIB` are now reached by the CLI (previously unreachable despite code existing), the missing command strings are emitted, and unprefixed paths start at the CSD (`0x1F90`) rather than always at the root. No-disc boot checks verify `DIR $`→CSD 2 and `LIB $`→LIBSEC 2. `File$Path` and names such as `Lib:Name` work (`rom/c/path.c`, `BPath`). |
 | R200-F11 | Metadata writes and timestamps | Done | P0 | M | `OS_File` 1-4 write load, exec and attributes; 9, 10 and 11 stamp the file with the time of the clock, and `*Info` prints it. |
 | R200-F12 | Real RAMFS directory filesystem | Open | P1 | L | Replace the single-record RAMFILE toy with a directory FS. |
 | R200-F13 | Real ResourceFS descriptors/messages/sprites | Partial | P1 | M | Standard resource descriptor format and message/sprite lookup. |
@@ -137,7 +137,7 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
-| R200-G01 | Full system variables and expansion | Partial | P0 | M | `OS_ReadVarVal`/`OS_SetVarVal` use the documented registers for strings, numbers and macros (`VarTest`). `*Set`, `*SetEval`, `*SetMacro`, `*Show` and `*Unset`; `OS_GSTrans` and `OS_EvaluateExpression` (`rom/gstrans.h`, `TextTest`). `Run$Path`, `Alias$*` and `Alias$@RunType_*` work (`rom/start.h`). Open: `File$Path`, `Boot$*`, `Alias$@LoadType_*`, `OS_GSInit`/`OS_GSRead`, code variables. |
+| R200-G01 | Full system variables and expansion | Partial | P0 | M | `OS_ReadVarVal`/`OS_SetVarVal` use the documented registers for strings, numbers and macros (`VarTest`). `*Set`, `*SetEval`, `*SetMacro`, `*Show` and `*Unset`; `OS_GSTrans` and `OS_EvaluateExpression` (`rom/gstrans.h`, `TextTest`). `Run$Path`, `Alias$*` and `Alias$@RunType_*` work (`rom/start.h`). Open: `Boot$*`, `Alias$@LoadType_*`, `OS_GSInit`/`OS_GSRead`, code variables. |
 | R200-G02 | Core command set (`*RUN` runs Absolute programs from ADFS) | Partial | P0 | L | `*Run`, the 36 filing commands in `rom/commands.h` and the 13 kernel commands in `rom/oscommands.h` (listed in `docs/status.md`), checked by `programs.py` on Arculator. `*Obey` and application directories are in `rom/start.h`. Open: `*Configure`, `*Status`, `*Unplug`, `*ROMModules`, booting from `*Opt 4`; filing systems other than ADFS still use the older versions. |
 | R200-G03 | `*FX`, `*KEY`, `*ALIAS`, `*SET` | Done | P0 | M | `*FX`, `*Key` and `*Set` work as documented (`programs.py`). Aliases (`Alias$name`) are in `rom/start.h`. |
 | R200-G04 | `*IF`/`*ELSE`/`*ENDIF`/`*ERROR` | Done | P1 | M | `*If <expression> Then <command> [Else <command>]` and `*Error [<number>] <text>` in `rom/oscommands.h`. RISC OS 2 has no `*Else` or `*EndIf` commands, so the old stubs are gone. |
@@ -207,9 +207,9 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 
 1. **R200-F03 tail** — old-map compaction (`*Compact` + documented `CompactReq`/`&98` detection for a contiguous-fit failure; **not** multi-fragment old-map files; fragmented new-map support belongs to R200-F08).
 2. **R200-F06 tail** — textual `*Map` (fragment list). *(textual fragment list emitted; see R200-F06.)*
-3. **R200-F10 tail** — `File$Path` and `Run$Path`. *(`*Dir`, `*Up`, `*Lib` and paths from `$`, `@`, `^` and `%` work.)*
+3. **R200-F10** — done. *(`File$Path`, `Run$Path`, `*Dir`, `*Up`, `*Lib` and paths from `$`, `@`, `^` and `%` work.)*
 4. **R200-A03 tail** — moving modules (`*RMTidy`). *(Loading and running them works.)*
-5. **R200-G01** — `File$Path` and code variables.
+5. **R200-G01** — code variables.
 6. **R200-B05** — variants of `OS_ReadUnsigned`.
 7. ~~R200-F11~~ done.
 8. **R200-I07 tail** — attach a disc image in the Arculator test (save, load, persist across reboot).

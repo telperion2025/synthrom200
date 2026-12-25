@@ -26,6 +26,8 @@ static struct {
     u32 buttons;
     u32 pointer;                                /* OS_Byte 106 */
     struct click clicks[CLICKS];
+    u8 ecf[4][8], ecf_native;                   /* patterns, their rows downwards */
+    int ecf_x, ecf_y;
     u32 first, count;
     u8 cursor_start, cursor_end, cursor_on, cursor_flash;
     u32 cursor_time;
@@ -306,9 +308,103 @@ void k_vsync(void)
     if (on != VD_CURSOR) invert_cursor();
 }
 
-/* VDU 23, 0 or 1: b = the bytes after 23. */
+/* ---- patterns (VDU 23,2-5, 11-15 and 17) ---- */
+
+/* The rows of pattern n as words of pixels, the row at the bottom first, for
+ * gp_span in ../vdu.h.  The fifth has the other four side by side. */
+#define ECF(n, y) WORD(0x01807200 + (n) * 32 + (y) * 4)
+
+static void make_patterns(void)
+{
+    u32 bits = 1u << VD_BPP, wide = 8 >> VD_BPP, size = 1u << VD_BPC, n, y, i, j;
+    for (n = 0; n < 5; n++)
+        for (y = 0; y < 8; y++) {
+            u32 row = 7 - ((y - k.ecf_y) & 7), w = 0;
+            for (i = 0; i < 32u >> VD_BPC; i++) {
+                u32 x = (i - k.ecf_x) & (4 * wide - 1);
+                u32 c = k.ecf[n < 4 ? n : x / wide][row] >> (x % wide * bits) & ((1u << bits) - 1);
+                for (j = 0; j < size; j += bits) w |= c << (i * size + j);
+            }
+            ECF(n, y) = w;
+        }
+}
+/* A byte with its pixels in the order of the BBC Micro -> in ours. */
+static u8 native(u32 b)
+{
+    u32 bits = 1u << VD_BPP, wide = 8 >> VD_BPP, x, i, r = 0;
+    if (bits == 8) return b;
+    for (x = 0; x < wide; x++)
+        for (i = 0; i < bits; i++)
+            if (b & 0x80 >> x >> (bits - 1 - i) * wide) r |= 1u << (x * bits + i);
+    return r;
+}
+/* Pattern n repeats two columns and four rows of pixels. */
+static void simple_pattern(u32 n, const u8 *colour)
+{
+    u32 bits = 1u << VD_BPP, wide = 8 >> VD_BPP, x, y;
+    u32 twice = bits == 1 && VD_XMAX > 320;     /* thin pixels: in pairs */
+    for (y = 0; y < 8; y++) {
+        u32 r = 0;
+        for (x = 0; x < wide; x++)
+            r |= (colour[y % 4 * 2 + (x >> twice) % 2] & ((1u << bits) - 1)) << (x * bits);
+        k.ecf[n][y] = r;
+    }
+}
+static void default_patterns(void)
+{
+    /* two colours and how they mix: 1 in 4, 2 in 4 or 3 in 4 of the second */
+    static const u8 mix[4][4][3] = {
+        { { 0, 1, 1 }, { 0, 1, 2 }, { 0, 1, 3 }, { 0, 1, 2 } },     /* greys */
+        { { 1, 2, 1 }, { 1, 2, 2 }, { 1, 2, 3 }, { 2, 3, 2 } },
+        { { 1, 3, 2 }, { 1, 7, 2 }, { 3, 2, 2 }, { 3, 7, 2 } },
+        { { 0, 255, 1 }, { 0, 255, 2 }, { 0, 255, 3 }, { 0, 255, 2 } } };
+    u32 n, i;
+    for (n = 0; n < 4; n++) {
+        const u8 *m = mix[VD_BPP & 3][n];
+        u8 c[8];
+        u32 which = m[2] == 1 ? 0x84 : m[2] == 2 ? 0x99 : 0x7B;
+        for (i = 0; i < 8; i++) c[i] = m[which >> (7 - i) & 1];
+        simple_pattern(n, c);
+    }
+    if (!VD_BPP)                                /* the last one: slanting lines */
+        for (i = 0; i < 8; i++) k.ecf[3][i] = 0x11 << (i & 3);
+}
+static void new_mode_patterns(void)
+{
+    k.ecf_native = k.ecf_x = k.ecf_y = 0;
+    default_patterns();
+    make_patterns();
+}
+/* OS_SetECFOrigin: r0, r1 = the bottom left corner of a pattern */
+static void set_ecf_origin(int x, int y)
+{
+    k.ecf_x = (x + (int)VD_ORGX) >> VD_XEIG;
+    k.ecf_y = (y + (int)VD_ORGY) >> VD_YEIG;
+    make_patterns();
+}
+const oserror *k_ecf_origin(swi_frame *f)
+{
+    set_ecf_origin(f->r0, f->r1);
+    return 0;
+}
+
+/* VDU 23, 0-5, 11-15 or 17, 4 on: b = the bytes after 23. */
 void k_vdu23(const u8 *b)
 {
+    if (b[0] >= 2) {
+        u32 n = b[0] - 2, i;
+        if (n < 4)
+            for (i = 0; i < 8; i++) k.ecf[n][i] = k.ecf_native ? b[1 + i] : native(b[1 + i]);
+        else if (b[0] == 11) default_patterns();
+        else if (b[0] < 16) simple_pattern(b[0] - 12, b + 1);
+        else if (b[1] == 4) k.ecf_native = b[2] & 1;
+        else if (b[1] == 6) {
+            set_ecf_origin(signed16(b + 2), signed16(b + 4));
+            return;
+        }
+        make_patterns();
+        return;
+    }
     if (b[0] == 1) {
         k.cursor_on = b[1] != 0;
         if (b[1] == 1 || b[1] == 3) k.cursor_flash = 3;
@@ -344,6 +440,7 @@ void k_mode(void)
     k.cursor_end = VD_CELLH - 1;
     VD_CURSOR = 0;
     k.cursor_time = 0;
+    new_mode_patterns();
     stay_inside();
 }
 void k_start(void)
@@ -351,6 +448,7 @@ void k_start(void)
     k.step_x = k.step_y = 2;
     k.hidden = 0;
     wimp_reset();
+    path_reset();
     read_pages();
     k_mode();
     k.x = (k.right + 1) / 2;
