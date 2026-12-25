@@ -11,7 +11,7 @@
 #define GS_SPACE  0x20000000u   /* a space ends the text */
 #define GS_NOCTRL 0x40000000u   /* | is an ordinary character */
 #define GS_QUOTE  0x80000000u   /* so is " */
-#define STACK_LOW 0x5600u       /* do not nest deeper below this SVC stack */
+#define STACK_LOW 0x1000u       /* do not nest deeper below SVC_BASE + this */
 
 #define EV_OPS    0x76000u      /* ROM offset: {length, priority, code, word?, text[8]} */
 enum { EV_ADD = 1, EV_SUB, EV_MUL, EV_DIV, EV_MOD, EV_AND, EV_OR, EV_EOR,
@@ -166,7 +166,8 @@ static void emit_gstrans(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_LDR(2, 8, 4));
     I(A_LDR(1, 8, 0));
     I(A_CMP_IMM(1, 3));                         /* type + 1 */
-    I(COND_EQ(A_MOV_IMM(1, STACK_LOW)));
+    I(COND_EQ(A_MOV_IMM(1, SVC_BASE)));
+    I(COND_EQ(A_ADD_IMM(1, 1, STACK_LOW)));
     I(COND_EQ(A_CMP_R(13, 1)));
     BHI("gs_macro");
     I(A_LDR(1, 8, 0));
@@ -374,7 +375,8 @@ static void emit_gstrans(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     CALL("ev_space");
     I(A_CMP_IMM(2, '('));
     BNE("ev_not_bracket");
-    I(A_MOV_IMM(0, STACK_LOW));
+    I(A_MOV_IMM(0, SVC_BASE));
+    I(A_ADD_IMM(0, 0, STACK_LOW));
     I(A_CMP_R(13, 0));
     ABORT_IF(IF_LO, E_EXPR);
     I(A_ADD_IMM(4, 4, 1));
@@ -498,7 +500,8 @@ static void emit_gstrans(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     POP(0x41C0u);
     RET();
     L("ev_operand_deep");
-    I(A_MOV_IMM(0, STACK_LOW));
+    I(A_MOV_IMM(0, SVC_BASE));
+    I(A_ADD_IMM(0, 0, STACK_LOW));
     I(A_CMP_R(13, 0));
     ABORT_IF(IF_LO, E_EXPR);
     B("ev_operand");

@@ -3,10 +3,7 @@
  *
  * The functions work with 64 bit mantissas and round once at the end.
  */
-#include "fp.h"
-
-/* m / 2^64 * 2^e, top bit of m set, or 0 */
-typedef struct { u64 m; int e; int s; } xf;
+#include "xfp.h"
 
 /* ---- helpers ---- */
 
@@ -235,7 +232,7 @@ fp fp_sqr(fp a)
 
 static xf xzero(void) { xf r; r.m = 0; r.e = 0; r.s = 0; return r; }
 
-static xf xnorm(u64 m, int e, int s)
+xf xnorm(u64 m, int e, int s)
 {
     xf r;
     int n;
@@ -264,14 +261,14 @@ static u64 high(u64 a, u64 b)           /* a * b / 2^64 */
     return hh + (hl >> 32) + (lh >> 32) + (mid >> 32);
 }
 
-static xf xmul(xf a, xf b)
+xf xmul(xf a, xf b)
 {
     if (a.m == 0 || b.m == 0)
         return xzero();
     return xnorm(high(a.m, b.m), a.e + b.e, a.s ^ b.s);
 }
 
-static xf xadd(xf a, xf b)
+xf xadd(xf a, xf b)
 {
     xf t;
     int d;
@@ -287,9 +284,9 @@ static xf xadd(xf a, xf b)
     return xnorm(a.s == b.s ? x + y : x - y, a.e + 1, a.s);
 }
 
-static xf xneg(xf a) { if (a.m) a.s = !a.s; return a; }
+xf xneg(xf a) { if (a.m) a.s = !a.s; return a; }
 
-static xf xdiv(xf a, xf b)
+xf xdiv(xf a, xf b)
 {
     u64 r = a.m, q = 0;
     int i, big = 0;
@@ -306,23 +303,17 @@ static xf xdiv(xf a, xf b)
     return xnorm(q, a.e - b.e + 1, a.s ^ b.s);
 }
 
-static xf xint(int i)
+xf xint(int i)
 {
     return xof(fp_int(i));
 }
 
-static xf xconst(u32 hi, u32 lo, int e)
+xf xconst(u32 hi, u32 lo, int e)
 {
     xf r;
     r.m = (u64)hi << 32 | lo; r.e = e; r.s = 0;
     return r;
 }
-
-#define X_PI    xconst(0xC90FDAA2u, 0x2168C235u, 2)
-#define X_PI2   xconst(0xC90FDAA2u, 0x2168C235u, 1)
-#define X_LN2   xconst(0xB17217F7u, 0xD1CF79ACu, 0)
-#define X_LOGE  xconst(0xDE5BD8A9u, 0x37287195u, -1)    /* log10 of e */
-#define X_LN10  xconst(0x935D8DDDu, 0xAAA8AC17u, 2)
 
 /* x * (1 + x2 / (a1) + x2^2 / (a1 a2) ...): sums while the terms matter.
  * kind 0: sin, 1: exp, 2: atan, 3: atanh */
@@ -354,15 +345,16 @@ static xf series(xf x, int kind)
             n += 2;
             add = xdiv(term, xint(n));
         }
-        if (add.m == 0 || add.e < sum.e - 50)
+        if (add.m == 0 || add.e < sum.e - 64)
             break;
         sum = xadd(sum, add);
     }
     return sum;
 }
 
-/* a = n * unit + rest, rest between -unit / 2 and unit / 2 */
-static xf reduce(xf a, xf unit, int *n)
+/* a = n * unit + rest, rest between -unit / 2 and unit / 2;
+ * unit = first + rest */
+static xf reduce(xf a, xf unit, xf first, xf rest, int *n)
 {
     xf q = xdiv(a, unit);
     int i;
@@ -374,21 +366,24 @@ static xf reduce(xf a, xf unit, int *n)
     if (a.s)
         i = -i;
     *n = i;
-    return xadd(a, xneg(xmul(xint(i), unit)));
+    /* first has 32 bits, so that this is exact */
+    a = xadd(a, xneg(xmul(xint(i), first)));
+    return xadd(a, xneg(xmul(xint(i), rest)));
 }
 
-static xf xexp(xf a)
+xf xexp(xf a)
 {
     int n;
-    xf r = reduce(a, X_LN2, &n);
-    if (n > 200) fp_error(FP_TOO_BIG);
-    if (n < -200) return xzero();
+    xf r = reduce(a, X_LN2, xconst(0xB17217F7u, 0, 0),
+                  xconst(0xD1CF79ABu, 0xC9E3B398u, -32), &n);
+    if (n > 1 << 24) fp_error(FP_TOO_BIG);
+    if (n < -(1 << 24)) return xzero();
     r = series(r, 1);
     r.e += n;
     return r;
 }
 
-static xf xln(xf a)
+xf xln(xf a)
 {
     int e = a.e;
     xf r;
@@ -403,10 +398,11 @@ static xf xln(xf a)
     return xadd(r, xmul(xint(e), X_LN2));
 }
 
-static xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
+xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
 {
     int n;
-    xf r = reduce(a, X_PI2, &n);
+    xf r = reduce(a, X_PI2, xconst(0xC90FDAA2u, 0, 1),
+                  xconst(0x85A308D3u, 0x13198A2Eu, -33), &n);
     n += quarter;
     if (n & 1) {                        /* cos r = 1 - 2 sin(r / 2)^2 */
         if (r.m) r.e--;
@@ -420,7 +416,7 @@ static xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
     return n & 2 ? xneg(r) : r;
 }
 
-static xf xatn(xf a)
+xf xatn(xf a)
 {
     int s = a.s, inv = 0, half = 0;
     a.s = 0;
@@ -501,7 +497,7 @@ fp fp_pow(fp a, fp b)
     return xround(xexp(xmul(xln(xof(a)), xof(b))));
 }
 
-static xf ten_to(int n)
+xf xten(int n)
 {
     xf r = xint(1), t = xint(10);
     int neg = n < 0;
@@ -522,9 +518,9 @@ fp fp_scale10(u64 mant, int exp10)
     if (exp10 < -80) return zero();
     /* 10^27 and less are exact, so this rounds correctly */
     if (exp10 < 0)
-        r = xdiv(r, ten_to(-exp10));
+        r = xdiv(r, xten(-exp10));
     else
-        r = xmul(r, ten_to(exp10));
+        r = xmul(r, xten(exp10));
     return xround(r);
 }
 
@@ -546,7 +542,7 @@ int fp_digits(fp a, int n, char *out, int *exp10)
         k = n - 1 - e;
         x = xof(a);
         x.s = 0;
-        x = k >= 0 ? xmul(x, ten_to(k)) : xdiv(x, ten_to(-k));
+        x = k >= 0 ? xmul(x, xten(k)) : xdiv(x, xten(-k));
         x = xadd(x, xconst(0x80000000u, 0x400u, 0));     /* round */
         v = x.e <= 0 ? 0 : x.e >= 64 ? x.m : x.m >> (64 - x.e);
         if (v < limit)

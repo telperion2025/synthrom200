@@ -422,7 +422,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 0x1700));
     I(A_LDR(1, 0, 0xF4));
     I(A_LDR(12, 0, 0xF8));
-    I(A_MOV_IMM(13, SVC_STACK));
+    SVC_SP(c, pc);
     I(A_MOV_REG(15, 1));
 
     /* Reads the keyboard; calls the escape handler if Escape was pressed.

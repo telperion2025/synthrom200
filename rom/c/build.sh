@@ -21,19 +21,34 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$here"
 
-# r9 is the pointer into the BASIC program.
+# r9 is the pointer into the BASIC program, and r10 the limit of the stack for
+# the arithmetic, which programs use through the C library.
 flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
        -ffreestanding -fno-builtin -fno-strict-aliasing -fno-common
        -ffunction-sections -Wall -Wextra -Werror"
 objects= jobs=
 for name in basicmod calls crt basic expr tokens assembler fp kernel path \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
-            desktopmod manager filer; do
+            desktopmod manager filer \
+            real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath; do
     if [ -f "$name.S" ]; then
         ${TOOLS}as -mcpu=arm2 -o "$tmp/$name.o" "$name.S"
-    else
+    elif [ "${name#clib}" != "$name" ]; then
+        # The functions of the C library keep the condition flags and r10.
         # shellcheck disable=SC2086
-        $CC $flags -ffixed-r9 -c -o "$tmp/$name.o" "$name.c" &
+        {
+            $CC $flags -ffixed-r10 -fno-optimize-sibling-calls \
+                -S -o "$tmp/$name.s" "$name.c"
+            sed -e 's/^\tmov\(..\)\{0,1\}\tpc, lr/\tmovs\1\tpc, lr/' \
+                -e 's/^\tldr\tpc, \[sp\], #4/\tldmfd\tsp!, {pc}^/' \
+                -e 's/^\tpop\(.*\)\t\(.*pc}\)$/\tldmfd\1\tsp!, \2^/' "$tmp/$name.s" > "$tmp/$name.flags.s"
+            ${TOOLS}as -mcpu=arm2 -o "$tmp/$name.o" "$tmp/$name.flags.s"
+        } &
+        jobs="$jobs $!"
+    else
+        case $name in fp|real|realfn) more=-ffixed-r10 ;; *) more= ;; esac
+        # shellcheck disable=SC2086
+        $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"
     fi
     objects="$objects $tmp/$name.o"

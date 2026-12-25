@@ -108,10 +108,28 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
 {
     uint32_t *c = *cp, pc = *pcp;
 
-    /* The end of application space -> r2.  Uses r0. */
+    /* The end of the memory for a new program -> r2.  Uses r0.  A program
+     * that starts another one may have moved itself up: then its own memory
+     * limit and exit handler are below the end of application space, and the
+     * handler is above the limit. */
     L("md_limit");
+    PUSH(0x4002u);
     MEMORY_LIMIT(2);
-    RET();
+    I(A_MOV_IMM(1, 0x1A00));
+    I(A_LDR(0, 1, 28));                         /* program running? */
+    I(A_CMP_IMM(0, 0));
+    BEQ("md_limit_end");
+    I(A_MOV_IMM(1, 0x1700));
+    I(A_LDR(0, 1, 0xA0 + 11 * 12));
+    I(A_CMP_R(0, 2));
+    BHS("md_limit_end");
+    I(A_LDR(1, 1, 0xA0));
+    I(A_CMP_R(0, 1));
+    BLO("md_limit_end");
+    I(A_CMP_IMM(1, APP_BASE));
+    I(COND_HI(A_MOV_REG(2, 1)));
+    L("md_limit_end");
+    POP(0x8002u);
 
     /* ---- the module area: a list of blocks {size, used, next} ---- */
 
@@ -699,13 +717,13 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_MOV_IMM(3, 0x1A00));
     I(A_MOV_IMM(0, 1));
     I(A_STR(0, 3, 28));                         /* program running */
-    MEMORY_LIMIT(2);
+    CALL("md_limit");
     I(A_MOV_IMM(3, 0x1700));
     I(A_STR(2, 3, 0xA0));
     CALL("oc_env_start");
     I(A_ADD_IMM(12, 7, MN_PRIVATE));
     I(A_MOV_REG(0, 8));
-    I(A_MOV_IMM(13, SVC_STACK));
+    SVC_SP(c, pc);
     TEQP(USR_ON);
     I(A_MOV_IMM(13, USR_STACK));
     I(A_MOV_REG(14, 15));                       /* = the OS_Exit below */

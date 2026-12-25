@@ -1732,7 +1732,9 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("cs_print_text");
     I(A_CMP_IMM(4, 0));
     BEQ("cs_print_entry_end");
-    I(A_CMP_IMM(13, STACK_LOW));                /* an entry inside itself */
+    I(A_MOV_IMM(0, SVC_BASE));                  /* an entry inside itself */
+    I(A_ADD_IMM(0, 0, STACK_LOW));
+    I(A_CMP_R(13, 0));
     BLO("cs_print_entry_end");
     CALL("cs_print");
     L("cs_print_entry_end");

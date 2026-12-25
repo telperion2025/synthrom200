@@ -148,7 +148,8 @@ enum {
 };
 #define SWI_KEEP 0x80000000u    /* dispatcher frame: r0-r3 come back unchanged */
 #define APP_BASE  0x8000u       /* application space: programs load here */
-#define SVC_STACK 0x6000u       /* SVC stack 0x5100-0x5FFF, grows down */
+#define SVC_BASE  0x01C00000u   /* SVC stack: 8K, in the last page of the first */
+#define SVC_STACK 0x01C02000u   /* 32K of RAM.  C modules expect it at 1 MB * n */
 #define USR_STACK 0x7000u       /* USR stack 0x6000-0x6FFF, grows down */
 #define A_SPIN        0xEAFFFFFEu
 
@@ -172,6 +173,10 @@ enum {
 #define ROM_WORDS     0x400u   /* 4KB dummy ROM image */
 
 #include "asm.h"
+
+/* ldr r13, [r15]; b over it; the word */
+#define SVC_SP(c, pc) do { *(c)++ = A_LDR(13, 15, 0); *(c)++ = 0xEA000000u; \
+    *(c)++ = SVC_STACK; (pc) += 12; } while (0)
 
 #define W_START  0x40u
 #define W_IRQ    0x200u
@@ -1296,7 +1301,7 @@ static void check_layout(void)
         { "service probe",   0xBF8u, 0x08u },
     };
     static const struct fixed_range ram[] = {
-        { "handle slots",    0x1400u, 0x40u },
+        { "handle slots",    OC_SLOTS, OC_HANDLES * 16u },
         { "mount RAM",       0x1600u, 0x80u },
         { "key state",       0x1680u, 0x40u },
         { "escape state",    0x16C0u, 0x04u },
@@ -1311,7 +1316,7 @@ static void check_layout(void)
         { "file sector",     OC_BUF, 0x100u },
         { "SWI text",        OC_TEXT, 0x4Cu },
         { "file name",       OC_NAME, 0x81u },
-        { "ADFS handle state",0x1440u, 0x40u },
+        { "ADFS handle state", OC_STARTS, OC_HANDLES * 8u },
         { "ADFS scratch",    0x5C0u, 0x40u },
         { "ADFS test bytes", 0x600u, 0x40u },
         { "ADFS GBPB args",  0x680u, 0x80u },
@@ -1335,11 +1340,12 @@ static void check_layout(void)
         { "LOAD scratch",    0x1FA0u, 0x10u },
         { "CSD",             0x1F90u, 0x04u },
         { "boot scratch",    0x5000u, 0x100u },
-        { "stacks",          0x5100u, 0x1F00u },
+        { "USR stack",       0x6000u, 0x1000u },
         { "error text",      R2_ERRBLK, 0x100u },
         { "command tail",    R2_ENVSTR, 0x100u },
         { "line buffer",     0x4000u, 0x100u },
-        { "open files",      OC_FILES, 0x8Cu },
+        { "open files",      OC_FILES, OC_HANDLES * 32u },
+        { "file state",      OC_STATE, 12u },
         { "variables",       OC_VARS, OC_NVARS * OC_VARSIZE },
         { "star commands",   CM_WORK, CM_SIZE },
         { "command texts",   OW_BASE, OW_SIZE },
@@ -1658,6 +1664,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t cam_done = ra_label(&ra, "cam_done", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_sym(&ra, "cam_done_br", "cam_done");
 
+    /* The page of the SVC stack: ldr r0 from the words, one for each size. */
+    *c++ = A_ADD_REG_LSL(6, 15, 10, 2); pc += 4;
+    *c++ = A_LDR(0, 6, 0); pc += 4;
+    *c++ = 0xEA000002u; pc += 4;
+    for (int code = 1; code <= 3; code++) {
+        *c++ = r2_cam_word_ps(code, SVC_BASE >> (12 + code), (8u >> code) - 1);
+        pc += 4;
+    }
+    *c++ = A_ORR_REG(0, 0, 7); pc += 4;
+    *c++ = A_STR(0, 0, 0); pc += 4;
+
     /* Zero all CAM-mapped RAM, through the physical window. */
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_MOV_IMM(1, 0); pc += 4;
@@ -1767,7 +1784,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(2, 1, 0x110); pc += 4;
 
     /* Set a stack pointer inside mapped logical RAM. */
-    *c++ = A_MOV_IMM(13, SVC_STACK); pc += 4;           /* SVC stack */
+    SVC_SP(c, pc);           /* SVC stack */
 
     /* Zero 4 KiB of logical RAM at 0x00001000 (workspace clear). */
     *c++ = A_MOV_IMM(0, 0); pc += 4;
@@ -2086,7 +2103,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* The first user-mode turn: set a user stack, write a marker through the
      * logical RAM mapping, then issue SWI 0 for each byte of the banner. */
-    *c++ = A_MOV_IMM(13, SVC_STACK); pc += 4;
+    SVC_SP(c, pc);
     *c++ = A_MOV_IMM(1, 0x55); pc += 4;
     *c++ = A_MOV_IMM(2, 0x02000000u); pc += 4;
     *c++ = A_STR(1, 2, 0x60); pc += 4;
@@ -2720,7 +2737,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, 0x1A00);    pc += 4;
     *c++ = A_MOV_IMM(1, 0);         pc += 4;
     *c++ = A_STR(1, 3, 28);         pc += 4;   /* no program running */
-    *c++ = A_MOV_IMM(13, SVC_STACK);   pc += 4;   /* fresh SVC stack */
+    SVC_SP(c, pc);   /* fresh SVC stack */
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
     oc_to(&ra, 0xEB000000u, "kc_program_end", rom, &c, &pc);
     oc_to(&ra, 0xEB000000u, "ob_clear", rom, &c, &pc);
@@ -2820,7 +2837,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         *c++ = A_MOV_IMM(3, 0x1A00);    pc += 4;
         *c++ = A_MOV_IMM(1, 0);         pc += 4;
         *c++ = A_STR(1, 3, 28);         pc += 4;   /* no program running */
-        *c++ = A_MOV_IMM(13, SVC_STACK); pc += 4;
+        SVC_SP(c, pc);
         *c++ = 0xE33FF003u;             pc += 4;   /* TEQP pc,#3: interrupts on */
         *c++ = A_MOV_IMM(0, err);       pc += 4;
         /* In the desktop another task goes on, and this never returns. */
@@ -3027,6 +3044,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         };
         for (unsigned k = 0; k < 4; k++) {
             ra_label(&ra, fh[k].name, ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+            if (k == 0) {       /* c/fpemod.S; other instructions go on after the branch */
+                *c++ = A_STMDB(13, 0x1000u); pc += 4;
+                *c++ = A_MOV_REG(12, 15);    pc += 4;
+                *c++ = A_STMDB(13, 0x1000u); pc += 4;
+                ra_branch(&ra, "flt_fpe", 0xEA000000u, rom, &c, &pc);
+                ra_patch_sym(&ra, "flt_fpe", "kc_fpe");
+            }
             *c++ = A_MOV_IMM(7, fh[k].kind);   pc += 4;
             *c++ = A_SUB_IMM(8, 14, fh[k].back); pc += 4;
             ra_branch(&ra, fh[k].kind == 4 ? "flt_go4" : fh[k].kind == 3 ? "flt_go3"
@@ -3038,7 +3062,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         ra_patch_sym(&ra, "flt_go3", "flt_common");
         ra_patch_sym(&ra, "flt_go4", "flt_common");
         *c++ = 0xE3C00000u | (8u << 16) | (8u << 12) | A_IMM12(0xFC000003u); pc += 4; /* bic r8,#PSR */
-        *c++ = A_MOV_IMM(13, SVC_STACK);      pc += 4;   /* fresh SVC stack */
+        SVC_SP(c, pc);   /* fresh SVC stack */
+        /* A program with an error handler gets it as an error. */
+        *c++ = A_MOV_REG(0, 7);            pc += 4;
+        *c++ = A_MOV_REG(1, 8);            pc += 4;
+        *c++ = A_MOV_IMM(2, R2_ERRBLK);    pc += 4;
+        oc_to(&ra, 0xEB000000u, "kc_fault", rom, &c, &pc);
+        *c++ = A_MOV_IMM(3, 0x1A00);       pc += 4;
+        *c++ = A_LDR(0, 3, 28);            pc += 4;   /* program running? */
+        *c++ = A_CMP_IMM(0, 0);            pc += 4;
+        oc_to(&ra, 0x1B000000u, "oc_error_handler", rom, &c, &pc);
         *c++ = A_MOV_IMM(9, 0x38);         pc += 4;
         *c++ = A_MOV_LSL(9, 9, 20);        pc += 4;
         *c++ = A_ADD_IMM(9, 9, R2_FAULT_MSG_OFF & 0xFF0000u); pc += 4;
@@ -4226,7 +4259,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_b_writes_done", 0xEA000000u, rom, &c, &pc);
 
     /* OS_Find: r0 = 0 closes the handle in r1; otherwise r1 is a path and
-     * a free slot in the four-entry handle table at 0x1400 is allocated. */
+     * a free slot in the handle table is allocated. */
     uint32_t find_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_CMP_IMM(0, 0);          pc += 4;
     ra_branch(&ra, "i_find_close", 0x0A000000u, rom, &c, &pc);
@@ -4234,8 +4267,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(0, 1);          pc += 4;
     ra_branch(&ra, "i_find_canon", 0xEB000000u, rom, &c, &pc);
     *c++ = A_MOV_REG(4, 0);          pc += 4;   /* canonical name */
-    *c++ = A_MOV_IMM(7, 0x14);       pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* handle table 0x1400 */
+    *c++ = A_MOV_IMM(7, OC_SLOTS >> 8);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* handle table */
     *c++ = A_MOV_IMM(8, 0);          pc += 4;   /* slot index */
     uint32_t find_slot_loop = pc;
     *c++ = A_LDR(9, 7, 0);           pc += 4;
@@ -4324,7 +4357,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_close_high", 0xAA000000u, rom, &c, &pc);
     *c++ = A_SUB_IMM(4, 1, 1);       pc += 4;
     *c++ = A_MOV_LSL(4, 4, 4);       pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x1400u); pc += 4;
+    *c++ = A_ADD_IMM(4, 4, OC_SLOTS); pc += 4;
     *c++ = A_MOV_IMM(5, 0);          pc += 4;
     *c++ = A_STR(5, 4, 0);           pc += 4;   /* free slot */
     *c++ = A_MOV_IMM(5, 0x314);      pc += 4;
@@ -5553,7 +5586,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, 0x1700);    pc += 4;
     *c++ = A_STR(2, 3, 0xA0);       pc += 4;   /* environment: memory limit */
     oc_to(&ra, 0xEB000000u, "oc_env_start", rom, &c, &pc);
-    *c++ = A_MOV_IMM(13, SVC_STACK); pc += 4;
+    SVC_SP(c, pc);
     *c++ = 0xE33FF000u | A_IMM12(USR_ON); pc += 4;
     *c++ = 0xE1A00000u;             pc += 4;
     *c++ = A_MOV_IMM(13, USR_STACK); pc += 4;
@@ -5729,6 +5762,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_fsc_free", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(7, 21);         pc += 4;
     ra_branch(&ra, "i_fsc_readname", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(7, 25);         pc += 4;   /* rename */
+    oc_to(&ra, 0x0A000000u, "ks_fscontrol", rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 0);          pc += 4;
     ra_branch(&ra, "i_fsc_done", 0xEA000000u, rom, &c, &pc);
 
@@ -6489,8 +6524,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t ram_endcmp_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_CMP_IMM(3, 0);          pc += 4;
     ra_branch(&ra, "i_ram_no0", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(7, 0x14);       pc += 4;
-    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* 0x1400 */
+    *c++ = A_MOV_IMM(7, OC_SLOTS >> 8);       pc += 4;
+    *c++ = A_MOV_LSL(7, 7, 8);       pc += 4;   /* handle table */
     *c++ = A_MOV_IMM(8, 0);          pc += 4;
     uint32_t ram_slot_loop = pc;
     *c++ = A_LDR(9, 7, 0);           pc += 4;
@@ -6593,7 +6628,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_bput_bad1", 0xAA000000u, rom, &c, &pc);
     *c++ = A_SUB_IMM(4, 0, 1);       pc += 4;
     *c++ = A_MOV_LSL(4, 4, 4);       pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 0x1400u); pc += 4;
+    *c++ = A_ADD_IMM(4, 4, OC_SLOTS); pc += 4;
     *c++ = A_LDR(2, 4, 12);          pc += 4;
     *c++ = A_LDR(3, 4, 8);           pc += 4;
     *c++ = A_CMP_R(2, 3);            pc += 4;

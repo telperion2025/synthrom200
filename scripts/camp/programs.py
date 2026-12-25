@@ -15,7 +15,8 @@ scripts/arculator-test.sh.
 import os, re, sys, time, camp, mkadfs, progs
 from PIL import Image
 
-DISC, WDISC, BDISC = (f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'basic'))
+DISC, WDISC, BDISC, CDISC = (
+    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'basic', 'clib'))
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Stop>: do not press Return.
 KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Stop)>')
@@ -28,7 +29,8 @@ NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
 ROM_MODULES = ['No. Position Workspace Name'] + [
     re.compile(rf'  {n} 038[2-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
-        ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager'), 1)]
+        ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager', 'FPEmulator',
+         'SharedCLibrary'), 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -67,7 +69,7 @@ CHECKS = [
     ('modules', ROM_MODULES),
     ('rmload TestMod', []),
     ('modules', ROM_MODULES + [
-                 re.compile(r'  6 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
+                 re.compile(r'  8 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -263,6 +265,30 @@ BASIC_CHECKS = [
                     'Syntax: *BASIC [-chain|-load|-quit] [<file name>]']),
 ]
 
+# On a disc with the programs in clib/bin, made by a C compiler.
+C_CHECKS = [
+    ('CText', ['C text passed 83']),
+    ('CMath', ['C maths passed 113']),
+    ('CFiles', ['C files passed 44']),
+    ('CSystem', ['C system passed 30', 'first at the end', 'last']),
+    ('CSystem fail', [re.compile(r'Abort on data transfer at &0000[0-9A-F]{4}')]),
+    ('CSystem abort', ['Abnormal termination (abort() function)']),
+    (['CSystem keys', 'some text', '17'], ['Name? some text', '17', 'C keys passed 2']),
+    # a module in C: its commands, and as a program
+    ('rmload CModule', []),
+    ('CModCall', ['C module calls passed 6']),
+    ('CModCall error', ['An error from CModule']),
+    ('CModRun one', ['C module program passed 3', 'the end of CModRun']),
+    ('CModCall', ['C module calls passed 6']),
+    ('rmkill CModule', []),
+    ('modules', ROM_MODULES),
+]
+
+def c_disc():
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'clib', 'bin')
+    return {n[:-4]: (int(n[-3:], 16), open(os.path.join(d, n), 'rb').read())
+            for n in sorted(os.listdir(d))}
+
 def basic_disc():
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'basic')
     return {n[:-4]: (0xFFF, open(os.path.join(d, n), 'rb').read()) for n in sorted(os.listdir(d))}
@@ -373,6 +399,13 @@ def main():
 
     mkadfs.build(BDISC, basic_disc())
     res += session('a3000_1m', BDISC, 'basic', BASIC_CHECKS)
+
+    mkadfs.build(CDISC, c_disc())
+    res += session('a3000_1m', CDISC, 'clib', C_CHECKS)
+    d = mkadfs.check_disc(CDISC)
+    ok = not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
+    res.append(dict(cmd='directories and free space after the C programs', ok=ok, out=d))
+    print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
 
     mkadfs.build(WDISC, progs.build())
     res += session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)
