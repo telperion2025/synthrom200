@@ -165,7 +165,13 @@ PY
     echo "   typed HEAP: line buffer $typed (expect 48 45 41 50 00), error $heap_err (expect 6)"
     echo "   typed help: $help_n names listed (expect 4)"
     [ "$typed" = "48 45 41 50 00" ] || fail=1
-    [ "$heap_err" = "6" ] || fail=1
+    [ "$heap_err" = "6" ] || {
+        fail=1
+        echo "   error number at each second:" $(grep '^state:' "$log" | sed 's/.*errno=//' | tail -12)
+        echo "   screen:"
+        python3 -c 'import sys; sys.path.insert(0, "scripts/camp"); import camp
+print("\n".join("   |" + r for r in camp.screen_text(sys.argv[1]) if r))' "$out/$cfg-typed.png" || true
+    }
     [ "$help_n" = "4" ] || fail=1
     [ "$ndiff" -eq 0 ] || fail=1
     [ "${nonblack%.*}" -gt 50 ] || fail=1
