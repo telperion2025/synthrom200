@@ -6876,7 +6876,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;
     *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;
-    *c++ = A_MOV_IMM(6, 0x20000);   pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1000);    pc += 4;
     uint32_t ar_idle = pc;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
@@ -6931,7 +6931,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BNE(pc, ar_next);      pc += 4;
     ra_branch(&ra, "i_ar_short", 0xEA000000u, rom, &c, &pc);   /* it stopped early */
     uint32_t ar_ok_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(6, 0x20000);   pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1000);    pc += 4;
     uint32_t ar_check = pc;                    /* the check sum */
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
@@ -7009,7 +7009,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;
     *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;   /* 0x03310000 */
-    *c++ = A_MOV_IMM(6, 0x20000);   pc += 4;
+    *c++ = A_MOV_IMM(6, 0x1000);    pc += 4;
     uint32_t aw_idle = pc;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
