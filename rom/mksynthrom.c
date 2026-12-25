@@ -6848,10 +6848,23 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * and moves on.  The controller works on after the last byte: a command
      * given then would be lost, so it has to be idle first, and its status
      * is checked afterwards.  Five attempts, but only one if the last sector
-     * could not be read either: the drive may be empty. */
+     * could not be read either: the drive may be empty.
+     * After waiting for an empty drive once, all reads in the next second fail
+     * at once, as a command may try several places. */
     adfs_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4082u);    pc += 4;
     *c++ = A_MOV_IMM(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(6, RMA_BASE);  pc += 4;
+    *c++ = A_ADD_IMM(6, 6, IQ_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDR(6, 6, IQ_DISC);    pc += 4;
+    *c++ = A_CMP_IMM(6, 1);         pc += 4;
+    ra_branch(&ra, "i_ar_try", 0x9A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(0, 0x3A0);     pc += 4;   /* time */
+    *c++ = A_LDR(0, 0, 0);          pc += 4;
+    *c++ = A_SUB_REG(0, 6, 0);      pc += 4;   /* left of that second */
+    *c++ = A_SUB_IMM(0, 0, 1);      pc += 4;
+    *c++ = A_CMP_IMM(0, 100);       pc += 4;
+    ra_branch(&ra, "i_ar_skip", 0x3A000000u, rom, &c, &pc);
     uint32_t ar_again = pc;
     *c++ = A_LDR(7, 13, 4);         pc += 4;
     *c++ = A_LSR_IMM(8, 5, 5);      pc += 4;   /* track */
@@ -6905,7 +6918,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(9, 4, 8);         pc += 4;
     *c++ = A_MOV_IMM(0, 0x80);      pc += 4;
     *c++ = A_STRB(0, 4, 0);         pc += 4;
-    *c++ = A_MOV_IMM(6, 0x40000);   pc += 4;
+    /* About 2 s, or 0.5 s if the drive was empty before: an empty drive never
+     * finishes this either, and the disc turns already after a seek. */
+    *c++ = A_MOV_IMM(6, RMA_BASE);  pc += 4;
+    *c++ = A_ADD_IMM(6, 6, IQ_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDR(6, 6, IQ_DISC);    pc += 4;
+    *c++ = A_CMP_IMM(6, 1);         pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(6, 0x40000)); pc += 4;
+    *c++ = COND_NE(A_MOV_IMM(6, 0x10000)); pc += 4;
     uint32_t ar_wait = pc;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
@@ -6953,27 +6973,42 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(6, RMA_BASE);  pc += 4;
     *c++ = A_ADD_IMM(6, 6, IQ_BASE - RMA_BASE); pc += 4;
     *c++ = A_LDR(6, 6, IQ_DISC);    pc += 4;
-    *c++ = A_CMP_IMM(6, 0);         pc += 4;
-    ra_branch(&ra, "i_ar_empty", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(6, 1);         pc += 4;
+    ra_branch(&ra, "i_ar_empty", 0x1A000000u, rom, &c, &pc);
     *c++ = A_SUBS_IMM(1, 1, 1);     pc += 4;
     *c++ = A_BNE(pc, ar_again);     pc += 4;
     uint32_t ar_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(0, 0xD0);      pc += 4;   /* force interrupt */
-    *c++ = A_STRB(0, 4, 0);         pc += 4;
-    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_MOV_IMM(6, 0);         pc += 4;
+    ra_branch(&ra, "i_ar_note", 0xEA000000u, rom, &c, &pc);
+    uint32_t ar_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(6, 0x3A0);     pc += 4;
+    *c++ = A_LDR(6, 6, 0);          pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 101);    pc += 4;
+    uint32_t ar_note_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(1, RMA_BASE);  pc += 4;
     *c++ = A_ADD_IMM(1, 1, IQ_BASE - RMA_BASE); pc += 4;
-    *c++ = A_STR(0, 1, IQ_DISC);    pc += 4;
+    /* While booting the clock does not run yet. */
+    *c++ = A_LDR(0, 1, IQ_ON);      pc += 4;
+    *c++ = A_CMP_IMM(0, 0);         pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(6, 0)); pc += 4;
+    *c++ = A_STR(6, 1, IQ_DISC);    pc += 4;
+    *c++ = A_MOV_IMM(0, 0xD0);      pc += 4;   /* force interrupt */
+    *c++ = A_STRB(0, 4, 0);         pc += 4;
+    uint32_t ar_skip_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
     *c++ = A_LDR(1, 13, 0);         pc += 4;
     *c++ = A_LDR(14, 13, 8);        pc += 4;
     *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
     *c++ = A_MOV_REG(15, 14);       pc += 4;
     ra_patch_val(&ra, "i_ar_side", ar_side_pc);
     ra_patch_val(&ra, "i_ar_seek_done", ar_seek_done_pc);
-    ra_patch_val(&ra, "i_ar_seek_fail", ar_fail_pc);
+    ra_patch_val(&ra, "i_ar_seek_fail", ar_none_pc);
+    ra_patch_val(&ra, "i_ar_try", ar_again);
+    ra_patch_val(&ra, "i_ar_skip", ar_skip_pc);
+    ra_patch_val(&ra, "i_ar_note", ar_note_pc);
     ra_patch_val(&ra, "i_ar_drq", ar_drq_pc);
     ra_patch_val(&ra, "i_ar_fail", ar_retry_pc);
-    ra_patch_val(&ra, "i_ar_to", ar_fail_pc);
+    ra_patch_val(&ra, "i_ar_to", ar_none_pc);
     ra_patch_val(&ra, "i_ar_short", ar_retry_pc);
     ra_patch_val(&ra, "i_ar_wrong", ar_retry_pc);
     ra_patch_val(&ra, "i_ar_empty", ar_fail_pc);
