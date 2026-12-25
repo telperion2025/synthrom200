@@ -360,7 +360,12 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(9, 1));
     BEQ("st_run_found");
     L("st_run_next");
-    I(A_CMP_IMM(10, 0));
+    /* Without a readable disc the other places are not there either, and
+     * waiting for the drive again would only take longer. */
+    I(A_MOV_IMM(0, OC_NAME));
+    I(A_LDR(0, 0, 0xF8));
+    I(A_CMP_IMM(0, 0));
+    I(COND_NE(A_CMP_IMM(10, 0)));
     BNE("st_run_try");
     OW(12, 0);
     I(A_LDR(11, 12, OW_EXPLICIT));
