@@ -1171,6 +1171,16 @@ def vdutest():
     vdu(28, 5, 9, 14, 3); byte('Q', 117, 0, one=8); byte('Q', 160, 8, one=5, two=9); vdu(26)
     byte('Q', 117, 0, one=0); vdu(23, 65, bytes(range(1, 9)), 30, 65, 8)
     byte('Q', 135, 0, one=65, two=0); byte('Q', 20, 0); byte('Q', 135, 0, one=0)
+    # an arc, a segment and a sector, each from the right anticlockwise to the top,
+    # and a sector of three quarters
+    vdu(22, 12, 18, 0, 1, plot(4, 200, 800), plot(4, 300, 800), plot(165, 200, 1000),
+        plot(4, 500, 800), plot(4, 600, 800), plot(173, 500, 1000), plot(4, 800, 800),
+        plot(4, 900, 800), plot(181, 800, 1000), plot(4, 1100, 800), plot(4, 1200, 800),
+        plot(181, 1100, 600))
+    points('S', (300, 800, 1), (200, 900, 1), (270, 872, 1), (260, 840, 0), (200, 700, 0))
+    points('S', (570, 860, 1), (500, 900, 1), (520, 820, 0), (430, 860, 0), (560, 760, 0))
+    points('S', (810, 808, 1), (860, 860, 1), (780, 820, 0), (820, 780, 0))
+    points('S', (1160, 860, 1), (1040, 860, 1), (1040, 740, 1), (1160, 740, 0))
     # OS_Word 10-12: a character's shape, and colours read and set
     vdu(23, 200, bytes(range(1, 9))); a.pool_here()
     for n, block, want in ((10, bytes([200]) + bytes(11), bytes([200, *range(1, 9), 0, 0, 0])),

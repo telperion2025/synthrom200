@@ -67,6 +67,7 @@
 #define VD_ACTION  0x0F0u       /* gp_blit: as in GCOL */
 #define VD_SPRITE  0x0F4u       /* not 0: drawing into a sprite, see sprites.h */
 #define VD_ROW     0x100u       /* part of a pixel row, for copies: 164 words */
+#define VD_ARC     0x3A0u       /* the part of an ellipse to draw, see el_span */
 #define VD_EDGE    0x400u       /* leftmost and rightmost x of 256 rows; or the
                                  * points of a flood fill */
 #define VD_SIZE    0xC00u
@@ -1273,7 +1274,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* From r0, r1 to r2, r3: r4 = what to do with each pixel.  r5 bit 0: not
      * the first one, bit 1: not the last one.  Uses r0-r3, r12. */
-    enum { WALK_POINT, WALK_DOT, WALK_EDGE };
+    enum { WALK_POINT, WALK_DOT, WALK_EDGE, WALK_ARC };
     L("gp_walk");
     PUSH(0x4FF0u);
     I(A_MOV_REG(12, 4));
@@ -1305,9 +1306,14 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(2, 13, 12));
     I(A_MOV_REG(0, 4));
     I(A_MOV_REG(1, 5));
+    I(A_CMP_IMM(2, WALK_EDGE));
+    BLO("gp_walk_plot");
+    BEQ("gp_walk_edge");
+    CALL("el_point");
+    B("gp_walk_on");
+    L("gp_walk_plot");
     I(A_CMP_IMM(2, WALK_DOT));
     BEQ("gp_walk_dot");
-    BHI("gp_walk_edge");
     CALL("gp_point");
     B("gp_walk_on");
     L("gp_walk_dot");
@@ -1460,7 +1466,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(0, 6));
     I(A_MOV_REG(1, 7));
     I(A_MOV_REG(2, 5));
-    CALL("gp_span");
+    CALL("el_span");
     B("el_next");
     L("el_outline");
     I(A_CMN_REG(8, 9));
@@ -1471,7 +1477,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         I(A_MOV_REG(2, side ? 7 : 6));
         I(A_MOV_REG(3, 5));
         PUSH(0x0020u);
-        I(A_MOV_IMM(4, WALK_POINT));
+        V(4, VD_ARC);
         I(A_MOV_IMM(5, 1));
         CALL("gp_walk");
         POP(0x0020u);
@@ -1482,13 +1488,13 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_IMM(1, 7, 1));
     I(A_CMP_R(0, 1));
     I(A_MOV_REG(2, 5));
-    TO(0xDB000000u, "gp_span");                 /* BLLE */
+    TO(0xDB000000u, "el_span");                 /* BLLE */
     B("el_next");
     L("el_first");
     I(A_MOV_REG(0, 6));
     I(A_MOV_REG(1, 7));
     I(A_MOV_REG(2, 5));
-    CALL("gp_span");
+    CALL("el_span");
     L("el_next");
     I(A_STR(6, 10, 24));
     I(A_STR(7, 10, 28));
@@ -1496,6 +1502,100 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_R(8, 9));
     BLE("el_row");
     POP(0x8FF0u);
+    /* Arcs, segments and sectors are the parts of an ellipse where two sums
+     * x * a + y * b + c, x and y counted from the centre, are not negative, or
+     * for more than half of it one of them.  At VD_ARC: +0 0 or WALK_ARC, +4 0:
+     * both, -1: one, +8 a, b, c, a, b, c.
+     *
+     * Pixels r0 to r1 of row r2 that are in the part.  Uses r0-r3, r12. */
+    L("el_span");
+    V(3, VD_ARC);
+    I(A_CMP_IMM(3, 0));
+    BEQ("gp_span");
+    V(3, VD_WB);
+    I(A_CMP_R(2, 3));
+    I(COND_LT(A_MOV_REG(15, 14)));
+    V(3, VD_WT);
+    I(A_CMP_R(2, 3));
+    I(COND_GT(A_MOV_REG(15, 14)));
+    V(3, VD_WL);
+    I(A_CMP_R(0, 3));
+    I(COND_LT(A_MOV_REG(0, 3)));
+    V(3, VD_WR);
+    I(A_CMP_R(1, 3));
+    I(COND_GT(A_MOV_REG(1, 3)));
+    I(A_CMP_R(0, 1));
+    I(COND_GT(A_MOV_REG(15, 14)));
+    PUSH(0x47F0u);
+    I(A_MOV_REG(8, 0));                         /* r8 = x, r9 = the last */
+    I(A_MOV_REG(9, 1));
+    PUSH(0x0004u);
+    I(A_MOV_REG(1, 2));
+    CALL("el_sums");                            /* -> r4, r5, r12 */
+    V(6, VD_ARC + 8);
+    V(7, VD_ARC + 20);
+    I(A_CMP_IMM(12, 0));
+    I(COND_NE(A_RSB_IMM(6, 6, 0)));
+    I(COND_NE(A_RSB_IMM(7, 7, 0)));
+    I(A_MOV_IMM(10, 0x40000000u));              /* r10 = start of a run */
+    L("el_span_pixel");
+    I(A_ORR_REG(3, 4, 5));
+    I(A_EOR_REG(3, 3, 12));
+    I(A_CMP_IMM(3, 0));
+    BMI("el_span_out");
+    I(A_CMP_IMM(10, 0x40000000u));
+    I(COND_EQ(A_MOV_REG(10, 8)));
+    B("el_span_next");
+    L("el_span_out");
+    I(A_CMP_IMM(10, 0x40000000u));
+    TO(0x1B000000u, "el_span_run");             /* BLNE */
+    L("el_span_next");
+    I(A_ADD_REG(4, 4, 6));
+    I(A_ADD_REG(5, 5, 7));
+    I(A_ADD_IMM(8, 8, 1));
+    I(A_CMP_R(8, 9));
+    BLE("el_span_pixel");
+    I(A_CMP_IMM(10, 0x40000000u));
+    TO(0x1B000000u, "el_span_run");
+    I(A_ADD_IMM(13, 13, 4));
+    POP(0x87F0u);
+    L("el_span_run");                           /* r10 to r8 - 1 */
+    PUSH(0x5000u);
+    I(A_MOV_REG(0, 10));
+    I(A_SUB_IMM(1, 8, 1));
+    I(A_LDR(2, 13, 8));
+    CALL("gp_span");
+    I(A_MOV_IMM(10, 0x40000000u));
+    POP(0x9000u);
+    /* The two sums for pixel r0, r1 -> r4, r5, and r12 = VD_ARC + 4; if that is
+     * not 0 all their bits are changed.  Uses r0-r3. */
+    L("el_sums");
+    V(2, VD_ELL);
+    I(A_SUB_REG(0, 0, 2));
+    V(2, VD_ELL + 4);
+    I(A_SUB_REG(1, 1, 2));
+    V(12, VD_ARC + 4);
+    for (unsigned i = 0; i < 2; i++) {
+        V(2, VD_ARC + 8 + 12 * i);
+        I(A_MUL(3, 2, 0));
+        V(2, VD_ARC + 12 + 12 * i);
+        I(A_MUL(4 + i, 2, 1));
+        I(A_ADD_REG(4 + i, 4 + i, 3));
+        V(2, VD_ARC + 16 + 12 * i);
+        I(A_ADD_REG(4 + i, 4 + i, 2));
+        I(A_EOR_REG(4 + i, 4 + i, 12));
+    }
+    RET();
+    /* Pixel r0, r1 if it is in the part.  Uses r2, r3, r12. */
+    L("el_point");
+    PUSH(0x4033u);
+    CALL("el_sums");
+    I(A_ORR_REG(3, 4, 5));
+    I(A_EOR_REG(3, 3, 12));
+    I(A_CMP_IMM(3, 0));
+    POP(0x4033u);
+    TO(0x5A000000u, "gp_point");                /* BPL */
+    RET();
     /* Square root of r0 -> r0.  Uses r1-r3. */
     L("el_root");
     I(A_MOV_IMM(1, 0));
@@ -1681,7 +1781,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         "pl_line", "pl_line", "pl_line", "pl_line", "pl_line", "pl_line", "pl_line",
         "pl_line", "pl_point", "pl_across", "pl_triangle", "pl_across", "pl_rectangle",
         "pl_across", "pl_parallel", "pl_across", "pl_flood", "pl_flood", "pl_circle",
-        "pl_circle", "pl_end", "pl_end", "pl_end", "pl_copy", "pl_ellipse", "pl_ellipse",
+        "pl_circle", "pl_arc", "pl_arc", "pl_arc", "pl_copy", "pl_ellipse", "pl_ellipse",
         "pl_end", "pl_end", "pl_end", "pl_end", "pl_end", "pl_end" };
     for (unsigned i = 0; i < 32; i++) B(plots[i]);
     L("pl_end");
@@ -1834,6 +1934,19 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     V(7, VD_YEIG);
     I(A_LSL_BY(0, 0, 6));
     I(A_LSL_BY(1, 1, 7));
+    CALL("pl_radius");
+    I(A_AND_IMM(1, 9, 1));
+    L("pl_ellipse_draw");
+    I(A_MOV_IMM(0, 0));                         /* all of it */
+    SV(0, VD_ARC);
+    L("pl_arc_draw");
+    I(A_STR(1, 4, 20));
+    CALL("el_draw");
+    B("pl_end");
+    /* A circle whose edge is r0, r1 OS units from its centre -> r0 = radius,
+     * and at r4 as el_draw needs it.  r6, r7 = eigen factors.  Uses r1-r3. */
+    L("pl_radius");
+    PUSH(0x4000u);
     I(A_MUL(2, 0, 0));
     I(A_MUL(3, 1, 1));
     I(A_ADD_REG(0, 2, 3));
@@ -1844,11 +1957,123 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(1, 4, 12));
     I(A_MOV_IMM(1, 0));
     I(A_STR(1, 4, 16));
-    I(A_AND_IMM(1, 9, 1));
-    L("pl_ellipse_draw");
-    I(A_STR(1, 4, 20));
-    CALL("el_draw");
-    B("pl_end");
+    POP(0x8000u);
+    /* 160, 168, 176: arc, segment, sector round P2, from P1 anticlockwise to
+     * the direction of P0.  In OS units from the centre, S = r2, r3 is P1 and
+     * E = r5, r8 is P0; both are halved until they are not large. */
+    L("pl_arc");
+    I(A_ADD_IMM(4, 11, VD_ELL));
+    V(6, VD_P2);
+    V(7, VD_P2 + 4);
+    I(A_STR(6, 4, 0));
+    I(A_STR(7, 4, 4));
+    I(A_SUB_REG(5, 0, 6));
+    I(A_SUB_REG(8, 1, 7));
+    I(A_SUB_REG(0, 2, 6));
+    I(A_SUB_REG(1, 3, 7));
+    V(6, VD_XEIG);
+    V(7, VD_YEIG);
+    I(A_LSL_BY(5, 5, 6));
+    I(A_LSL_BY(8, 8, 7));
+    I(A_LSL_BY(0, 0, 6));
+    I(A_LSL_BY(1, 1, 7));
+    PUSH(0x0003u);
+    CALL("pl_radius");
+    POP(0x000Cu);
+    static const uint8_t ends[2][2] = { { 2, 3 }, { 5, 8 } };
+    static const char *const again[2] = { "pl_arc_start", "pl_arc_end" };
+    static const char *const small[2] = { "pl_arc_start_small", "pl_arc_end_small" };
+    for (unsigned i = 0; i < 2; i++) {
+        unsigned x = ends[i][0], y = ends[i][1];
+        L(again[i]);
+        I(A_ADD_IMM(0, x, 0x2000));
+        I(A_ADD_IMM(1, y, 0x2000));
+        I(A_CMP_IMM(0, 0x4000));
+        I(COND_LO(A_CMP_IMM(1, 0x4000)));
+        BLO(small[i]);
+        I(A_ASR_IMM(x, x, 1));
+        I(A_ASR_IMM(y, y, 1));
+        B(again[i]);
+        L(small[i]);
+    }
+    I(A_CMP_IMM(9, 21));
+    BEQ("pl_segment");
+    /* Left of S: S.x * y - S.y * x, and right of E: E.y * x - E.x * y */
+    I(A_MUL(0, 2, 8));                          /* less than half a circle? */
+    I(A_MUL(1, 3, 5));
+    I(A_CMP_R(0, 1));
+    I(A_MOV_IMM(0, 0));
+    I(COND_LE(A_SUB_IMM(0, 0, 1)));
+    SV(0, VD_ARC + 4);
+    I(A_RSB_IMM(0, 3, 0));
+    I(A_MOV_REG(1, 2));
+    I(A_MOV_REG(2, 8));
+    I(A_RSB_IMM(3, 5, 0));
+    I(A_MOV_IMM(5, 0));
+    B("pl_arc_sums");
+    /* Right of the line D from S to E, once E is on the circle:
+     * D.y * (x - S.x) - D.x * (y - S.y).  D is in quarters of OS units, as S
+     * and E may be close. */
+    L("pl_segment");
+    PUSH(0x000Cu);
+    I(A_MUL(0, 2, 2));
+    I(A_MUL(1, 3, 3));
+    I(A_ADD_REG(0, 0, 1));
+    I(A_MOV_LSL(0, 0, 4));
+    CALL("el_root");
+    I(A_MOV_LSL(10, 0, 2));                     /* 16 * radius */
+    I(A_MUL(0, 5, 5));
+    I(A_MUL(1, 8, 8));
+    I(A_ADD_REG(0, 0, 1));
+    I(A_MOV_LSL(0, 0, 4));
+    CALL("el_root");
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_MOV_IMM(0, 1)));
+    PUSH(0x0001u);                              /* 4 * the length of E */
+    for (unsigned i = 0; i < 2; i++) {
+        unsigned r = ends[1][i];
+        I(A_MUL(0, r, 10));
+        I(A_CMP_IMM(0, 0));
+        I(COND_LT(A_RSB_IMM(0, 0, 0)));
+        I(A_LDR(1, 13, 0));
+        I(A_ADD_REG_LSR1(0, 0, 1));
+        CALL("cm_div");
+        I(A_CMP_IMM(r, 0));
+        I(COND_LT(A_RSB_IMM(0, 0, 0)));
+        I(A_MOV_REG(r, 0));
+    }
+    POP(0x000Du);
+    I(0xE0400000u | 8u << 16 | 3u | 2u << 7);   /* D.y = r8 - r3 * 4 */
+    I(0xE0600000u | 5u << 16 | 1u << 12 | 2u | 2u << 7);        /* -D.x */
+    I(A_MUL(5, 0, 2));
+    I(A_MUL(8, 1, 3));
+    I(A_ADD_REG(5, 5, 8));
+    I(A_RSB_IMM(5, 5, 0));
+    I(A_MOV_IMM(2, 0));
+    SV(2, VD_ARC + 4);
+    I(A_MOV_REG(2, 0));
+    I(A_MOV_REG(3, 1));
+    /* r0 * x + r1 * y + r5 and r2 * x + r3 * y + r5, in OS units -> VD_ARC, in
+     * pixels.  Those that touch the lines count. */
+    L("pl_arc_sums");
+    for (unsigned i = 0; i < 2; i++) {
+        unsigned a = 2 * i, b = 2 * i + 1;
+        I(A_LSL_BY(a, a, 6));
+        I(A_LSL_BY(b, b, 7));
+        SV(a, VD_ARC + 8 + 12 * i);
+        SV(b, VD_ARC + 12 + 12 * i);
+        I(A_CMP_IMM(a, 0));
+        I(COND_LT(A_RSB_IMM(a, a, 0)));
+        I(A_CMP_IMM(b, 0));
+        I(COND_LT(A_RSB_IMM(b, b, 0)));
+        I(A_ADD_REG(a, a, b));
+        I(A_ADD_REG_LSR1(a, 5, a));
+        SV(a, VD_ARC + 16 + 12 * i);
+    }
+    I(A_MOV_IMM(0, WALK_ARC));
+    SV(0, VD_ARC);
+    I(A_SUB_IMM(1, 9, 20));
+    B("pl_arc_draw");
     /* 192, 200: ellipse round P2, as wide as P1, its top as far to the side
      * and as high as P0 */
     L("pl_ellipse");
