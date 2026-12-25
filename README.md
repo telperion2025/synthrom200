@@ -30,6 +30,7 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
 - edits the command line (Backspace, Delete, cursor keys, Ctrl-U);
 - starts applications (`!App` directories), Obey files and aliases, and looks for
   programs along `Run$Path`;
+- loads and runs relocatable modules (`*RMLoad`, `*Modules`, `*Help <name>`, ...);
 - runs with interrupts on, so the clock ticks and Escape works while a program
   runs, and reads the date and time from the real-time clock;
 - runs kernel commands (`*Set`, `*Show`, `*Eval`, `*If`, `*Key`, `*Exec`,

@@ -63,7 +63,9 @@ Mandatory rules for work on the synthetic ROM (`rom/mksynthrom.c`, image
     register every new range in the fixed-range tables so the build checks
     it.
 18. **Module headers follow the RISC OS layout** (+4 init, +8 finalise,
-    +0C service, +18 command table); this ROM uses +0 as the chain link.
+    +0C service, +18 command table); this ROM uses +0 as the chain link in its
+    built-in headers. Loaded modules keep their start entry at +0; their list
+    is in records of its own (`rom/modules.h`).
 19. **When a table moves, update every pointer to it.**
 
 20. **Leave application space (&8000 to the `OS_GetEnv` limit) to

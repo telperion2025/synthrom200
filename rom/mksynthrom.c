@@ -139,6 +139,7 @@ enum {
     OS_GenerateError = 0x2B, OS_ReadEscapeState = 0x2C,
     OS_EvaluateExpression = 0x2D, OS_SubstituteArgs = 0x43,
     OS_ServiceCall = 0x30, OS_ReadVduVariables = 0x31, OS_UpCall = 0x33,
+    OS_SWINumberToString = 0x38, OS_SWINumberFromString = 0x39,
     OS_CallAfter = 0x3B, OS_CallEvery = 0x3C, OS_RemoveTickerEvent = 0x3D,
     OS_ChangeEnvironment = 0x40, OS_ReadMonotonicTime = 0x42,
     OS_WriteN = 0x46, OS_AddToVector = 0x47, OS_ReadSysInfo = 0x58,
@@ -161,11 +162,13 @@ enum {
  * r2_logical_of() for the physical pages behind it. */
 #define RMA_BASE      0x01800000u     /* module headers and variables, 32K */
 #define RMA_SIZE      0x00008000u
-#define HEAP_BASE     0x01840000u     /* relocatable module area heap, 64K */
-#define HEAP_SIZE     0x00010000u
+#define HEAP_BASE     0x01840000u     /* relocatable module area heap */
+/* Its size depends on the page size: 128K up to 1 MB of RAM, 256K with 2 MB,
+ * 512K with 4 MB or more.  MEMORY_LIMIT is the run-time counterpart. */
+#define HEAP_SIZE(code) (0x10000u << (code))
 #define SCREEN_LOGICAL (0x02000000u - VIDEO_SIZE)
-#define SYSTEM_RAM    (0x8000u + VIDEO_SIZE + RMA_SIZE + HEAP_SIZE)
-                                      /* the rest is 0-APP_BASE + programs */
+#define SYSTEM_RAM    (0x8000u + VIDEO_SIZE + RMA_SIZE)
+                    /* and the heap; the rest is 0-APP_BASE + programs */
 #define ROM_WORDS     0x400u   /* 4KB dummy ROM image */
 
 #include "asm.h"
@@ -494,8 +497,8 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
 #define R2_MODULE4_CMD3_NAME_OFF 0x709C0u
 #define R2_MISSING_NAME_OFF 0x70A20u
 #define R2_UNKNOWN_CMD_OFF  0x70A40u
-#define R2_SWI_TABLE_OFF    0x71600u       /* {swi, fs reason or 0xFF, handler} */
-#define R2_SWI_TABLE_ENTRIES 32
+#define R2_SWI_TABLE_OFF    0x78800u       /* {swi, fs reason or 0xFF, handler} */
+#define R2_SWI_TABLE_ENTRIES 34
 #define R2_ERR_RENAME_OFF   0x71340u       /* "Bad rename" */
 #define R2_ERRBLK           0x7B00u        /* RAM: error block given to programs */
 #define R2_EXPAND           0x7104u        /* RAM: command after <Name> expansion */
@@ -1147,21 +1150,26 @@ static void emit_adfs_names(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
 }
 
 /* The logical address of a physical RAM page.  From the bottom of RAM:
- *   32K unused, kernel workspace and the first 192K of application space,
- *   screen memory, module area, heap, the rest of application space.
- * Application space is contiguous from &8000 to RAM size - SYSTEM_RAM. */
-static uint32_t r2_logical_of(uint32_t phys)
+ *   32K unused, kernel workspace and the start of application space (with
+ *   8K pages, the end of the heap after it), screen memory, module area,
+ *   heap, the rest of application space.
+ * So all of the heap is there on a machine with 512K, too.  Application space
+ * is contiguous from &8000 to RAM size - SYSTEM_RAM - heap size. */
+static uint32_t r2_logical_of(int code, uint32_t phys)
 {
     uint32_t rma = R2_SCREEN_OFF + VIDEO_SIZE, heap = rma + RMA_SIZE;
-    if (phys < R2_SCREEN_OFF)
+    uint32_t size = HEAP_SIZE(code), low = code == 1 ? 0x10000u : 0;
+    if (phys < R2_SCREEN_OFF - low)
         return phys - 0x8000u;
+    if (phys < R2_SCREEN_OFF)
+        return phys - R2_SCREEN_OFF + HEAP_BASE + size;
     if (phys < rma)
         return phys - R2_SCREEN_OFF + SCREEN_LOGICAL;
     if (phys < heap)
         return phys - rma + RMA_BASE;
-    if (phys < heap + HEAP_SIZE)
+    if (phys < heap + size - low)
         return phys - heap + HEAP_BASE;
-    return phys - SYSTEM_RAM;
+    return phys - SYSTEM_RAM - size;
 }
 static uint32_t A_ADDHI_IMM(int rd, int rn, uint32_t imm)
 { return 0x82800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | A_IMM12(imm); }
@@ -1275,6 +1283,7 @@ static void check_layout(void)
         { "SWI errors",      OC_ERRORS, E_COUNT * 36u },
         { "default handler", OC_DEFAULT, 4u },
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
+        { "SWI names",       MD_NAMES, 0x800u },
         { "file types",      CM_TYPES, 0x100u },
         { "months, weekdays", CM_MONTHS, 0x4Cu },
         { "operators",       EV_OPS, sizeof ev_ops },
@@ -1684,7 +1693,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         uint32_t skip = 8u >> code, maxp = (code == 3) ? 256u : 128u;
         for (uint32_t p = 0; p < 256; p++) {
             *c++ = (p + skip < maxp) ? r2_cam_word_ps(code,
-                r2_logical_of((p + skip) << (12 + code)) >> (12 + code), p + skip) : 0xffffffffu;
+                r2_logical_of(code, (p + skip) << (12 + code)) >> (12 + code), p + skip) : 0xffffffffu;
             pc += 4;
         }
     }
@@ -2936,11 +2945,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 15);        pc += 4;
     *c++ = A_STR(1, 2, 0xCC);       pc += 4;   /* FS operation entries */
 
-    /* Initialise a single free heap block at HEAP_BASE. */
+    /* Initialise a single free heap block at HEAP_BASE: RAM size / 8, at
+     * least 128K and at most 512K. */
+    *c++ = A_MOV_IMM(1, 0x20);      pc += 4;
+    *c++ = A_LDR(3, 1, 0);          pc += 4;
+    *c++ = A_CMP_IMM(3, 0x100000);  pc += 4;
+    *c++ = COND_LO(A_MOV_IMM(3, 0x100000)); pc += 4;
+    *c++ = A_CMP_IMM(3, 0x400000);  pc += 4;
+    *c++ = COND_HI(A_MOV_IMM(3, 0x400000)); pc += 4;
+    *c++ = A_LSR_IMM(3, 3, 3);      pc += 4;
+    *c++ = A_SUB_IMM(3, 3, 12);     pc += 4;
     *c++ = A_MOV_IMM(1, HEAP_BASE); pc += 4;
-    *c++ = A_MOV_IMM(3, 0xFF);      pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
-    *c++ = A_SUB_IMM(3, 3, 12);     pc += 4;   /* 0xFFF4 */
     *c++ = A_STR(3, 1, 0);          pc += 4;   /* block size */
     *c++ = A_MOV_IMM(3, 0);         pc += 4;
     *c++ = A_STR(3, 1, 4);          pc += 4;   /* free */
@@ -3209,6 +3224,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * the dispatcher's own state lives in r10/r11 plus a stack frame. */
     *c++ = A_STMDB(13, 0x5C00u);    pc += 4;   /* caller r10,r11,r12,lr */
     *c++ = A_MOV_REG(10, 1);        pc += 4;   /* service number */
+    /* The loaded modules first.  The four built-in ones after them only serve
+     * the checks made while booting: they claim what others may want. */
+    oc_to(&ra, 0xEB000000u, "md_services", rom, &c, &pc);
+    *c++ = A_CMP_IMM(1, 0);         pc += 4;
+    ra_branch(&ra, "i_svc_loaded", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(11, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(11, 11, IQ_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDR(11, 11, IQ_ON);    pc += 4;
+    *c++ = A_CMP_IMM(11, 0);        pc += 4;
+    ra_branch(&ra, "i_svc_booted", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(11, 0x56);     pc += 4;
     *c++ = A_MOV_LSL(11, 11, 4);    pc += 4;
     *c++ = A_ADD_IMM(11, 11, 4);    pc += 4;   /* 0x564 */
@@ -3245,8 +3270,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * from the exception.  Call the direct dispatcher, then exit via done_pc. */
     uint32_t servicecall_swi_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_BL(pc, servicecall_pc); pc += 4;
-    int i_svc_swi_done = (int)(c - rom); *c++ = A_B(pc, 0); pc += 4;  /* patched -> done_pc */
+    oc_to(&ra, 0xEA000000u, "x_done", rom, &c, &pc);
     ra_patch_val(&ra, "i_svc_done", svc_done);
+    ra_patch_val(&ra, "i_svc_loaded", svc_done);
+    ra_patch_val(&ra, "i_svc_booted", svc_done);
     ra_patch_val(&ra, "i_svc_next", svc_next);
     ra_patch_val(&ra, "i_svc_claimed", svc_claimed);
 
@@ -3508,7 +3535,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     oc_to(&ra, 0x0A000000u, "iq_enteros", rom, &c, &pc);
     /* Handle OS_UpCall (SWI &33, slot 16). */
     *c++ = A_CMP_IMM(12, OS_UpCall); pc += 4;
-    int i_swi_upcall = (int)(c - rom); *c++ = A_BEQ(pc, 0); pc += 4;
+    oc_to(&ra, 0x0A000000u, "oc_ret", rom, &c, &pc);   /* nobody claims it */
     *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, R2_SWI_TABLE_OFF & 0xFF0000u); pc += 4;
@@ -3548,7 +3575,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(1, 1, R2_ERR_SWI_OFF & 0xFFu);     pc += 4;
     *c++ = A_BL(pc, raise_err_pc);   pc += 4;
     ra_branch(&ra, "i_swi_unknown_done", 0xEA000000u, rom, &c, &pc);
-    ra_patch_val(&ra, "i_swi_none", swi_unknown_pc);
+    ra_patch_sym(&ra, "i_swi_none", "md_swi");
+    ra_label(&ra, "swi_unknown", swi_unknown_pc);
     ra_patch_val(&ra, "i_swi_found", swi_found_pc);
     ra_patch_val(&ra, "i_swi_direct", swi_direct_pc);
 
@@ -5560,9 +5588,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_run_big0", 0x8A000000u, rom, &c, &pc);   /* BHI */
     *c++ = A_ADD_IMM(12, 6, 255);   pc += 4;
     *c++ = A_LSR_IMM(12, 12, 8);    pc += 4;   /* r12 = sectors */
-    *c++ = A_MOV_IMM(2, 0x20);      pc += 4;
-    *c++ = A_LDR(2, 2, 0);          pc += 4;   /* RAM size */
-    *c++ = A_SUB_IMM(2, 2, SYSTEM_RAM); pc += 4;   /* r2 = memory limit */
+    oc_to(&ra, 0xEB000000u, "md_limit", rom, &c, &pc);   /* r2 = memory limit */
     *c++ = A_CMP_IMM(7, APP_BASE);  pc += 4;
     ra_branch(&ra, "i_run_big1", 0x3A000000u, rom, &c, &pc);
     *c++ = A_CMP_R(7, 2);           pc += 4;
@@ -5639,7 +5665,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(3, 2, 0);          pc += 4;   /* unknown-command marker */
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
     ra_branch(&ra, "i_cli_not_done", 0xEA000000u, rom, &c, &pc);
-    ra_patch_val(&ra, "i_cli_no_module", cli_run_pc);
+    ra_patch_sym(&ra, "i_cli_no_module", "md_cli");
+    ra_label(&ra, "cli_run", cli_run_pc);
     ra_patch_val(&ra, "i_run_bare", cli_not_found_pc);
     ra_patch_val(&ra, "i_cli_no_table", cli_next_module_pc);
     ra_patch_val(&ra, "i_cli_no_cmd", cli_next_module_pc);
@@ -5931,75 +5958,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0);          pc += 4;
     *c++ = A_MOV_IMM(2, 0);          pc += 4;
     ra_branch(&ra, "i_fsc_rn_none_done", 0xEA000000u, rom, &c, &pc);
-
-    /* OS_Module: reason 6 claims a block, reason 7 frees it.  The heap is a
-     * singly-linked list of blocks with {size, used, next} headers. */
-    uint32_t module_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(0, 6);          pc += 4;
-    ra_branch(&ra, "i_mod_claim", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(0, 7);          pc += 4;
-    ra_branch(&ra, "i_mod_free", 0x0A000000u, rom, &c, &pc);
-    ra_branch(&ra, "i_mod_done", 0xEA000000u, rom, &c, &pc);
-    uint32_t module_claim_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_ADD_IMM(3, 3, 3);       pc += 4;
-    *c++ = A_LSR_IMM(3, 3, 2);       pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 2);       pc += 4;   /* round up to 4 */
-    *c++ = A_CMP_IMM(3, 0);          pc += 4;
-    ra_branch(&ra, "i_mod_fail0", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(4, HEAP_BASE); pc += 4;
-    uint32_t mod_loop = pc;
-    *c++ = A_LDR(5, 4, 0);           pc += 4;   /* size */
-    *c++ = A_CMP_R(5, 3);            pc += 4;
-    ra_branch(&ra, "i_mod_small", 0xBA000000u, rom, &c, &pc);
-    *c++ = A_LDR(6, 4, 4);           pc += 4;   /* used */
-    *c++ = A_CMP_IMM(6, 0);          pc += 4;
-    ra_branch(&ra, "i_mod_used", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_SUB_REG(7, 5, 3);       pc += 4;   /* remainder */
-    *c++ = A_CMP_IMM(7, 28);         pc += 4;
-    ra_branch(&ra, "i_mod_whole", 0xBA000000u, rom, &c, &pc);
-    *c++ = A_STR(3, 4, 0);           pc += 4;   /* allocated size */
-    *c++ = A_MOV_IMM(6, 1);          pc += 4;
-    *c++ = A_STR(6, 4, 4);           pc += 4;
-    *c++ = A_ADD_IMM(8, 4, 12);      pc += 4;
-    *c++ = A_ADD_REG(8, 8, 3);       pc += 4;   /* new block */
-    *c++ = A_SUB_IMM(7, 7, 12);      pc += 4;
-    *c++ = A_STR(7, 8, 0);           pc += 4;
-    *c++ = A_MOV_IMM(6, 0);          pc += 4;
-    *c++ = A_STR(6, 8, 4);           pc += 4;
-    *c++ = A_LDR(6, 4, 8);           pc += 4;
-    *c++ = A_STR(6, 8, 8);           pc += 4;
-    *c++ = A_STR(8, 4, 8);           pc += 4;
-    ra_branch(&ra, "i_mod_alloc", 0xEA000000u, rom, &c, &pc);
-    uint32_t mod_whole_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(6, 1);          pc += 4;
-    *c++ = A_STR(6, 4, 4);           pc += 4;
-    uint32_t mod_alloc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_ADD_IMM(2, 4, 12);      pc += 4;   /* payload */
-    *c++ = A_MOV_IMM(6, 0x39C);      pc += 4;
-    *c++ = A_LDR(7, 6, 0);           pc += 4;
-    *c++ = A_ADD_IMM(7, 7, 1);       pc += 4;
-    *c++ = A_STR(7, 6, 0);           pc += 4;   /* claim count */
-    ra_branch(&ra, "i_mod_ok", 0xEA000000u, rom, &c, &pc);
-    uint32_t mod_next_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDR(4, 4, 8);           pc += 4;
-    *c++ = A_CMP_IMM(4, 0);          pc += 4;
-    ra_branch(&ra, "i_mod_end", 0x1A000000u, rom, &c, &pc);
-    uint32_t mod_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(2, 0);          pc += 4;
-    oc_to(&ra, 0xEA000000u, "oc_no_rma", rom, &c, &pc);
-    uint32_t mod_free_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_SUB_IMM(4, 2, 12);      pc += 4;
-    *c++ = A_MOV_IMM(6, 0);          pc += 4;
-    *c++ = A_STR(6, 4, 4);           pc += 4;   /* mark free */
-    oc_to(&ra, 0xEA000000u, "st_join", rom, &c, &pc);
-    ra_patch_val(&ra, "i_mod_claim", module_claim_pc);
-    ra_patch_val(&ra, "i_mod_free", mod_free_pc);
-    ra_patch_val(&ra, "i_mod_fail0", mod_fail_pc);
-    ra_patch_val(&ra, "i_mod_small", mod_next_pc);
-    ra_patch_val(&ra, "i_mod_used", mod_next_pc);
-    ra_patch_val(&ra, "i_mod_whole", mod_whole_pc);
-    ra_patch_val(&ra, "i_mod_alloc", mod_alloc_pc);
-    ra_patch_val(&ra, "i_mod_end", mod_loop);
 
     /* OS_ReadMonotonicTime: return the IRQ-maintained tick count. */
     uint32_t tick_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -9419,14 +9377,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(13, 13, 16);   pc += 4;
     oc_to(&ra, 0xEA000000u, "iq_swi_end", rom, &c, &pc);
     /* Error.  The kernel's own SVC-mode calls get r0 from the handler and V
-     * set.  USR-mode callers get r0 -> a RISC OS error block (number, then
+     * set.  Programs and modules get r0 -> a RISC OS error block (number, then
      * text).  A program that did not use the X form is stopped, as the
      * default RISC OS error handler does; the prompt prints the text. */
     ra_label(&ra, "swi_ret_err_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_sym(&ra, "swi_ret_err", "swi_ret_err_pc");
     *c++ = A_ORR_IMM(14, 14, 0x10000000u); pc += 4;
     *c++ = A_TST_IMM(14, 3);        pc += 4;
-    ra_branch(&ra, "swi_ret_svc", 0x1A000000u, rom, &c, &pc);
+    *c++ = COND_NE(A_BIC_IMM(11, 14, 0xFC000003u)); pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(11, 0)); pc += 4;
+    *c++ = A_CMP_IMM(11, ROM_BASE_ADDR); pc += 4;
+    ra_branch(&ra, "swi_ret_svc", 0x2A000000u, rom, &c, &pc);
     ra_patch_sym(&ra, "swi_ret_svc", "swi_ret");
     *c++ = A_STMDB(13, 0x000Eu);    pc += 4;   /* r1-r3 */
     *c++ = A_MOV_IMM(1, 0x1A00);    pc += 4;
@@ -9453,7 +9414,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_CMP_IMM(3, 0);         pc += 4;
     *c++ = A_LDMIA(13, 0x000Eu);    pc += 4;
     ra_branch(&ra, "swi_ret_noprog", 0x0A000000u, rom, &c, &pc);
-    ra_patch_sym(&ra, "swi_ret_noprog", "swi_ret");
+    ra_patch_sym(&ra, "swi_ret_noprog", "swi_ret_noprog_pc");
     *c++ = A_TST_IMM(12, OS_X);     pc += 4;
     ra_branch(&ra, "swi_ret_x", 0x1A000000u, rom, &c, &pc);
     ra_patch_sym(&ra, "swi_ret_x", "swi_ret");
@@ -9461,6 +9422,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     oc_to(&ra, 0xEB000000u, "oc_error_handler", rom, &c, &pc);
     ra_branch(&ra, "swi_ret_stop", 0xEA000000u, rom, &c, &pc);
     ra_patch_sym(&ra, "swi_ret_stop", "sup_prog_err");
+    /* No program: it was the prompt, or a module that does not handle it. */
+    ra_label(&ra, "swi_ret_noprog_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_TST_IMM(12, OS_X);     pc += 4;
+    *c++ = COND_EQ(A_BIC_IMM(11, 14, 0xFC000003u)); pc += 4;
+    *c++ = COND_EQ(A_CMP_IMM(11, ROM_BASE_ADDR)); pc += 4;
+    oc_to(&ra, 0x3A000000u, "sup_prog_err", rom, &c, &pc);
+    ra_branch(&ra, "swi_ret_nostop", 0xEA000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "swi_ret_nostop", "swi_ret");
     rom[i_osb_exit] = A_B(ROM_BASE_ADDR + (uint32_t)i_osb_exit * 4, done_pc);
     ra_patch_val(&ra, "i_osw_exit", done_pc);
     ra_patch_val(&ra, "i_rv_exit", done_pc);
@@ -9666,8 +9635,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[i_fileinfo_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_fileinfo_done * 4, done_pc);
     ra_patch_val(&ra, "i_swi_fs", fs_dispatch_pc);
     ra_patch_val(&ra, "i_swi_unknown_done", done_pc);
-    ra_patch_val(&ra, "i_mod_done", done_pc);
-    ra_patch_val(&ra, "i_mod_ok", done_pc);
     ra_patch_val(&ra, "i_tick_done", done_pc);
     ra_patch_val(&ra, "i_generr_done", done_pc);
     ra_patch_val(&ra, "i_bput_done", done_pc);
@@ -9705,11 +9672,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_commands(&ra, rom, &c, &pc);
     emit_oscommands(&ra, rom, &c, &pc);
     emit_start(&ra, rom, &c, &pc);
+    emit_modules(&ra, rom, &c, &pc);
     emit_gstrans(&ra, rom, &c, &pc);
     emit_clock(&ra, rom, &c, &pc);
     emit_input(&ra, rom, &c, &pc);
     oc_error_table(rom);
     cm_tables(rom);
+    md_name_table(rom);
 
     /* The self-test's IRQ handler: counts, acknowledges timer 0 and leaves
      * IRQ A masked.  Stage 5 calls it as a subroutine; the real one is iq_irq
@@ -9917,7 +9886,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     check_rom_handler("fileinfo", fileinfo_pc);
     check_rom_handler("find", find_pc);
     check_rom_handler("fsc", fsc_pc);
-    check_rom_handler("module", module_pc);
     check_rom_handler("tick", tick_pc);
     check_rom_handler("readnum", readnum_pc);
     check_rom_handler("cli_desktop", cli_desktop_pc);
@@ -9956,7 +9924,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
             { OS_Control,          0xFF, ra_sym_get(&ra, "oc_control") },
             { OS_GetEnv,           0xFF, getenv_pc },
             { OS_Exit,             0xFF, exit_pc },
-            { OS_Module,           0xFF, module_pc },
+            { OS_Module,           0xFF, ra_sym_get(&ra, "md_swi_module") },
+            { OS_SWINumberToString,   0xFF, ra_sym_get(&ra, "md_swi_name") },
+            { OS_SWINumberFromString, 0xFF, ra_sym_get(&ra, "md_swi_number") },
             { OS_ReadUnsigned,     0xFF, readnum_pc },
             { OS_GenerateEvent,    0xFF, ra_sym_get(&ra, "iq_generate") },
             { OS_ReadVarVal,         0xFF, ra_sym_get(&ra, "oc_readvar") },

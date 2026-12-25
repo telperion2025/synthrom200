@@ -49,7 +49,7 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_NVARS   32
 #define OC_VARSIZE 0x140u       /* +0 type + 1, +4 length, +8 see clock.h, +16 name, +64 value */
 #define OC_ERRORS  0x75000u     /* ROM offset: {number, text[32]} */
-#define OC_DEFAULT 0x755F0u     /* ROM offset: default handler, MOV pc, r14 */
+#define OC_DEFAULT 0x759F0u     /* ROM offset: default handler, MOV pc, r14 */
 
 #define OC_ERROR_LIST(X) \
     X(E_CHANNEL,   0x0DE, "Bad file handle") \
@@ -87,7 +87,16 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_DIVZERO,   0x012, "Division by zero") \
     X(E_RMA,       0x101, "No room in module area") \
     X(E_CLOCK,     0x1A5, "Bad date or time") \
-    X(E_DEPTH,     0x1A6, "Too many aliases")
+    X(E_DEPTH,     0x1A6, "Too many aliases") \
+    X(E_NOMODULE,  0x102, "Module not found") \
+    X(E_BADMODULE, 0x104, "Not a relocatable module") \
+    X(E_TOOOLD,    0x105, "Module is missing or too old") \
+    X(E_NOINSTANCE, 0x103, "Module instance not found") \
+    X(E_INSTANCE,  0x106, "Module instance already exists") \
+    X(E_NOMORE,    0x107, "No more modules") \
+    X(E_NOBLOCK,   0x108, "Not a module area block") \
+    X(E_PARAMETERS, 0x0DC, "Wrong number of parameters") \
+    X(E_NOSWI,     0x1E7, "Unknown SWI name")
 #define X(id, num, text) id,
 enum oc_error { OC_ERROR_LIST(X) E_COUNT };
 #undef X
@@ -141,6 +150,7 @@ static void oc_error_table(uint32_t *rom)
 #define IF_HS 0x2A000000u
 #define IF_LO 0x3A000000u
 #define IF_HI 0x8A000000u
+#define IF_LS 0x9A000000u
 /* Fail from any depth, once oc_frame has been called. */
 #define ABORT_IF(cond, err) do { I(A_MOV_IMM(12, err)); TO(cond, "oc_abort"); } while (0)
 #define ABORT(err) ABORT_IF(0xEA000000u, err)
@@ -168,6 +178,7 @@ static void oc_error_table(uint32_t *rom)
 #define OW_OBEY    0x028u       /* files being obeyed: see start.h */
 #define OW_DEPTH   0x02Cu       /* aliases of aliases */
 #define OW_EXPLICIT 0x030u      /* it was *Run */
+#define OW_MODULES 0x034u       /* loaded modules: see modules.h */
 #define OW_NAME    0x040u       /* name of a variable, 64 bytes */
 #define OW_TIMEBUF 0x080u
 #define OW_DISC    0x0F0u       /* name of the disc */
@@ -182,6 +193,19 @@ static void oc_error_table(uint32_t *rom)
 #define OW(rd, off) do { I(A_MOV_IMM(rd, RMA_BASE)); \
         I(A_ADD_IMM(rd, rd, OW_BASE - RMA_BASE)); \
         if ((off) != 0) I(A_ADD_IMM(rd, rd, off)); } while (0)
+
+/* rd = the end of application space; rs is used. */
+#define MEMORY_LIMIT(rd, rs) do { \
+        I(A_MOV_IMM(rd, 0x20)); \
+        I(A_LDR(rd, rd, 0)); \
+        I(A_MOV_REG(rs, rd)); \
+        I(A_CMP_IMM(rs, 0x100000)); \
+        I(COND_LO(A_MOV_IMM(rs, 0x100000))); \
+        I(A_CMP_IMM(rs, 0x400000)); \
+        I(COND_HI(A_MOV_IMM(rs, 0x400000))); \
+        I(A_LSR_IMM(rs, rs, 3));                /* module area heap */ \
+        I(A_SUB_REG(rd, rd, rs)); \
+        I(A_SUB_IMM(rd, rd, SYSTEM_RAM)); } while (0)
 
 #include "irq.h"
 
@@ -2274,10 +2298,6 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     TEQP(USR_ON);
     I(A_MOV_REG(15, 4));
 
-    /* OS_Module could not claim memory. */
-    L("oc_no_rma");
-    FAIL(E_RMA);
-
     *cp = c;
     *pcp = pc;
 }
@@ -2285,6 +2305,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 #include "commands.h"
 #include "oscommands.h"
 #include "start.h"
+#include "modules.h"
 #include "gstrans.h"
 #include "clock.h"
 #include "input.h"
