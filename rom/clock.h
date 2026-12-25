@@ -7,7 +7,11 @@
  *
  * The clock chip is read once, when the prompt starts.  From then on the time
  * is the word at CK_BASE plus the ticks of timer 0.  The chip counts years
- * modulo 4 only; the year itself is in the CMOS RAM.
+ * modulo 4 only; the year itself is in the CMOS RAM, and is put forward when
+ * the chip has gone on to the next one.  Setting the time writes both.
+ *
+ * Sys$Date, Sys$Time and Sys$Year are variables whose value is the clock: an
+ * entry with 1, 2 or 3 at +8 is filled in when it is looked up.
  */
 #ifndef ROM_CLOCK_H
 #define ROM_CLOCK_H
@@ -126,6 +130,41 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(3, 0));
     POP(0x8000u);
 
+    /* Writes the r3 bytes from r4 on to chip address r5.  Uses r0-r4. */
+    L("ck_program");
+    PUSH(0x4000u);
+    CALL("ck_start");
+    I(A_MOV_IMM(1, CK_CHIP));
+    CALL("ck_send");
+    BNE("ck_program_end");
+    I(A_MOV_REG(1, 5));
+    CALL("ck_send");
+    BNE("ck_program_end");
+    L("ck_program_byte");
+    I(A_LDRB_POST(1, 4, 1));
+    CALL("ck_send");
+    BNE("ck_program_end");
+    I(A_SUBS_IMM(3, 3, 1));
+    BNE("ck_program_byte");
+    L("ck_program_end");
+    CALL("ck_stop");
+    POP(0x8000u);
+    /* Writes year r9 to the CMOS RAM.  Uses r0-r5. */
+    L("ck_program_year");
+    PUSH(0x4200u);
+    I(A_MOV_REG(0, 9));
+    I(A_MOV_IMM(1, 100));
+    PUSH(0x1000u);
+    CALL("cm_div");
+    POP(0x1000u);
+    OW(4, OW_TIMEBUF + 0x20);
+    I(A_STRB(1, 4, 0));
+    I(A_STRB(0, 4, 1));
+    I(A_MOV_IMM(3, 2));
+    I(A_MOV_IMM(5, CK_YEAR));
+    CALL("ck_program");
+    POP(0x8200u);
+
     /* Sets the time from the chip.  Leaves it alone if there is none or what
      * it says cannot be true.  Keeps all registers. */
     L("ck_read");
@@ -162,8 +201,9 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
             BEQ("ck_read_end");
         }
     }
-    /* The year: that of the CMOS RAM or up to 3 later.  If the RAM holds
-     * none, 2024 to 2027. */
+    /* The year: that of the CMOS RAM, or the next if that is what the chip
+     * says.  If the RAM holds none, 2024 to 2027.  (Some emulators' chips
+     * always say 0, so nothing else can be made of the two bits.) */
     I(A_LDRB(0, 11, 6));
     I(A_LDRB(1, 11, 7));
     I(A_MOV_IMM(9, 0x7E0));
@@ -180,11 +220,30 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(1, 0x760));
     I(A_ADD_IMM(1, 1, 13));                     /* 1901 or later */
     I(A_CMP_R(0, 1));
-    I(COND_CS(A_MOV_REG(9, 0)));
+    BLO("ck_year");
+    I(A_MOV_REG(9, 0));
+    I(A_SUB_REG(0, 10, 9));
+    I(A_AND_IMM(0, 0, 3));
+    I(A_CMP_IMM(0, 1));
+    BNE("ck_year_known");
+    I(A_ADD_IMM(9, 9, 1));
+    CALL("ck_program_year");
+    B("ck_year_known");
     L("ck_year");
     I(A_SUB_REG(0, 10, 9));
     I(A_AND_IMM(0, 0, 3));
     I(A_ADD_REG(9, 9, 0));
+    L("ck_year_known");
+    CALL("ck_compute");
+    L("ck_read_end");
+    I(A_MOV_IMM(0, 0xFF));                      /* both lines high */
+    I(A_STRB(0, 12, 0));
+    POP(0x5FFFu);
+    RET();
+
+    /* Sets the time to that of year r9 and the bytes at r11: 1/100 s, s, min,
+     * h, date, month.  Uses r0-r3, r8. */
+    L("ck_compute");
     /* Days since 1900 -> r8. */
     I(A_SUB_IMM(1, 9, 0x760));
     I(A_SUB_IMM(1, 1, 12));                     /* years since 1900 */
@@ -234,11 +293,267 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, CK_BASE));
     I(A_STR(2, 0, 0));
     I(A_STRB(1, 0, 4));
-    L("ck_read_end");
-    I(A_MOV_IMM(0, 0xFF));                      /* both lines high */
+    RET();
+    /* The other way: the time now -> r9 and r11 -> the bytes, and the weekday
+     * (Sunday = 0) at +6.  Uses r0-r7, r10, r12. */
+    L("ck_parts");
+    PUSH(0x4000u);
+    CALL("ck_now");
+    OW(9, OW_TIMEBUF + 0x10);
+    I(A_STRB(3, 9, N_LOAD));
+    I(A_STR(2, 9, N_EXEC));
+    CALL("cm_split");
+    OW(11, OW_TIMEBUF);
+    PUSH(0x0040u);
+    I(A_ADD_IMM(0, 7, 1));
+    I(A_MOV_IMM(1, 7));
+    CALL("cm_div");
+    I(A_STRB(1, 11, 6));
+    CALL("cm_ymd");
+    I(A_MOV_REG(9, 4));
+    I(A_ADD_IMM(7, 7, 1));
+    I(A_STRB(7, 11, 4));
+    I(A_ADD_IMM(3, 3, 1));
+    I(A_STRB(3, 11, 5));
+    POP(0x0001u);
+    static const uint8_t part[] = { 100, 60, 60 };
+    for (unsigned i = 0; i < 3; i++) {
+        I(A_MOV_IMM(1, part[i]));
+        CALL("cm_div");
+        I(A_STRB(1, 11, i));
+    }
+    I(A_STRB(0, 11, 3));
+    POP(0x8000u);
+    /* Writes the time to the chip.  Uses r0-r12. */
+    L("ck_write");
+    PUSH(0x4000u);
+    CALL("ck_parts");
+    for (unsigned i = 0; i < 6; i++) {
+        I(A_LDRB(0, 11, i));
+        I(A_MOV_IMM(1, 10));
+        CALL("cm_div");
+        I(A_ORR_REG_LSL(0, 1, 0, 4));
+        if (i == 4) I(A_ORR_REG_LSL(0, 0, 9, 6));   /* STRB drops the rest */
+        if (i == 5) {
+            I(A_LDRB(1, 11, 6));
+            I(A_ORR_REG_LSL(0, 0, 1, 5));
+        }
+        I(A_STRB(0, 11, i));
+    }
+    I(A_MOV_IMM(12, R2_IOC_BASE));
+    I(A_MOV_REG(4, 11));
+    I(A_MOV_IMM(3, 6));
+    I(A_MOV_IMM(5, 1));
+    CALL("ck_program");
+    CALL("ck_program_year");
+    I(A_MOV_IMM(0, 0xFF));
     I(A_STRB(0, 12, 0));
+    POP(0x8000u);
+
+    /* Number at r8 -> r0, r8 past it; r1 = how many digits.  Skips spaces.
+     * Uses r2. */
+    L("ck_digits");
+    I(A_LDRB(2, 8, 0));
+    I(A_CMP_IMM(2, ' '));
+    I(COND_EQ(A_ADD_IMM(8, 8, 1)));
+    BEQ("ck_digits");
+    I(A_MOV_IMM(0, 0));
+    I(A_MOV_IMM(1, 0));
+    L("ck_digit");
+    I(A_LDRB(2, 8, 0));
+    I(A_SUB_IMM(2, 2, '0'));
+    I(A_CMP_IMM(2, 10));
+    I(COND_CS(A_MOV_REG(15, 14)));
+    I(A_CMP_IMM(1, 4));
+    I(COND_CS(A_MOV_REG(15, 14)));
+    I(A_ADD_REG_LSL(0, 0, 0, 2));
+    I(A_ADD_REG_LSL(0, 2, 0, 1));               /* * 10 + digit */
+    I(A_ADD_IMM(1, 1, 1));
+    I(A_ADD_IMM(8, 8, 1));
+    B("ck_digit");
+    /* Text at r8 to the bytes at r11 and r9: "Fri,25 Dec 2026", the weekday
+     * and the year may be left out; "12:34:56", the seconds may be left out;
+     * or a year.  Z clear if it cannot be right.  Uses r0-r3. */
+    L("ck_text_date");
+    PUSH(0x4000u);
+    I(A_LDRB(0, 8, 0));
+    I(A_CMP_IMM(0, 'A'));
+    BLO("ck_text_day");
+    L("ck_text_comma");
+    I(A_LDRB_POST(0, 8, 1));
+    I(A_CMP_IMM(0, ' '));
+    BLO("ck_text_bad");
+    I(A_CMP_IMM(0, ','));
+    BNE("ck_text_comma");
+    L("ck_text_day");
+    CALL("ck_digits");
+    I(A_CMP_IMM(1, 0));
+    BEQ("ck_text_bad");
+    I(A_CMP_IMM(0, 32));
+    BHS("ck_text_bad");
+    I(A_STRB(0, 11, 4));
+    I(A_LDRB_POST(0, 8, 1));
+    I(A_CMP_IMM(0, ' '));
+    BNE("ck_text_bad");
+    ROMADDR(3, CM_MONTHS);
+    I(A_MOV_IMM(2, 1));
+    L("ck_text_month");
+    for (unsigned i = 0; i < 3; i++) {
+        if (i == 0) {
+            I(A_LDRB(0, 8, i));
+            I(A_LDRB(1, 3, i + 1));
+        } else {
+            I(COND_EQ(A_LDRB(0, 8, i)));
+            I(COND_EQ(A_LDRB(1, 3, i + 1)));
+        }
+        if (i == 0) {
+            I(A_EOR_REG(0, 0, 1));
+            I(A_BIC_IMM(0, 0, 0x20));
+            I(A_CMP_IMM(0, 0));
+        } else {
+            I(COND_EQ(A_EOR_REG(0, 0, 1)));
+            I(COND_EQ(A_BIC_IMM(0, 0, 0x20)));
+            I(COND_EQ(A_CMP_IMM(0, 0)));
+        }
+    }
+    BEQ("ck_text_named");
+    I(A_ADD_IMM(3, 3, 4));
+    I(A_ADD_IMM(2, 2, 1));
+    I(A_CMP_IMM(2, 13));
+    BNE("ck_text_month");
+    B("ck_text_bad");
+    L("ck_text_named");
+    I(A_STRB(2, 11, 5));
+    I(A_ADD_IMM(8, 8, 3));
+    CALL("ck_digits");
+    I(A_CMP_IMM(1, 0));
+    BEQ("ck_text_check");
+    B("ck_text_as_year");
+    L("ck_text_year");
+    PUSH(0x4000u);
+    CALL("ck_digits");
+    L("ck_text_as_year");
+    I(A_MOV_REG(9, 0));
+    L("ck_text_check");                         /* 1901 to 2099, and the date */
+    I(A_SUB_IMM(0, 9, 0x760));
+    I(A_SUB_IMM(0, 0, 13));
+    I(A_CMP_IMM(0, 199));
+    BHS("ck_text_bad");
+    ROMADDR(3, CM_MONTHS - 4);
+    I(A_LDRB(2, 11, 5));
+    I(A_ADD_REG_LSL(3, 3, 2, 2));
+    I(A_LDRB(1, 3, 0));
+    I(A_CMP_IMM(2, 2));
+    I(COND_EQ(A_TST_IMM(9, 3)));
+    I(COND_EQ(A_MOV_IMM(1, 29)));
+    I(A_LDRB(0, 11, 4));
+    I(A_SUB_IMM(0, 0, 1));
+    I(A_CMP_R(0, 1));
+    BHS("ck_text_bad");
+    I(A_CMP_R(0, 0));
+    POP(0x8000u);
+    L("ck_text_bad");
+    I(A_CMN_IMM(14, 0));
+    POP(0x8000u);
+    L("ck_text_time");
+    PUSH(0x4000u);
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 11, 0));
+    I(A_STRB(0, 11, 1));
+    for (unsigned i = 0; i < 3; i++) {
+        if (i) {
+            I(A_LDRB(0, 8, 0));
+            I(A_CMP_IMM(0, ':'));
+            if (i == 2) BNE("ck_text_time_end");
+            else        BNE("ck_text_bad");
+            I(A_ADD_IMM(8, 8, 1));
+        }
+        CALL("ck_digits");
+        I(A_CMP_IMM(1, 0));
+        BEQ("ck_text_bad");
+        I(A_CMP_IMM(0, i ? 60 : 24));
+        BHS("ck_text_bad");
+        I(A_STRB(0, 11, 3 - i));
+    }
+    L("ck_text_time_end");
+    I(A_CMP_R(0, 0));
+    POP(0x8000u);
+
+    /* Variable r8 is one of the clock: gives it its value.  Keeps all. */
+    static const struct { char name[12]; uint8_t from, length; } code[] = {
+        { "Sys$Date", 0, 10 }, { "Sys$Time", 16, 8 }, { "Sys$Year", 11, 4 } };
+    L("ck_var_read");
+    PUSH(0x5FFFu);
+    OW(1, OW_TIMEBUF + 0x40);
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 1, 0));
+    I(A_MOV_IMM(0, 14));
+    I(A_SWI(OS_Word | OS_X));
+    OW(1, OW_TIMEBUF + 0x40);
+    I(A_LDR(2, 8, 8));
+    for (unsigned i = 0; i < 3; i++) {
+        I(A_CMP_IMM(2, i + 1));
+        I(COND_EQ(A_ADD_IMM(1, 1, code[i].from)));
+        I(COND_EQ(A_MOV_IMM(3, code[i].length)));
+    }
+    I(A_STR(3, 8, 4));
+    I(A_ADD_IMM(4, 8, 64));
+    L("ck_var_char");
+    I(A_LDRB_POST(0, 1, 1));
+    I(A_STRB_POST(0, 4, 1));
+    I(A_SUBS_IMM(3, 3, 1));
+    BNE("ck_var_char");
+    I(A_STRB(3, 4, 0));
     POP(0x5FFFu);
     RET();
+    /* Makes the three, in the last entries.  Uses r0-r2. */
+    L("ck_var_make");
+    I(A_MOV_IMM(1, RMA_BASE));
+    I(A_ADD_IMM(1, 1, (OC_VARS - RMA_BASE) + (OC_NVARS - 3) * OC_VARSIZE));
+    for (unsigned i = 0; i < 3; i++) {
+        I(A_MOV_IMM(0, 1));
+        I(A_STR(0, 1, 0));
+        I(A_MOV_IMM(0, i + 1));
+        I(A_STR(0, 1, 8));
+        for (unsigned j = 0; j < sizeof code[i].name; j++) {
+            I(A_MOV_IMM(0, (uint8_t)code[i].name[j]));
+            I(A_STRB(0, 1, 16 + j));
+        }
+        I(A_ADD_IMM(1, 1, OC_VARSIZE));
+    }
+    RET();
+    /* OS_SetVarVal on one of them: r8 = entry. */
+    L("ck_var_set");
+    I(A_LDR(10, 13, F_R4));
+    I(A_CMP_IMM(10, 1));
+    FAIL_IF(IF_EQ, E_VARTYPE);
+    I(A_LDR(7, 8, 8));
+    I(A_LDR(8, 13, F_R1));
+    I(A_CMP_IMM(10, 0));
+    BNE("ck_var_from");
+    OW(8, OW_VALUE);
+    I(A_LDR(1, 13, F_R2));
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB_REG(0, 8, 1));
+    L("ck_var_from");
+    PUSH(0x0080u);
+    CALL("ck_parts");
+    POP(0x0080u);
+    I(A_CMP_IMM(7, 2));
+    BHI("ck_var_year");
+    BEQ("ck_var_time");
+    CALL("ck_text_date");
+    B("ck_var_done");
+    L("ck_var_time");
+    CALL("ck_text_time");
+    B("ck_var_done");
+    L("ck_var_year");
+    CALL("ck_text_year");
+    L("ck_var_done");
+    FAIL_IF(IF_NE, E_CLOCK);
+    CALL("ck_compute");
+    CALL("ck_write");
+    B("oc_ret");
 
     /* The time now -> r2 (low word), r3.  Keeps the rest. */
     L("ck_now");
@@ -423,11 +738,40 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB_POST(0, 8, 1));
     RET();
 
-    /* 15: sets the clock until the next reset, from 5 bytes (block +0 = 5). */
+    /* 15: sets the clock: block +0 = 5: from 5 bytes, 8: from the time as
+     * text, 15: the date, 24: both, as OS_Word 14 gives them.  What makes no
+     * sense is ignored. */
     L("ck_set_clock");
     I(A_LDRB_POST(4, 8, 1));
     I(A_CMP_IMM(4, 5));
+    BEQ("ck_set_bytes");
+    I(A_CMP_IMM(4, 8));
+    I(COND_NE(A_CMP_IMM(4, 15)));
+    I(COND_NE(A_CMP_IMM(4, 24)));
     BNE("oc_ret");
+    PUSH(0x0010u);
+    CALL("ck_parts");
+    I(A_LDR(4, 13, 0));
+    I(A_CMP_IMM(4, 8));
+    BEQ("ck_set_text_time");
+    CALL("ck_text_date");
+    BNE("ck_set_ignore");
+    I(A_LDR(4, 13, 0));
+    I(A_CMP_IMM(4, 15));
+    BEQ("ck_set_text");
+    I(A_LDRB_POST(0, 8, 1));
+    I(A_CMP_IMM(0, '.'));
+    BNE("ck_set_ignore");
+    L("ck_set_text_time");
+    CALL("ck_text_time");
+    BNE("ck_set_ignore");
+    L("ck_set_text");
+    CALL("ck_compute");
+    CALL("ck_write");
+    L("ck_set_ignore");
+    POP(0x0010u);
+    B("oc_ret");
+    L("ck_set_bytes");
     CALL("ck_fetch");
     I(A_MOV_IMM(0, TICKS));
     I(A_LDR(0, 0, 0));
@@ -436,6 +780,7 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, CK_BASE));
     I(A_STR(2, 0, 0));
     I(A_STRB(3, 0, 4));
+    CALL("ck_write");
     B("oc_ret");
 #undef LINES
 

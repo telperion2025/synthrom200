@@ -9,7 +9,7 @@
  * at a bad moment; OS_ReadC lets them in while it waits for a key.  A tick
  * that comes during a longer SWI is not lost: iq_poll counts it, from the
  * end of every SWI and from the waits in the disc driver, and the routines
- * that want it are called at the next real interrupt.
+ * that want it are called when the SWI ends.
  *
  * The IRQ handler does its work in SVC mode, because routines called on a
  * tick or an event may themselves call SWIs.
@@ -135,6 +135,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 0x80));
     I(A_STRB(0, 12, 0x28));                     /* keyboard receive */
     CALL("ck_read");
+    CALL("ck_var_make");
     L("iq_started");
     POP(0x5FFFu);
     RET();
@@ -220,12 +221,29 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("iq_return");
     I(0xE8FD900Fu);                             /* LDMFD r13!,{r0-r3,r12,pc}^ */
 
-    /* End of a SWI, for the return address in r14: does the callback if one
-     * is wanted and it is a good moment.  r11 and r12 are on the stack. */
+    /* End of a SWI, for the return address in r14: passes on the ticks that
+     * were counted in SWIs, or a program that does little else would keep
+     * them waiting; and does the callback if one is wanted.  Both only on the
+     * way to USR mode with IRQs enabled.  r11 and r12 are on the stack. */
     L("iq_swi_end");
     I(A_TST_IMM(14, 3));
     I(COND_EQ(A_TST_IMM(14, PSR_I)));
     BNE("iq_swi_return");
+    IQ(12);
+    I(A_LDR(12, 12, IQ_OWED));
+    I(A_CMP_IMM(12, 0));
+    BEQ("iq_swi_passed");
+    PUSH(0x40F0u);
+    I(A_MOV_IMM(4, 0x1A00));                    /* the last error, as above */
+    I(A_LDR(5, 4, 0));
+    I(A_LDR(6, 4, 4));
+    I(A_LDR(7, 4, 8));
+    CALL("iq_pass");
+    I(A_STR(5, 4, 0));
+    I(A_STR(6, 4, 4));
+    I(A_STR(7, 4, 8));
+    POP(0x40F0u);
+    L("iq_swi_passed");
     IQ(12);
     I(A_LDR(12, 12, IQ_CALL));
     I(A_CMP_IMM(12, 0));

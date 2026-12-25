@@ -16,7 +16,7 @@ File, Args, BGet, BPut, GBPB, Find, ReadLine, Control = range(0x08, 0x10)
 ReadVarVal, SetVarVal, ChangeEnvironment, WriteN = 0x23, 0x24, 0x40, 0x46
 WriteI = 0x100
 Byte, Word, ReadC, IntOn, IntOff, SetCallBack = 0x06, 0x07, 0x04, 0x13, 0x14, 0x1B
-GSTrans, EvaluateExpression = 0x27, 0x2D
+GSTrans, EvaluateExpression, SubstituteArgs = 0x27, 0x2D, 0x43
 Claim, Release, GenerateEvent, AddToVector = 0x1F, 0x20, 0x22, 0x47
 CallAfter, CallEvery, RemoveTickerEvent, ReadMonotonicTime = 0x3B, 0x3C, 0x3D, 0x42
 EventV, TickerV = 0x10, 0x1C
@@ -507,7 +507,7 @@ def clocktest():
     return a.done()
 
 def texttest():
-    """OS_GSTrans, OS_EvaluateExpression and macros."""
+    """OS_GSTrans, OS_EvaluateExpression, OS_SubstituteArgs and macros."""
     a = Checks('Texts')
     def trans(name, size=64, flags=0, x=0):     # buffer 'buf', ended by 0
         a.lea(0, name); a.lea(1, 'buf'); a.movi(2, size)
@@ -541,6 +541,13 @@ def texttest():
     # F: mistakes in it
     for e in ('f1', 'f2', 'f3'):
         value(e, x=X); a.check('F', VC)
+    # G: words into a text; what it does not use is added, unless bit 31 is set
+    for flag, length, want in ((0, 17, 'args1'), (0x80000000, 15, 'args2')):
+        a.lea(0, 'args')
+        if flag:
+            a.w(0xE3800102)                     # ORR r0,r0,#&80000000
+        a.lea(1, 'buf'); a.mov(2, 64); a.lea(3, 'use'); a.mov(4, 14); a.swi(SubstituteArgs)
+        a.eq('G', 2, length); a.same('G', 'buf', want)
     for v in 'xsm':
         a.lea(0, v); a.mov(2, 0); a.sub(2, 2, 1); a.mov(3, 0); a.swi(SetVarVal)
     a.finish()
@@ -550,6 +557,8 @@ def texttest():
                  ('uses', '<TT$S>,<TT$M>'), ('uses1', 'is 1st,is 2nd'), ('uses2', 'is 2nd'),
                  ('e1', '1 + 2*3 - (&3F+1)'), ('e2', '"<TT$X>, " + str(2 << 1) + "th" right 2'),
                  ('e2is', '2nd, 4th'), ('e3', 'TT$X = "2nd" and len "abc" >= 3 and not (7/2 <> 3)'),
+                 ('args', 'a "b c" d e'), ('use', '%1-%0 100%% %2'),
+                 ('args1', '"b c"-a 100% d e'), ('args2', '"b c"-a 100% d'),
                  ('f1', '1 +'), ('f2', '5 / 0'), ('f3', 'TT$None')):
         a.label(n); a.text(t)
     a.label('buf'); a.b += bytes(68)

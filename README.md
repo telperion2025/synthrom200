@@ -28,10 +28,12 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
   `/Hello`), with SWIs decoded from the instruction, RISC OS 2 numbers and the
   X bit;
 - edits the command line (Backspace, Delete, cursor keys, Ctrl-U);
+- starts applications (`!App` directories), Obey files and aliases, and looks for
+  programs along `Run$Path`;
 - runs with interrupts on, so the clock ticks and Escape works while a program
   runs, and reads the date and time from the real-time clock;
 - runs kernel commands (`*Set`, `*Show`, `*Eval`, `*If`, `*Key`, `*Exec`,
-  `*Spool`, `*Time`, ...) and 32 filing commands on ADFS floppies (`*Cat`,
+  `*Spool`, `*Time`, ...) and 36 filing commands on ADFS floppies (`*Cat`,
   `*Copy`, `*Type`, `*Build`, `*Wipe`, ...), and reports errors such as
   `Unknown command`;
 - reports faults ("Abort on data transfer at &xxxxxxxx", ...) and returns to

@@ -137,7 +137,7 @@ enum {
     OS_ReadVarVal = 0x23, OS_SetVarVal = 0x24, OS_GSTrans = 0x27,
     OS_FSControl = 0x29,
     OS_GenerateError = 0x2B, OS_ReadEscapeState = 0x2C,
-    OS_EvaluateExpression = 0x2D,
+    OS_EvaluateExpression = 0x2D, OS_SubstituteArgs = 0x43,
     OS_ServiceCall = 0x30, OS_ReadVduVariables = 0x31, OS_UpCall = 0x33,
     OS_CallAfter = 0x3B, OS_CallEvery = 0x3C, OS_RemoveTickerEvent = 0x3D,
     OS_ChangeEnvironment = 0x40, OS_ReadMonotonicTime = 0x42,
@@ -495,7 +495,7 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
 #define R2_MISSING_NAME_OFF 0x70A20u
 #define R2_UNKNOWN_CMD_OFF  0x70A40u
 #define R2_SWI_TABLE_OFF    0x71600u       /* {swi, fs reason or 0xFF, handler} */
-#define R2_SWI_TABLE_ENTRIES 31
+#define R2_SWI_TABLE_ENTRIES 32
 #define R2_ERR_RENAME_OFF   0x71340u       /* "Bad rename" */
 #define R2_ERRBLK           0x7B00u        /* RAM: error block given to programs */
 #define R2_EXPAND           0x7104u        /* RAM: command after <Name> expansion */
@@ -864,6 +864,7 @@ static uint32_t r2_cam_word_ps(int code, uint32_t L, uint32_t P)
 #define COND_MI(i) (((i) & 0x0FFFFFFFu) | 0x40000000u)
 #define COND_CS(i) (((i) & 0x0FFFFFFFu) | 0x20000000u)
 #define COND_LO(i) (((i) & 0x0FFFFFFFu) | 0x30000000u)
+#define COND_HI(i) (((i) & 0x0FFFFFFFu) | 0x80000000u)
 #define COND_VC(i) (((i) & 0x0FFFFFFFu) | 0x70000000u)
 #define COND_GE(i) (((i) & 0x0FFFFFFFu) | 0xA0000000u)
 #define COND_LT(i) (((i) & 0x0FFFFFFFu) | 0xB0000000u)
@@ -2723,6 +2724,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(1, 0);         pc += 4;
     *c++ = A_STR(1, 3, 28);         pc += 4;   /* no program running */
     *c++ = A_MOV_IMM(13, SVC_STACK);   pc += 4;   /* fresh SVC stack */
+    oc_to(&ra, 0xEB000000u, "ob_clear", rom, &c, &pc);
+    *c++ = A_MOV_IMM(1, 0);         pc += 4;
     oc_to(&ra, 0xEB000000u, "oc_env_clear", rom, &c, &pc);
     oc_to(&ra, 0xEB000000u, "iq_start", rom, &c, &pc);
     *c++ = A_MOV_IMM(12, R2_IOC_BASE); pc += 4;
@@ -2760,6 +2763,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_CMP_IMM(6, 0);         pc += 4;   /* empty line: nothing to run */
     ra_branch(&ra, "sup_empty", 0x0A000000u, rom, &c, &pc);
     ra_patch_sym(&ra, "sup_empty", "sup_noerr_pc");
+    uint32_t sup_go = pc;
     *c++ = A_MOV_IMM(3, 0x1A);      pc += 4;
     *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;   /* error block 0x1A00 */
     *c++ = A_LDR(7, 3, 8);          pc += 4;   /* r7 = raise count (kept over SWIs) */
@@ -2775,8 +2779,21 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDR(0, 3, 4);          pc += 4;   /* message pointer */
     *c++ = A_SWI(OS_Write0); pc += 4;   /* print message */
     *c++ = A_SWI(OS_NewLine); pc += 4;
+    *c++ = A_MOV_IMM(0, 0xFF);      pc += 4;   /* no more of an *Obey file */
+    *c++ = A_MOV_IMM(2, 1);         pc += 4;
+    *c++ = A_SWI(OS_Word | OS_X);   pc += 4;
     ra_label(&ra, "sup_noerr_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_sym(&ra, "sup_noerr", "sup_noerr_pc");
+    /* The next command of an *Obey file, if there is one. */
+    *c++ = A_MOV_IMM(0, 0xFF);      pc += 4;
+    *c++ = A_MOV_REG(1, 5);         pc += 4;
+    *c++ = A_MOV_IMM(2, 0);         pc += 4;
+    *c++ = A_SWI(OS_Word | OS_X);   pc += 4;
+    *c++ = A_MOV_IMM(3, 0x1A00);    pc += 4;
+    oc_to(&ra, 0x6A000000u, "sup_show_err", rom, &c, &pc);   /* BVS */
+    *c++ = A_CMP_IMM(2, 1);         pc += 4;
+    *c++ = A_BEQ(pc, sup_go);       pc += 4;
+    oc_to(&ra, 0x8A000000u, "sup_esc_pc", rom, &c, &pc);     /* BHI */
     *c++ = A_MOV_IMM(6, 0);         pc += 4;
     /* Prompt is "Desk> " in desktop mode (flag 0x16D0), else "* ". */
     *c++ = A_MOV_IMM(3, 0x16);      pc += 4;
@@ -3062,6 +3079,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         /* A program faulted: go back to the prompt as OS_Exit does.  The
          * keyboard is already set up, and resetting it here would lose or
          * repeat the key that is still held down. */
+        oc_to(&ra, 0xEB000000u, "ob_clear", rom, &c, &pc);
         *c++ = A_MOV_IMM(3, 0x1A00);       pc += 4;
         *c++ = A_LDR(0, 3, 28);            pc += 4;   /* program running? */
         *c++ = A_CMP_IMM(0, 0);            pc += 4;
@@ -4357,6 +4375,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * command string, and call the command handler. */
     uint32_t cli_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_REG(4, 0);         pc += 4;   /* command string */
+    oc_to(&ra, 0xEB000000u, "st_begin", rom, &c, &pc);
+    uint32_t cli_again_pc = ra_label(&ra, "cli_again", pc);   /* do r4 instead */
     {   /* skip spaces; a blank command (NUL/CR/LF) does nothing */
         uint32_t sk = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
         *c++ = A_LDRB(0, 4, 0);         pc += 4;
@@ -4383,11 +4403,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         ra_branch(&ra, "i_cli_blank2", 0x3A000000u, rom, &c, &pc);   /* BLO: done */
     }
     uint32_t cli_expand_start = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    oc_to(&ra, 0xEB000000u, "st_alias", rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 1);         pc += 4;
+    ra_branch(&ra, "i_cli_al_done", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_BGT(pc, cli_again_pc); pc += 4;
     /* The commands of oscommands.h; *If gives another command to do. */
     oc_to(&ra, 0xEB000000u, "cm_try_os", rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 1);         pc += 4;
     ra_branch(&ra, "i_cli_os_done", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_BGT(pc, cli_pc + 4);   pc += 4;
+    *c++ = A_BGT(pc, cli_again_pc); pc += 4;
     emit_cli_expand(&ra, &c, &pc, rom);
     /* The filing system commands of commands.h. */
     oc_to(&ra, 0xEB000000u, "cm_try", rom, &c, &pc);
@@ -5505,18 +5529,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
     *c++ = A_SUB_IMM(1, 1, 1);      pc += 4;
     *c++ = A_STRB(0, 1, 0);         pc += 4;
-    /* Look it up.  r8 = directory entry, r5 = sector, r6 = length; a path
-     * that names the root or a parent leaves r8 outside the buffer. */
-    *c++ = A_MOV_IMM(8, 0);         pc += 4;
-    *c++ = A_MOV_REG(1, 4);         pc += 4;
-    BL_FWD(adfs_resolve_pc);
-    *c++ = A_CMP_IMM(0, 0);         pc += 4;
-    ra_branch(&ra, "i_run_none", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(8, 0x3800);    pc += 4;
-    ra_branch(&ra, "i_run_root", 0x3A000000u, rom, &c, &pc);   /* BLO */
-    *c++ = A_LDRB(0, 8, 3);         pc += 4;   /* D attribute */
-    *c++ = A_TST_IMM(0, 0x80);      pc += 4;
-    ra_branch(&ra, "i_run_dir", 0x1A000000u, rom, &c, &pc);
+    /* start.h finds it, along Run$Path, and comes back to run_load with r8 =
+     * directory entry, r5 = sector, r6 = length if it is a program. */
+    oc_to(&ra, 0xEA000000u, "st_run", rom, &c, &pc);
+    ra_label(&ra, "run_load", pc);
     /* r7 = load address, r1 = execution address (unaligned in the entry) */
     for (int f = 0; f < 2; f++) {
         int rd = f ? 1 : 7;
@@ -5585,7 +5601,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(15, 1);        pc += 4;
     *c++ = A_SWI(OS_Exit);          pc += 4;
     /* Failures.  A bare word that is not a file is an unknown command. */
-    uint32_t run_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    ra_label(&ra, "run_none", pc);
     *c++ = A_CMP_IMM(11, 0);        pc += 4;
     ra_branch(&ra, "i_run_bare", 0x0A000000u, rom, &c, &pc);
     static const struct { uint32_t errno_, text; const char *from[7]; } run_err[] = {
@@ -5599,6 +5615,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         uint32_t here = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
         for (int i = 0; run_err[e].from[i]; i++)
             ra_patch_val(&ra, run_err[e].from[i], here);
+        if (e == 1) ra_label(&ra, "run_type", here);
         *c++ = A_MOV_IMM(0, run_err[e].errno_); pc += 4;
         *c++ = A_MOV_IMM(1, 0x03800000u); pc += 4;
         *c++ = A_ADD_IMM(1, 1, run_err[e].text & 0xFF0000u); pc += 4;
@@ -5609,9 +5626,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         snprintf(site[e], sizeof site[e], "i_run_edone%u", e);
         ra_branch(&ra, site[e], 0xEA000000u, rom, &c, &pc);
     }
-    ra_patch_val(&ra, "i_run_none", run_none_pc);
-    ra_patch_val(&ra, "i_run_root", run_none_pc);
-    ra_patch_val(&ra, "i_run_dir", run_none_pc);
     uint32_t cli_not_found_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(0, 6);         pc += 4;
     *c++ = A_MOV_IMM(1, 0x38); pc += 4;
@@ -5977,7 +5991,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SUB_IMM(4, 2, 12);      pc += 4;
     *c++ = A_MOV_IMM(6, 0);          pc += 4;
     *c++ = A_STR(6, 4, 4);           pc += 4;   /* mark free */
-    ra_branch(&ra, "i_mod_free_done", 0xEA000000u, rom, &c, &pc);
+    oc_to(&ra, 0xEA000000u, "st_join", rom, &c, &pc);
     ra_patch_val(&ra, "i_mod_claim", module_claim_pc);
     ra_patch_val(&ra, "i_mod_free", mod_free_pc);
     ra_patch_val(&ra, "i_mod_fail0", mod_fail_pc);
@@ -9248,6 +9262,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t osword_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_CMP_IMM(0, 11);         pc += 4;
     ra_branch(&ra, "i_osw_rp", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 0xFF);       pc += 4;   /* for the prompt only */
+    *c++ = A_MOV_IMM(4, 0x1A00);     pc += 4;
+    *c++ = COND_EQ(A_LDR(4, 4, 28)); pc += 4;
+    *c++ = COND_EQ(A_CMP_IMM(4, 0)); pc += 4;
+    oc_to(&ra, 0x0A000000u, "ob_word", rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 12);         pc += 4;
     ra_branch(&ra, "i_osw_wp", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 21);         pc += 4;
@@ -9496,6 +9515,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_cli_finish", done_pc);
     ra_patch_val(&ra, "i_cli_cm_done", done_pc);
     ra_patch_val(&ra, "i_cli_os_done", done_pc);
+    ra_patch_val(&ra, "i_cli_al_done", done_pc);
     ra_patch_val(&ra, "i_cli_blank1", done_pc);
     ra_patch_val(&ra, "i_cli_blank2", done_pc);
     ra_patch_val(&ra, "i_esc_0", cli_no_special_pc);
@@ -9648,7 +9668,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_swi_unknown_done", done_pc);
     ra_patch_val(&ra, "i_mod_done", done_pc);
     ra_patch_val(&ra, "i_mod_ok", done_pc);
-    ra_patch_val(&ra, "i_mod_free_done", done_pc);
     ra_patch_val(&ra, "i_tick_done", done_pc);
     ra_patch_val(&ra, "i_generr_done", done_pc);
     ra_patch_val(&ra, "i_bput_done", done_pc);
@@ -9685,6 +9704,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_irq(&ra, rom, &c, &pc);
     emit_commands(&ra, rom, &c, &pc);
     emit_oscommands(&ra, rom, &c, &pc);
+    emit_start(&ra, rom, &c, &pc);
     emit_gstrans(&ra, rom, &c, &pc);
     emit_clock(&ra, rom, &c, &pc);
     emit_input(&ra, rom, &c, &pc);
@@ -9943,6 +9963,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
             { OS_SetVarVal,          0xFF, ra_sym_get(&ra, "oc_setvar") },
             { OS_GSTrans,            0xFF, ra_sym_get(&ra, "gs_swi") },
             { OS_EvaluateExpression, 0xFF, ra_sym_get(&ra, "ev_swi") },
+            { OS_SubstituteArgs,     0xFF, ra_sym_get(&ra, "st_swi") },
             { OS_FSControl,        0xFF, fsc_pc },
             { OS_GenerateError,    0xFF, generr_pc },
             { OS_ServiceCall,      0xFF, servicecall_swi_pc },

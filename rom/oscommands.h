@@ -224,8 +224,9 @@ static void emit_oscommands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
     WORK(0, W_A);
     CALL("oc_var_find");
     BNE("cm_unset_end");
-    I(A_MOV_IMM(0, 0));
-    I(A_STR(0, 8, 0));
+    I(A_LDR(0, 8, 8));
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_STR(0, 8, 0)));
     I(A_ADD_IMM(8, 8, OC_VARSIZE));
     I(A_ADD_IMM(10, 10, 1));
     B("cm_unset_next");
