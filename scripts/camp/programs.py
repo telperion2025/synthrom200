@@ -12,10 +12,10 @@ and then checks that disc's directories and free space.
 Exit status 1 if any check fails.  Needs Arculator built by
 scripts/arculator-test.sh.
 """
-import re, sys, time, camp, mkadfs, progs
+import os, re, sys, time, camp, mkadfs, progs
 from PIL import Image
 
-DISC, WDISC = f'{camp.OUT}/programs.adl', f'{camp.OUT}/writing.adl'
+DISC, WDISC, BDISC = (f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'basic'))
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Stop>: do not press Return.
 KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Stop)>')
@@ -26,6 +26,7 @@ def where(path, option='00 (Off)', csd='$'):
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
+ROM_MODULES = ['No. Position Workspace Name', '  1 03825008 00000000  BASIC']
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -61,10 +62,10 @@ CHECKS = [
     ('VecTest', ['Vectors passed']),
     ('KernelTest', ['Kernel passed']),
     # modules
-    ('modules', ['No modules loaded']),
+    ('modules', ROM_MODULES),
     ('rmload TestMod', []),
-    ('modules', ['No. Position Workspace Name',
-                 re.compile(r'  1 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
+    ('modules', ROM_MODULES + [
+                 re.compile(r'  2 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -82,7 +83,7 @@ CHECKS = [
     ('rmreinit TestMod', ['TestMod ends']),
     ('TestMod by name', ['TestMod ends', 'TestMod runs with by name']),
     ('rmload TestMod Fail', ['TestMod ends', 'TestMod will not start']),
-    ('modules', ['No modules loaded']),
+    ('modules', ROM_MODULES),
     ('rmrun TestMod with <Who>', ['TestMod runs with with SwiTest']),
     ('rmclear', ['TestMod ends']),
     ('rmkill TestMod', ['Module not found']),
@@ -232,6 +233,32 @@ WRITE_CHECKS = [
     ('Hello', HELLO),
 ]
 
+# On a disc with the programs in basic/, as text files.
+BASIC_CHECKS = [
+    ('BASIC -quit BArith', ['Numbers and text passed']),
+    ('BASIC -quit BFlow', ['Statements passed']),
+    ('BASIC -quit BAsm', ['Assembler passed']),
+    # typed: a program is entered, listed, run, changed, saved and run again
+    (['BASIC', '10FOR I%=1TO3', '20P."Line ";I%', '30N.', 'LIST', 'RUN', '20', '25PRINT I%*I%',
+      'RENUMBER', 'LISTO 1', 'LIST', 'SAVE "Prog"', 'PRINT 1/0', '*echo Hi', 'QUIT'],
+     ['BBC BASIC V for synthrom200', re.compile(r'Starting with \d+ bytes free\.'),
+      '>10FOR I%=1TO3', '>20P."Line ";I%', '>30N.', '>LIST', '   10FOR I%=1TO3',
+      '   20PRINT"Line ";I%', '   30NEXT', '>RUN', 'Line 1', 'Line 2', 'Line 3', '>20',
+      '>25PRINT I%*I%', '>RENUMBER', '>LISTO 1', '>LIST', '   10 FOR I%=1TO3',
+      '   20 PRINT I%*I%', '   30 NEXT', '>SAVE "Prog"', '>PRINT 1/0', 'Division by zero',
+      '>*echo Hi', 'Hi', '>QUIT']),
+    ('Prog', ['         1', '         4', '         9']),            # by its file type
+    ('BASIC -quit Prog', ['         1', '         4', '         9']),
+    ('BASIC -quit Nope', ['File not found']),
+    ('help BASIC', ['==> Help on keyword BASIC', 'Module is: BBC BASIC V 0.10 (25 Dec 2026) synthrom200',
+                    '  BASIC', '==> Help on keyword BASIC', '*BASIC starts the BBC BASIC interpreter.',
+                    'Syntax: *BASIC [-chain|-load|-quit] [<file name>]']),
+]
+
+def basic_disc():
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'basic')
+    return {n[:-4]: (0xFFF, open(os.path.join(d, n), 'rb').read()) for n in sorted(os.listdir(d))}
+
 def output(rows, cmd):
     """Everything between '* cmd' and the final prompt line.  (camp.output_after
     stops at a line holding only '*', which Hello prints itself.)"""
@@ -331,6 +358,9 @@ def main():
     print(f'{"PASS" if res[-1]["ok"] else "FAIL"}  {res[-1]["cmd"]}')
 
     res += pictures('a3000_1m', DISC)
+
+    mkadfs.build(BDISC, basic_disc())
+    res += session('a3000_1m', BDISC, 'basic', BASIC_CHECKS)
 
     mkadfs.build(WDISC, progs.build())
     res += session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)

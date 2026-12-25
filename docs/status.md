@@ -194,6 +194,36 @@ repository:
 - Programs that need the Shared C Library do not run: the only copies tried
   are compressed in a way that needs RISC OS 3.10.
 
+## BASIC
+
+`*BASIC [-chain|-load|-quit] [<file name>]` starts a BBC BASIC V interpreter,
+written in C from the published descriptions of the language (`rom/c/`). It is
+a module in the ROM: `*Modules` lists it and `*RMClear` leaves it alone. Files
+of type &FFB run with `BASIC -quit`; text files can be loaded too, with line
+numbers added where there are none.
+
+There is everything that the BASIC V of RISC OS 2 has, as far as it is
+described: 5-byte reals, block `IF`, `WHILE`, `CASE`, procedures and functions
+with `LOCAL` and `RETURN` parameters, local arrays, whole-array arithmetic,
+local error handlers, `SYS`, `LIBRARY`, graphics statements and the assembler
+for the ARM2 and `SWP`. Known differences:
+
+- `EDIT`, `TWIN` and `TWINO` are missing, and `CRUNCH` does nothing.
+- `CALL` passes `A%` to `H%` in r0 to r7, but does not tell the code where its
+  other parameters are or give it BASIC's own routines.
+- `SOUND`, `BEATS`, `TEMPO`, `VOICE` and `STEREO` are accepted, but there is no
+  sound yet.
+- It is about three times slower than real BASIC V would be; reals are the
+  slowest. (An estimate: no original was measured.)
+
+Tested with the programs in `scripts/camp/basic/` and with 34 of the programs
+that come with Director 0.32 (see below): each one works up to its first call
+of a SWI or command that RISC OS 2 does not have, or that needs the desktop.
+
+The C code is compiled for the ARM2 with GCC 6.3.1 by `rom/c/build.sh`. Its
+output, `rom/c/image.inc`, is in the repository, so that the ROM can be built
+without an ARM compiler; CI compiles it again and compares.
+
 ## Fixed in the Arculator bring-up (December 2026)
 
 These were all invisible to the previous test set-up, which assumed

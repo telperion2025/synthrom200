@@ -36,6 +36,13 @@
 #define MH_SWI     0x20u
 #define MH_NAMES   0x24u
 
+/* The modules written in C (c/): their addresses, 0, and their code. */
+#define CI_BASE    0x25000u     /* ROM offset, as in c/link.ld */
+#define CI_END     0x70000u
+static const uint32_t c_image[] = {
+#include "c/image.inc"
+};
+
 #define V_FLAG     0x10000000u
 #define MD_NAMES   0x78000u     /* ROM offset: names of the SWIs from 0 on */
 #define MD_NAMES_END 0xEDu
@@ -86,6 +93,15 @@ static void md_name_table(uint32_t *rom)
         fprintf(stderr, "modules: SWI name table\n");
         exit(1);
     }
+}
+
+static void md_c_image(uint32_t *rom, uint32_t end)
+{
+    if (end > ROM_BASE_ADDR + CI_BASE || CI_BASE + sizeof c_image > CI_END) {
+        fprintf(stderr, "modules: no room for the C code\n");
+        exit(1);
+    }
+    memcpy(rom + CI_BASE / 4, c_image, sizeof c_image);
 }
 
 static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
@@ -727,6 +743,10 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BEQ("md_clear_end");
     I(A_SUBS_IMM(1, 1, 1));
     BHS("md_clear_skip");
+    I(A_LDR(0, 7, MN_BASE));                    /* those in the ROM stay */
+    I(A_CMP_IMM(0, ROM_BASE_ADDR));
+    I(COND_CS(A_ADD_IMM(5, 5, 1)));
+    BHS("md_clear_from");
     CALL("md_kill");
     I(COND_NE(A_ADD_IMM(5, 5, 1)));
     B("md_clear_from");
@@ -762,6 +782,24 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     CALL("md_empty");
     CALL("md_insert");
     B("oc_ret");
+    /* The modules in the ROM, once, before the first prompt. */
+    L("md_rom");
+    PUSH(0x5FFFu);
+    ROMADDR(10, CI_BASE);
+    L("md_rom_next");
+    I(A_LDR_POST(5, 10, 4));
+    I(A_CMP_IMM(5, 0));
+    BEQ("md_rom_end");
+    I(A_MOV_IMM(8, 0x1000000));
+    I(A_MOV_IMM(9, 0));
+    PUSH(0x0400u);
+    CALL("md_empty");
+    CALL("md_insert");
+    POP(0x0400u);
+    B("md_rom_next");
+    L("md_rom_end");
+    POP(0x5FFFu);
+    RET();
     /* r11 -> an empty text */
     L("md_empty");
     OW(11, OW_VAL);
@@ -1432,7 +1470,12 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     L("cm_help_name");
     I(A_LDRB(0, 6, 0));
     I(A_CMP_IMM(0, 0));
+    BNE("cm_help_one");
+    I(A_CMP_IMM(5, 0));
     BEQ("cm_help_module");
+    I(A_MOV_IMM(5, 0));                         /* one may have its name */
+    B("cm_help_commands");
+    L("cm_help_one");
     I(A_MOV_REG(9, 6));
     CALL("md_entry");
     I(A_CMP_IMM(5, 0));

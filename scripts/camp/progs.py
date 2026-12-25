@@ -908,6 +908,8 @@ def testmodule():
     a.label('error2'); a.w(0x1235); a.text('TestMod will not start')
     return a.done()
 
+ROMMODULES = 1                          # they come first
+
 def modtest():
     """The SWIs, service calls and workspace of the loaded TestMod."""
     a = Checks('Modules')
@@ -933,14 +935,14 @@ def modtest():
     a.ldrr(1, 0); a.eq('H', 1, NoSuchSWI)
     a.mov(0, 12); a.mov(1, 50); a.mov(2, 0); a.swi(X | Module); a.check('I', VC)
     a.ldrr(1, 0); a.eq('I', 1, 0x107)
-    a.mov(0, 12); a.mov(1, 0); a.mov(2, 0); a.swi(X | Module); a.check('J', VS)
-    a.eq('J', 1, 1); a.ldri(6, 3, 0x1C); a.eq('J', 6, TestSWI)
+    a.mov(0, 12); a.mov(1, ROMMODULES); a.mov(2, 0); a.swi(X | Module); a.check('J', VS)
+    a.eq('J', 1, ROMMODULES + 1); a.ldri(6, 3, 0x1C); a.eq('J', 6, TestSWI)
     a.mov(0, 9); a.swi(UpCall); a.eq('K', 0, 9)            # not claimed
     # a second instance: made, listed, renamed, put first and removed
     a.mov(0, 14); a.lea(1, 'two'); a.swi(X | Module); a.check('L', VS)
     a.mov(0, 14); a.lea(1, 'two'); a.swi(X | Module); a.check('L', VC)
-    a.mov(0, 12); a.mov(1, 0); a.mov(2, 1); a.swi(X | Module); a.check('M', VS)
-    a.eq('M', 1, 1); a.eq('M', 2, 0); a.ldrr(6, 5); a.eq('M', 6, 0x6F7754)   # "Two"
+    a.mov(0, 12); a.mov(1, ROMMODULES); a.mov(2, 1); a.swi(X | Module); a.check('M', VS)
+    a.eq('M', 1, ROMMODULES + 1); a.eq('M', 2, 0); a.ldrr(6, 5); a.eq('M', 6, 0x6F7754)   # "Two"
     a.mov(0, 15); a.lea(1, 'two'); a.lea(2, 'new'); a.swi(X | Module); a.check('N', VS)
     a.mov(0, 16); a.lea(1, 'other'); a.swi(X | Module); a.check('N', VS)
     a.mov(0, 18); a.lea(1, 'other'); a.swi(X | Module); a.check('N', VS); a.eq('N', 2, 0)
