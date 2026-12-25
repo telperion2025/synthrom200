@@ -6844,8 +6844,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(2, 0xC00);      pc += 4;
     ra_branch(&ra, "i_getenv_done", 0xEA000000u, rom, &c, &pc);
 
-    /* Read one ADFS sector: R5 = logical sector, R7 = destination. */
+    /* Read one ADFS sector: R5 = logical sector, R7 = destination
+     * and moves on.  The controller works on after the last byte: a command
+     * given then would be lost, so it has to be idle first, and its status
+     * is checked afterwards.  Five attempts. */
     adfs_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_STMDB(13, 0x4082u);    pc += 4;
+    *c++ = A_MOV_IMM(1, 5);         pc += 4;
+    uint32_t ar_again = pc;
+    *c++ = A_LDR(7, 13, 4);         pc += 4;
     *c++ = A_LSR_IMM(8, 5, 5);      pc += 4;   /* track */
     *c++ = A_MOV_LSL(9, 5, 27);     pc += 4;
     *c++ = A_LSR_IMM(9, 9, 27);     pc += 4;   /* rem */
@@ -6868,6 +6875,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;
     *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;
+    *c++ = A_MOV_IMM(6, 0x20000);   pc += 4;
+    uint32_t ar_idle = pc;
+    POLL_TICK();
+    *c++ = A_LDRB(0, 4, 0);         pc += 4;
+    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
+    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
+    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
+    *c++ = A_BNE(pc, ar_idle);      pc += 4;
     *c++ = A_LDRB(6, 4, 4);         pc += 4;   /* track of the last seek */
     *c++ = A_STRB(8, 4, 4);         pc += 4;
     *c++ = A_STRB(8, 4, 12);        pc += 4;
@@ -6915,23 +6930,48 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BNE(pc, ar_next);      pc += 4;
     ra_branch(&ra, "i_ar_short", 0xEA000000u, rom, &c, &pc);   /* it stopped early */
     uint32_t ar_ok_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(6, 0x20000);   pc += 4;
+    uint32_t ar_check = pc;                    /* the check sum */
+    POLL_TICK();
+    *c++ = A_LDRB(0, 4, 0);         pc += 4;
+    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
+    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
+    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
+    *c++ = A_BNE(pc, ar_check);     pc += 4;
+    *c++ = A_TST_IMM(0, 0x1D);      pc += 4;   /* not found, wrong, lost */
+    ra_branch(&ra, "i_ar_wrong", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    *c++ = A_LDR(1, 13, 0);         pc += 4;
+    *c++ = A_LDR(14, 13, 8);        pc += 4;
+    *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
     *c++ = A_MOV_REG(15, 14);       pc += 4;
+    uint32_t ar_retry_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_SUBS_IMM(1, 1, 1);     pc += 4;
+    *c++ = A_BNE(pc, ar_again);     pc += 4;
     uint32_t ar_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_LDR(1, 13, 0);         pc += 4;
+    *c++ = A_LDR(14, 13, 8);        pc += 4;
+    *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
     *c++ = A_MOV_REG(15, 14);       pc += 4;
     ra_patch_val(&ra, "i_ar_side", ar_side_pc);
     ra_patch_val(&ra, "i_ar_seek_done", ar_seek_done_pc);
     ra_patch_val(&ra, "i_ar_seek_fail", ar_fail_pc);
     ra_patch_val(&ra, "i_ar_drq", ar_drq_pc);
-    ra_patch_val(&ra, "i_ar_fail", ar_fail_pc);
+    ra_patch_val(&ra, "i_ar_fail", ar_retry_pc);
     ra_patch_val(&ra, "i_ar_to", ar_fail_pc);
-    ra_patch_val(&ra, "i_ar_short", ar_fail_pc);
+    ra_patch_val(&ra, "i_ar_short", ar_retry_pc);
+    ra_patch_val(&ra, "i_ar_wrong", ar_retry_pc);
     ra_patch_val(&ra, "i_ar_bytes", ar_ok_pc);
     (void)adfs_read_pc;
 
-    /* Write one ADFS sector: R5 = logical sector, R7 = source. */
+    /* Write one ADFS sector: R5 = logical sector, R7 = source, as
+     * above. */
     adfs_write_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_STMDB(13, 0x4082u);    pc += 4;
+    *c++ = A_MOV_IMM(1, 5);         pc += 4;
+    uint32_t aw_again = pc;
+    *c++ = A_LDR(7, 13, 4);         pc += 4;
     *c++ = A_LSR_IMM(8, 5, 5);      pc += 4;   /* track */
     *c++ = A_MOV_LSL(9, 5, 27);     pc += 4;
     *c++ = A_LSR_IMM(9, 9, 27);     pc += 4;   /* rem */
@@ -6954,6 +6994,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
     *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;
     *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;   /* 0x03310000 */
+    *c++ = A_MOV_IMM(6, 0x20000);   pc += 4;
+    uint32_t aw_idle = pc;
+    POLL_TICK();
+    *c++ = A_LDRB(0, 4, 0);         pc += 4;
+    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
+    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
+    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
+    *c++ = A_BNE(pc, aw_idle);      pc += 4;
     *c++ = A_LDRB(6, 4, 4);         pc += 4;   /* track of the last seek */
     *c++ = A_STRB(8, 4, 4);         pc += 4;   /* track register */
     *c++ = A_STRB(8, 4, 12);        pc += 4;   /* seek target */
@@ -7004,18 +7052,32 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BNE(pc, aw_done_wait); pc += 4;
     ra_branch(&ra, "i_aw_to2", 0xEA000000u, rom, &c, &pc);
     uint32_t aw_ok_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_TST_IMM(0, 0x5C);      pc += 4;
+    ra_branch(&ra, "i_aw_wrong", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    *c++ = A_LDR(1, 13, 0);         pc += 4;
+    *c++ = A_LDR(14, 13, 8);        pc += 4;
+    *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
     *c++ = A_MOV_REG(15, 14);       pc += 4;
+    uint32_t aw_retry_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_TST_IMM(0, 0x40);      pc += 4;   /* write protected */
+    *c++ = A_BNE(pc, pc + 12);      pc += 4;
+    *c++ = A_SUBS_IMM(1, 1, 1);     pc += 4;
+    *c++ = A_BNE(pc, aw_again);     pc += 4;
     uint32_t aw_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(0, 0xD0);       pc += 4;   /* force interrupt */
     *c++ = A_STRB(0, 4, 0);          pc += 4;
     *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    *c++ = A_MOV_REG(15, 14);        pc += 4;
+    *c++ = A_LDR(1, 13, 0);         pc += 4;
+    *c++ = A_LDR(14, 13, 8);        pc += 4;
+    *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
+    *c++ = A_MOV_REG(15, 14);       pc += 4;
     ra_patch_val(&ra, "i_aw_side", aw_side_pc);
     ra_patch_val(&ra, "i_aw_seek_done", aw_seek_done_pc);
     ra_patch_val(&ra, "i_aw_seek_fail", aw_fail_pc);
     ra_patch_val(&ra, "i_aw_drq", aw_drq_pc);
-    ra_patch_val(&ra, "i_aw_fail", aw_fail_pc);
+    ra_patch_val(&ra, "i_aw_fail", aw_retry_pc);
+    ra_patch_val(&ra, "i_aw_wrong", aw_retry_pc);
     ra_patch_val(&ra, "i_aw_to", aw_fail_pc);
     ra_patch_val(&ra, "i_aw_ok", aw_ok_pc);
     ra_patch_val(&ra, "i_aw_to2", aw_fail_pc);
