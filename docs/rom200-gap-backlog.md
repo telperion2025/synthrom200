@@ -142,19 +142,19 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | R200-G03 | `*FX`, `*KEY`, `*ALIAS`, `*SET` | Done | P0 | M | `*FX`, `*Key` and `*Set` work as documented (`programs.py`). Aliases (`Alias$name`) are in `rom/start.h`. |
 | R200-G04 | `*IF`/`*ELSE`/`*ENDIF`/`*ERROR` | Done | P1 | M | `*If <expression> Then <command> [Else <command>]` and `*Error [<number>] <text>` in `rom/oscommands.h`. RISC OS 2 has no `*Else` or `*EndIf` commands, so the old stubs are gone. |
 | R200-G05 | Command abbreviation and parsing | Partial (synthrom200: prefix abbreviation implemented) | P1 | M | synthrom200: module-command compare loop accepts a typed word end (NUL/space) as a prefix match (disassembly-verified); positive end-to-end verification is blocked because the module-list head `0x564` is 0 in this build (pre-existing A02 gap). Quoting/redirection remain. |
-| R200-G06 | `*BASIC`, `*DESKTOP`, `*SHUT` | Open | P1 | M | Depends on the relevant modules (RDF). |
+| R200-G06 | `*BASIC`, `*DESKTOP`, `*SHUT` | Done | P1 | M | See G04, H04 and H07. |
 
 ## H. Modules and desktop (RDF)
 
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
-| R200-H01 | Wimp | Open (documented stub) | P2 | XL | Desktop starts, windows open/close/drag, redraw and task switching. synthrom200: stub only — no Wimp; ROOL 5.3 desktop code is 32-bit-only and cannot enter the 26-bit image (reconstruction-rules target rule). |
+| R200-H01 | Wimp | Partial | P2 | XL | Desktop starts, windows open/close/drag, redraw and task switching. `rom/c/wimp*.c`: all 52 calls of the window manager; `BWimp` in `scripts/camp/basic` checks about 60 results. Open: outline fonts in icons, window tools from sprites, dragging whole windows, `Wimp_ClaimFreeMemory`. |
 | R200-H02 | Font manager | Open (documented stub) | P2 | L | Outline/bitmap font selection and rendering. Stub only in synthrom200. |
 | R200-H03 | SpriteExtend / SpriteUtils | Partial | P2 | L | Sprite loading, plotting and scaling. `OS_SpriteOp` is in the kernel for user areas (`rom/sprites.h`; `SpriteTest` and `SpriteFile` in `progs.py`): see `status.md`. Open: the system area and its commands (`*SLoad`, `*SChoose` ...), wiping and changing rows and columns (31, 32, 35-37, 45, 46), scaled characters (51), removing wastage (54). |
-| R200-H04 | BASIC | Open (documented stub) | P2 | XL | BASIC interpreter runs simple programs. Stub only in synthrom200. |
-| R200-H05 | Filer, TaskManager, Supervisor | Open (documented stub) | P2 | L | Desktop file management and task control. Stub only in synthrom200. |
+| R200-H04 | BASIC | Done (known differences in `status.md`) | P2 | XL | BASIC interpreter runs simple programs. `rom/c/` has a BBC BASIC V with its assembler. |
+| R200-H05 | Filer, TaskManager, Supervisor | Partial | P2 | L | Desktop file management and task control. `rom/c/filer.c` and `manager.c`: see `status.md`. Open: hard discs, RAM disc and network, dragging the memory bars. |
 | R200-H06 | ColourTrans, Draw, Hourglass | Open (documented stub) | P2 | L | Supporting desktop modules. Stub only in synthrom200. |
-| R200-H07 | `!Boot`/`!Run` and desktop startup | Partial (synthrom200: minimal RDF slice) | P2 | L | synthrom200: `*DESKTOP` CLI command sets the desktop-mode flag at `0x16D0`, prints the "synthrom200 desktop shell (RDF stub)" banner via OS_WriteS, and the supervisor prompt reprints as `Desk> ` in desktop mode; verified by marker `0x150=1` in `make arculator`. CLI now skips a leading `*` so interactive `*cmd` reaches the matchers. Real `!Boot`/`!Run` and a Wimp desktop remain. |
+| R200-H07 | `!Boot`/`!Run` and desktop startup | Partial | P2 | L | `*Desktop [<command>]` starts the task manager and the filer, tasks of other modules (service &49) and the command. `!Boot` or `!Sprites` of applications are used when their directory is opened, `!Run` when they are started. Open: starting in the desktop after a reset, desktop boot files. |
 
 ## I. Hardware, packaging and validation
 

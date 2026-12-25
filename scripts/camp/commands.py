@@ -23,7 +23,7 @@ GROUPS = {
  'apps':    ['basic', 'wimpslot 100k', 'wimpmode 12', 'wimppalette x',
             'fontcat', 'fontlist', 'audio on', 'speaker on', 'stereo 1 0', 'voices',
             'tuning 0', 'volume 127', 'channelvoice 1 1', 'pointer', 'palette',
-            'desktop'],  # last: it switches the prompt to Desk>
+            'desktop'],  # last: it does not come back
 }
 
 def run(group):
