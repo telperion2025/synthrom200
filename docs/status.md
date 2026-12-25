@@ -216,7 +216,11 @@ behaviour no real Archimedes has:
   module headers put the init entry where the loader did not look; the
   module list head was never published;
 - the prompt passed CR-terminated lines that no command could match and
-  never printed errors.
+  never printed errors;
+- the disc driver gave the controller the next command while it was still
+  checking the last sector, so a seek could be lost: "Disc read error" now and
+  then in long files. It waits now, checks the status of each sector and
+  tries five times.
 
 ## Known gaps
 
