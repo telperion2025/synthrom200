@@ -32,6 +32,7 @@
 #define IQ_ADDED   0x20u    /* 3 x {routine, r12}: OS_AddCallBack */
 #define IQ_NADDED  3u
 #define IQ_DEVICES 0x38u    /* bit n: device n was claimed */
+#define IQ_DISC    0x3Cu    /* the last sector was read without an error */
 #define IQ_VECTORS 0x40u    /* {vector + 1, routine, r12}, oldest first */
 #define IQ_NVEC    16u
 #define IQ_TICKERS 0x100u   /* {due, routine, r12, interval or 0} */

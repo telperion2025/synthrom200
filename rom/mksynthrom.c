@@ -6847,7 +6847,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* Read one ADFS sector: R5 = logical sector, R7 = destination
      * and moves on.  The controller works on after the last byte: a command
      * given then would be lost, so it has to be idle first, and its status
-     * is checked afterwards.  Five attempts. */
+     * is checked afterwards.  Five attempts, but only one that does not find
+     * the sector if the last one failed too: the drive may be empty. */
     adfs_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x4082u);    pc += 4;
     *c++ = A_MOV_IMM(1, 5);         pc += 4;
@@ -6941,15 +6942,30 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_TST_IMM(0, 0x1D);      pc += 4;   /* not found, wrong, lost */
     ra_branch(&ra, "i_ar_wrong", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    *c++ = A_MOV_IMM(1, RMA_BASE);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, IQ_BASE - RMA_BASE); pc += 4;
+    *c++ = A_STR(0, 1, IQ_DISC);    pc += 4;
     *c++ = A_LDR(1, 13, 0);         pc += 4;
     *c++ = A_LDR(14, 13, 8);        pc += 4;
     *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
     *c++ = A_MOV_REG(15, 14);       pc += 4;
     uint32_t ar_retry_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(6, RMA_BASE);  pc += 4;
+    *c++ = A_ADD_IMM(6, 6, IQ_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDR(6, 6, IQ_DISC);    pc += 4;
+    *c++ = A_TST_IMM(0, 0x10);      pc += 4;   /* not found */
+    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
+    *c++ = A_CMP_IMM(6, 0);         pc += 4;
+    ra_branch(&ra, "i_ar_empty", 0x0A000000u, rom, &c, &pc);
     *c++ = A_SUBS_IMM(1, 1, 1);     pc += 4;
     *c++ = A_BNE(pc, ar_again);     pc += 4;
     uint32_t ar_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_IMM(0, 0xD0);      pc += 4;   /* force interrupt */
+    *c++ = A_STRB(0, 4, 0);         pc += 4;
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    *c++ = A_MOV_IMM(1, RMA_BASE);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, IQ_BASE - RMA_BASE); pc += 4;
+    *c++ = A_STR(0, 1, IQ_DISC);    pc += 4;
     *c++ = A_LDR(1, 13, 0);         pc += 4;
     *c++ = A_LDR(14, 13, 8);        pc += 4;
     *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
@@ -6962,6 +6978,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_ar_to", ar_fail_pc);
     ra_patch_val(&ra, "i_ar_short", ar_retry_pc);
     ra_patch_val(&ra, "i_ar_wrong", ar_retry_pc);
+    ra_patch_val(&ra, "i_ar_empty", ar_fail_pc);
     ra_patch_val(&ra, "i_ar_bytes", ar_ok_pc);
     (void)adfs_read_pc;
 
