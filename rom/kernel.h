@@ -16,7 +16,7 @@ static const char *const kernel_calls[] = {
     "kc_start", "kc_mode", "kc_vsync", "kc_hide_cursor",
     "kc_mouse_move", "kc_mouse_button", "kc_mouse", "kc_word21",
     "kc_byte106", "kc_vdu23", "kc_cursors", "kc_flush_mouse",
-    "kc_read_map", "kc_set_map" };
+    "kc_read_map", "kc_set_map", "kc_program_end" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {

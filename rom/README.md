@@ -8,6 +8,11 @@ the top-level [NOTICE](../NOTICE)).
   the image with `make -C rom` (or `make` from the top level). It refuses to
   build on non-encodable immediates, out-of-range offsets or branches,
   overlapping fixed ROM/RAM ranges and ARM2-illegal `MUL` forms.
+- `c/` holds the parts written in C: BBC BASIC, the mouse, pointer and memory
+  map of the kernel (`kernel.c`), the window manager (`wimp*.c`) and the
+  desktop (`manager.c`, `filer.c`). `c/build.sh` compiles them for the ARM2
+  into `c/image.inc`, which is in the repository, so that building the ROM
+  needs no ARM compiler. `c/art.py` draws the sprites.
 - `asm.h` provides labels and deferred fixups (branches and PC-relative
   literals); `asm_test.c` unit-tests it (`make -C rom test`).
 - `synthrom200.sha256` is the expected digest of the generated image;

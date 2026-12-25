@@ -1,0 +1,875 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * filer.c - the filer: the disc on the icon bar and windows with the files of
+ * directories.  A task of the ROM, as the task manager is.
+ */
+#include "kernel.h"
+#include "desktop.h"
+
+enum { LARGE, SMALL, FULL };
+enum { BY_NAME, BY_TYPE, BY_SIZE, BY_DATE };
+enum { MOST = 77, PATH = 256, MENU_WORDS = 256, CELLS = 4 };
+typedef struct {
+    u32 load, exec, length, attributes, type;   /* 1 file, 2 directory */
+    char name[12];
+    int selected;
+} entry;
+typedef struct dir {
+    struct dir *next;
+    u32 window;
+    int n, across, shown, sorted;
+    char path[PATH];
+    entry e[MOST];
+} dir;
+
+typedef struct {
+    u32 block[64];
+    dir *dirs;
+    int drive_icon;
+    u32 menu[MENU_WORDS], display[MENU_WORDS], files[MENU_WORDS], copy[32], rename[32],
+        info[MENU_WORDS], create[32], type[32], access[64];
+    char new_name[16], dir_name[16], copy_name[PATH], type_name[12];
+    dir *of;                                    /* what the menu is for */
+    int menu_only;                              /* the menu selected its file */
+    dir *dragged;                               /* from there; 0: a box that */
+    dir *boxed;                                 /* selects files here */
+    int drag_adjust;
+    int shown, sorted;                          /* for new windows */
+    char text[64], valid[24];                   /* of the icon being drawn */
+    char line[2 * PATH + 32];
+    char booted[1024];                          /* names of applications, 0 */
+    u32 booted_end;
+    dir *saving;                                /* a task saves there */
+} filer;
+static filer *F __attribute__((section(".kernel_bss")));
+static u32 filer_handle __attribute__((section(".kernel_bss")));
+
+static u32 type_of(const entry *e)
+{
+    if (e->type == 2) return e->name[0] == '!' ? 0x2000 : 0x1000;
+    if (e->load >> 20 != 0xFFF) return 0x3000;  /* it has addresses instead */
+    return e->load >> 8 & 0xFFF;
+}
+static void complain(err e)
+{
+    u32 r[11] = { (u32)e, 1, (u32)"Filer" };
+    if (e) swi(0x400C0 + 0x1F, r);
+}
+static err run_command(const char *line)
+{
+    u32 r[11] = { (u32)line };
+    return swi(OS_CLI, r);
+}
+
+/* ---- directories ---- */
+
+static int before(const dir *d, const entry *a, const entry *b)
+{
+    u32 x = 0, y = 0;
+    if (d->sorted == BY_TYPE) { x = type_of(a); y = type_of(b); }
+    if (d->sorted == BY_SIZE) { x = b->length; y = a->length; }
+    if (d->sorted == BY_DATE) {                 /* the latest first */
+        x = b->load & 0xFF; y = a->load & 0xFF;
+        if (x == y) { x = b->exec; y = a->exec; }
+    }
+    if (x != y) return x < y;
+    for (int i = 0; i < 12; i++) {
+        int c = (u8)a->name[i], e = (u8)b->name[i];
+        if (c >= 'a' && c <= 'z') c -= 32;
+        if (e >= 'a' && e <= 'z') e -= 32;
+        if (c != e) return c < e;
+        if (!c) break;
+    }
+    return 0;
+}
+static void sort(dir *d)
+{
+    for (int i = 1; i < d->n; i++) {
+        entry e = d->e[i];
+        int j;
+        for (j = i; j && before(d, &e, &d->e[j - 1]); j--) d->e[j] = d->e[j - 1];
+        d->e[j] = e;
+    }
+}
+static err read_dir(dir *d)
+{
+    u32 r[11] = { 10, (u32)d->path, 0, 1, 0, 0, 0 };
+    d->n = 0;
+    for (;;) {
+        u32 *b = F->block + 32;
+        r[0] = 10; r[1] = (u32)d->path; r[2] = (u32)b; r[3] = 1; r[5] = 64; r[6] = 0;
+        err e = swi(OS_GBPB, r);
+        if (e) return e;
+        if (r[3] && d->n < MOST) {
+            entry *n = &d->e[d->n++];
+            mem_set(n, 0, sizeof *n);
+            mem_copy(n, b, 20);
+            for (int i = 0; i < 11 && ((u8 *)(b + 5))[i] > ' '; i++) n->name[i] = ((char *)(b + 5))[i];
+        }
+        if ((int)r[4] < 0) break;
+        if (!r[3]) break;
+    }
+    sort(d);
+    return 0;
+}
+static char *path_of(char *to, const dir *d, const entry *e)
+{
+    return add(add(add(to, d->path), "."), e->name);
+}
+
+/* ---- the windows ---- */
+
+static void cell(const dir *d, int *w, int *h)
+{
+    *w = d->shown == LARGE ? 192 : d->shown == SMALL ? 240 : 1040;
+    *h = d->shown == LARGE ? 112 : 44;
+}
+static box place(const dir *d, int i)
+{
+    int w, h, x, y;
+    cell(d, &w, &h);
+    x = i % d->across * w;
+    y = -4 - i / d->across * h;
+    return (box){ x, y - h, x + w, y };
+}
+static int rows(const dir *d)
+{
+    return (d->n + d->across - 1) / d->across;
+}
+static dir *dir_of(u32 window)
+{
+    dir *d;
+    for (d = F->dirs; d && d->window != window; d = d->next) ;
+    return d;
+}
+static dir *dir_called(const char *path)
+{
+    dir *d;
+    for (d = F->dirs; d && !same(d->path, path); d = d->next) ;
+    return d;
+}
+static int selected(const dir *d)
+{
+    int n = 0;
+    for (int i = 0; i < d->n; i++) n += d->e[i].selected;
+    return n;
+}
+static void redraw_entry(const dir *d, int i)
+{
+    box b = place(d, i);
+    u32 r[11] = { d->window, b.x0, b.y0, b.x1, b.y1 };
+    swi(0x400C0 + 0x11, r);
+}
+static void select(dir *d, int i, int on)
+{
+    if (d->e[i].selected == on) return;
+    d->e[i].selected = on;
+    redraw_entry(d, i);
+}
+static void select_all(dir *d, int on)
+{
+    for (int i = 0; i < d->n; i++) select(d, i, on);
+}
+static void all_again(const dir *d)
+{
+    u32 r[11] = { d->window, 0, -100000, 4000, 0 };
+    swi(0x400C0 + 0x11, r);
+}
+
+/* Fits the rows into the width and tells the window how large it can be. */
+static void arrange(dir *d, int width)
+{
+    int w, h;
+    u32 e[4];
+    cell(d, &w, &h);
+    d->across = width / w;
+    if (d->across < 1) d->across = 1;
+    if (d->across > d->n && d->n) d->across = d->n < CELLS ? CELLS : d->n;
+    h = rows(d) * h + 8;
+    e[0] = 0;
+    e[1] = -(h < 120 ? 120 : h);
+    e[2] = d->shown == FULL ? w : 6 * w;
+    e[3] = 0;
+    wimp(0x17, d->window, e, 0, 0);
+}
+static void open_dir(u32 *b)
+{
+    dir *d = dir_of(b[0]);
+    int was = d ? d->across : 0;
+    if (d) arrange(d, b[3] - b[1]);
+    wimp(5, 0, b, 0, 0);
+    if (d && d->across != was) all_again(d);
+}
+static void changed(dir *d)
+{
+    u32 *b = F->block;
+    b[0] = d->window;
+    wimp(0x0B, 0, b, 0, 0);
+    arrange(d, b[3] - b[1]);
+    wimp(5, 0, b, 0, 0);
+    all_again(d);
+}
+static void read_again(dir *d)
+{
+    err e = read_dir(d);
+    changed(d);
+    complain(e);
+}
+/* After something has been written to that directory. */
+static void refresh(const char *path)
+{
+    dir *d = dir_called(path);
+    if (d) read_again(d);
+}
+static void close_dir(dir *d)
+{
+    dir **p;
+    u32 b[1] = { d->window };
+    wimp(3, 0, b, 0, 0);
+    for (p = &F->dirs; *p != d; p = &(*p)->next) ;
+    *p = d->next;
+    if (F->of == d) F->of = 0;
+    if (F->dragged == d) F->dragged = 0;
+    if (F->boxed == d) F->boxed = 0;
+    if (F->saving == d) F->saving = 0;
+    give_back(d);
+}
+
+/* Applications become known when the directory that they are in is opened:
+ * their !Boot runs, or their !Sprites are read. */
+static void boot(const char *app)
+{
+    char *p = F->line;
+    const char *q = app;
+    u32 r[11];
+    for (const char *s = app; *s; s++) if (*s == '.') q = s + 1;
+    for (u32 i = 0; i < F->booted_end; i += str_len(F->booted + i) + 1)
+        if (same(F->booted + i, q)) return;
+    if (F->booted_end + 12 < sizeof F->booted)
+        F->booted_end = add(F->booted + F->booted_end, q) - F->booted + 1;
+    p = add(add(add(p, "Run "), app), ".!Boot");
+    r[0] = 5; r[1] = (u32)F->line + 4;
+    if (!swi(OS_File, r) && r[0] == 1) { start_task(F->line, 0); return; }
+    add(add(add(F->line, "IconSprites "), app), ".!Sprites");
+    r[0] = 5; r[1] = (u32)F->line + 12;
+    if (!swi(OS_File, r) && r[0] == 1) run_command(F->line);
+}
+
+static void new_dir(const char *path)
+{
+    dir *d = dir_called(path);
+    u32 *b = F->block;
+    err e;
+    int w, h, x, y, n;
+    if (d) {                                    /* to the front with it */
+        b[0] = d->window;
+        wimp(0x0B, 0, b, 0, 0);
+        b[7] = ~0u;
+        wimp(5, 0, b, 0, 0);
+        return;
+    }
+    d = get_room(sizeof *d);
+    if (!d) { complain(problem(0x280, "The filer needs more memory")); return; }
+    mem_set(d, 0, sizeof *d);
+    add(d->path, path);
+    d->shown = F->shown;
+    d->sorted = F->sorted;
+    d->across = CELLS;
+    e = read_dir(d);
+    if (e) { give_back(d); complain(e); return; }
+    cell(d, &w, &h);
+    n = 0;
+    for (dir *o = F->dirs; o; o = o->next) n++;
+    x = 80 + n % 6 * 48;
+    y = 900 - n % 6 * 48;
+    if (d->shown == FULL) d->across = 1;
+    h = rows(d) * h + 8;
+    if (h < 120) h = 120;
+    if (h > 460) h = 460;
+    {
+        u32 block[22] = { x, y - h, x + d->across * w, y, 0, 0, ~0u,
+            W_NEW | W_MOVE | W_BACK | W_CLOSE | W_TITLE | W_TOGGLE | W_VBAR | W_SIZE,
+            0x01070207, 0x000C0103, 0, -5000, 1200, 0,
+            I_TEXT | I_HCENTRE | I_VCENTRE | I_INDIRECT, 10 << 12, 0, 192 | 112 << 16,
+            (u32)d->path, ~0u, PATH, 0 };
+        d->window = wimp(1, 0, block, 0, 0);
+        if (d->window == ~0u) { give_back(d); return; }
+        d->next = F->dirs;
+        F->dirs = d;
+        mem_copy(b + 1, block, 28);
+        b[0] = d->window;
+        open_dir(b);
+    }
+    for (int i = 0; i < d->n; i++)
+        if (type_of(&d->e[i]) == 0x2000) {
+            char app[PATH];
+            path_of(app, d, &d->e[i]);
+            boot(app);
+        }
+}
+
+/* The name of an entry's sprite. */
+static void sprite_name(const entry *e, int small, char *name)
+{
+    static const char hex[] = "0123456789abcdef";
+    u32 t = type_of(e);
+    char full[16];
+    if (t == 0x2000) {
+        char *p = small ? add(full, "sm") : full;
+        p = add(p, e->name);
+        full[12] = 0;
+        if (find_sprite(full, 0)) { add(name, full); return; }
+        add(name, small ? "small_app" : "application");
+        return;
+    }
+    if (t == 0x1000) { add(name, small ? "small_dir" : "directory"); return; }
+    name = add(name, small ? "small_" : "file_");
+    if (t < 0x1000) {
+        name[0] = hex[t >> 8];
+        name[1] = hex[t >> 4 & 15];
+        name[2] = hex[t & 15];
+        name[3] = 0;
+        if (find_sprite(name - (small ? 6 : 5), 0)) return;
+    }
+    add(name, "xxx");
+}
+
+static char *type_text(char *to, u32 t)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    static const struct { u32 type; char name[9]; } known[] = {
+        { 0xFFF, "Text" }, { 0xFFE, "Command" }, { 0xFFD, "Data" }, { 0xFFC, "Utility" },
+        { 0xFFB, "BASIC" }, { 0xFFA, "Module" }, { 0xFF9, "Sprite" }, { 0xFF8, "Absolute" },
+        { 0xFF7, "BBC font" }, { 0xFF6, "Font" }, { 0xFF5, "PoScript" }, { 0xFED, "Palette" },
+        { 0xFEC, "Template" }, { 0xFEB, "Obey" }, { 0xFEA, "Desktop" }, { 0xAFF, "DrawFile" } };
+    char name[16] = "File$Type_XXX";
+    u32 r[11] = { (u32)name, (u32)to, 9, 0, 0 };
+    if (t == 0x2000) return add(to, "Application");
+    if (t == 0x1000) return add(to, "Directory");
+    if (t == 0x3000) return add(to, "No type");
+    name[10] = hex[t >> 8];
+    name[11] = hex[t >> 4 & 15];
+    name[12] = hex[t & 15];
+    if (!swi(OS_ReadVarVal, r) && r[2] < 9) {
+        to[r[2]] = 0;
+        for (int i = r[2] - 1; i >= 0 && to[i] == ' '; i--) to[i] = 0;
+        return to + str_len(to);
+    }
+    for (u32 i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (known[i].type == t) return add(to, known[i].name);
+    return add(add(to, "&"), name + 10);
+}
+static char *size_text(char *to, u32 n)
+{
+    if (n < 10240) return add_number(to, n);
+    if (n < 1048576) return add(add_number(to, (n + 512) >> 10), "K");
+    return add(add_number(to, (n + 524288) >> 20), "M");
+}
+static char *access_text(char *to, u32 a)
+{
+    if (a & 8) *to++ = 'L';
+    if (a & 2) *to++ = 'W';
+    if (a & 1) *to++ = 'R';
+    *to++ = '/';
+    if (a & 0x20) *to++ = 'w';
+    if (a & 0x10) *to++ = 'r';
+    *to = 0;
+    return to;
+}
+static char *date_text(char *to, const entry *e)
+{
+    u32 time[2] = { e->exec, e->load & 0xFF };
+    u32 r[11] = { (u32)time, (u32)to, 32, (u32)"%24:%MI %DY %M3 %CE%YR" };
+    if (e->load >> 20 != 0xFFF || swi(0xC1, r)) { *to = 0; return to; }
+    return to + str_len(to);
+}
+
+static void draw_entry(const dir *d, int i)
+{
+    const entry *e = &d->e[i];
+    box b = place(d, i);
+    icon ic = { b, I_TEXT | I_SPRITE | I_INDIRECT | I_VCENTRE | 7 << 24 | 1u << 28,
+                { (u32)F->text, (u32)F->valid, 64 } };
+    F->valid[0] = 'S';
+    sprite_name(e, d->shown != LARGE, F->valid + 1);
+    add(F->text, e->name);
+    if (e->selected) ic.flags |= I_SELECTED;
+    if (d->shown == LARGE) ic.flags = (ic.flags & ~I_VCENTRE) | I_HCENTRE;
+    if (d->shown == LARGE) { ic.b.y0 += 4; ic.b.y1 -= 4; }
+    else ic.b.x0 += 8;
+    if (d->shown == FULL) ic.b.x1 = ic.b.x0 + 232;
+    wimp(0x22, 0, &ic, 0, 0);
+    if (d->shown == FULL) {
+        char text[40];
+        int x = F->block[1] - F->block[5] + b.x0, y = F->block[4] - F->block[6] + b.y1 - 6;
+        text_at(x + 256, y, text, access_text(text, e->attributes) - text, 7);
+        int n = size_text(text, e->length) - text;
+        if (e->type == 1) text_at(x + 464 - n * 16, y, text, n, 7);
+        text_at(x + 488, y, text, type_text(text, type_of(e)) - text, 7);
+        n = date_text(text, e) - text;
+        text_at(x + 672, y, text, n, 7);
+    }
+}
+static void draw_dir(void)
+{
+    u32 *b = F->block, more;
+    dir *d = dir_of(b[0]);
+    for (more = wimp(8, 0, b, 0, 0); more && more != ~0u; more = wimp(10, 0, b, 0, 0)) {
+        int x = b[1] - b[5], y = b[4] - b[6];
+        box c = { b[7] - x, b[8] - y, b[9] - x, b[10] - y };
+        for (int i = 0; d && i < d->n; i++) {
+            box o = both(place(d, i), c);
+            if (!empty(&o)) draw_entry(d, i);
+        }
+    }
+}
+
+/* ---- what can be done with files ---- */
+
+static void task_command(const char *command, const char *path)
+{
+    char line[PATH + 16];
+    add(add(line, command), path);
+    complain(start_task(line, 0));
+}
+static void open_entry(dir *d, int i, int inside, int close)
+{
+    const entry *e = &d->e[i];
+    char path[PATH];
+    u32 t = type_of(e);
+    path_of(path, d, e);
+    select(d, i, 0);
+    if (t == 0x1000 || (t == 0x2000 && inside)) {
+        if (close) close_dir(d);
+        new_dir(path);
+        return;
+    }
+    if (t == 0x2000) {
+        boot(path);
+        task_command("Run ", path);
+    } else {                                    /* does a task want it? */
+        u32 m[64];
+        mem_set(m, 0, sizeof m);
+        m[4] = 5;                               /* Message_DataOpen */
+        m[5] = d->window;
+        m[7] = W->mx;
+        m[8] = W->my;
+        m[10] = t < 0x1000 ? t : ~0u;
+        char *end = add((char *)(m + 11), path);
+        m[0] = (end + 4 - (char *)m) & ~3;
+        wimp(0x27, E_RECORDED, m, 0, 0);
+    }
+    if (close) close_dir(d);
+}
+
+/* command + each selected file + rest, then the windows are read again. */
+static void for_each(dir *d, const char *command, const char *rest)
+{
+    int n = d->n;
+    for (int i = 0; i < n; i++) {
+        if (!d->e[i].selected) continue;
+        add(path_of(add(F->line, command), d, &d->e[i]), rest);
+        err e = run_command(F->line);
+        if (e) {
+            u32 r[11] = { (u32)e, 3, (u32)"Filer" };
+            if (swi(0x400C0 + 0x1F, r) || r[1] == 2) break;
+        }
+    }
+}
+static void copy_files(dir *from, const char *to, int move)
+{
+    for (int i = 0; i < from->n; i++) {
+        if (!from->e[i].selected) continue;
+        char *p = path_of(add(F->line, "Copy "), from, &from->e[i]);
+        p = add(add(add(p, " "), to), ".");
+        add(add(p, from->e[i].name), move ? " ~CD~VRF" : " ~C~D~VRF");
+        err e = run_command(F->line);
+        if (e) {
+            u32 r[11] = { (u32)e, 3, (u32)"Filer" };
+            if (swi(0x400C0 + 0x1F, r) || r[1] == 2) break;
+        }
+    }
+    select_all(from, 0);
+    refresh(to);
+    if (move) refresh(from->path);
+}
+static void offer(dir *d, u32 window, int i, int x, int y)
+{
+    u32 m[64];
+    for (int j = 0; j < d->n; j++) {
+        const entry *e = &d->e[j];
+        if (!e->selected) continue;
+        mem_set(m, 0, sizeof m);
+        m[4] = 3;                               /* Message_DataLoad */
+        m[5] = window;
+        m[6] = i;
+        m[7] = x;
+        m[8] = y;
+        m[9] = e->length;
+        m[10] = type_of(e);
+        char *end = path_of((char *)(m + 11), d, e);
+        m[0] = (end + 4 - (char *)m) & ~3;
+        wimp(0x27, E_RECORDED, m, window, i);
+    }
+    select_all(d, 0);
+}
+
+/* ---- menus ---- */
+
+static void sort_and_display(maker *m, const dir *d)
+{
+    static const char *const names[] = { "Large icons", "Small icons", "Full info",
+        "Sort by name", "Sort by type", "Sort by size", "Sort by date" };
+    menu_start(m, F->display, MENU_WORDS, "Display");
+    for (int i = 0; i < 7; i++)
+        menu_item(m, (i == 2 ? M_LINE : 0) | (i < 3 ? d->shown == i : d->sorted == i - 3), 0, names[i]);
+}
+static void info_menu(const dir *d, int i)
+{
+    maker m;
+    const entry *e = &d->e[i];
+    char text[64];
+    menu_start(&m, F->info, MENU_WORDS, "Info");
+    menu_item(&m, 0, 0, e->name);
+    type_text(add(text, "Type   "), type_of(e));
+    menu_item(&m, 0, 0, text);
+    add_number(add(text, "Size   "), e->length);
+    menu_item(&m, 0, 0, text);
+    access_text(add(text, "Access "), e->attributes);
+    menu_item(&m, 0, 0, text);
+    date_text(add(text, "Date   "), e);
+    menu_item(&m, 0, 0, text);
+}
+static void open_menu(dir *d, int i, int x, int y)
+{
+    maker m, s;
+    char text[40];
+    int n;
+    if (i >= 0 && !selected(d)) { select(d, i, 1); F->menu_only = 1; }
+    else F->menu_only = 0;
+    n = selected(d);
+    for (i = 0; i < d->n && !d->e[i].selected; i++) ;
+    F->of = d;
+    sort_and_display(&s, d);
+    if (n) {
+        add(F->copy_name, d->e[i].name);
+        add(F->new_name, d->e[i].name);
+        type_text(F->type_name, type_of(&d->e[i]));
+        info_menu(d, i);
+        menu_start(&s, F->copy, 32, "Copy as");
+        menu_writable(&s, F->copy_name, 11, "A~ ");
+        menu_start(&s, F->rename, 32, "Rename as");
+        menu_writable(&s, F->new_name, 11, "A~ ");
+        menu_start(&s, F->type, 32, "Type");
+        menu_writable(&s, F->type_name, 9, "A~ ");
+        menu_start(&s, F->access, 64, "Access");
+        menu_item(&s, 0, 0, "Protected");
+        menu_item(&s, 0, 0, "Unprotected");
+        menu_start(&s, F->files, MENU_WORDS, n == 1 ? "File" : "Selection");
+        menu_item(&s, n == 1 ? 0 : M_SHADED, n == 1 ? F->copy : 0, "Copy");
+        menu_item(&s, n == 1 ? 0 : M_SHADED, n == 1 ? F->rename : 0, "Rename");
+        menu_item(&s, 0, 0, "Delete");
+        menu_item(&s, 0, F->access, "Access");
+        menu_item(&s, 0, F->type, "Set type");
+        menu_item(&s, 0, 0, "Stamp");
+        menu_item(&s, n == 1 ? 0 : M_SHADED, n == 1 ? F->info : 0, "Info");
+    }
+    menu_start(&s, F->create, 32, "New dir");
+    menu_writable(&s, F->dir_name, 11, "A~ ");
+    add(F->dir_name, "Directory");
+    menu_start(&m, F->menu, MENU_WORDS, "Filer");
+    menu_item(&m, 0, F->display, "Display");
+    if (n == 1) add(add(add(add(text, d->e[i].type == 2 ? "Dir." : "File"), " '"), d->e[i].name), "'");
+    else add(text, "Selection");
+    menu_item(&m, n ? 0 : M_SHADED, n ? F->files : 0, text);
+    menu_item(&m, d->n ? 0 : M_SHADED, 0, "Select all");
+    menu_item(&m, n ? M_LINE : M_LINE | M_SHADED, 0, "Clear selection");
+    menu_item(&m, 0, F->create, "New directory");
+    menu_item(&m, same(d->path + str_len(d->path) - 1, "$") ? M_SHADED : 0, 0, "Open parent");
+    menu_item(&m, 0, 0, "Read again");
+    wimp(0x14, 0, F->menu, x, y);
+}
+static void disc_menu(int x)
+{
+    maker m;
+    F->of = 0;
+    menu_start(&m, F->menu, MENU_WORDS, "ADFS");
+    menu_item(&m, 0, 0, "Open $");
+    menu_item(&m, 0, 0, "Free space");
+    menu_item(&m, 0, 0, "Compact");
+    menu_item(&m, 0, 0, "Dismount");
+    wimp(0x14, 0, F->menu, x, 96 + 4 * 44);
+}
+static void open_parent(const dir *d)
+{
+    char path[PATH];
+    int n = add(path, d->path) - path;
+    while (n && path[n] != '.') n--;
+    path[n] = 0;
+    if (n) new_dir(path);
+}
+static void file_choice(dir *d, const u32 *b)
+{
+    int i;
+    char path[PATH];
+    for (i = 0; i < d->n && !d->e[i].selected; i++) ;
+    if (i == d->n) return;
+    path_of(path, d, &d->e[i]);
+    switch (b[0]) {
+    case 0:
+        if (b[1] || same(F->copy_name, d->e[i].name)) return;
+        add(add(add(add(add(add(F->line, "Copy "), path), " "), d->path), "."), F->copy_name);
+        add(F->line + str_len(F->line), " ~C~VR");
+        complain(run_command(F->line));
+        break;
+    case 1:
+        if (b[1]) return;
+        add(add(add(add(add(add(F->line, "Rename "), path), " "), d->path), "."), F->new_name);
+        complain(run_command(F->line));
+        break;
+    case 2: {
+        static const oserror ask = { 0, "Delete the selected files?" };
+        u32 r[11] = { (u32)&ask, 3 | 4 | 16, (u32)"Filer" };
+        if (swi(0x400C0 + 0x1F, r) || r[1] != 1) return;
+        for_each(d, "Wipe ", " ~CR~VF");
+        break;
+    }
+    case 3:
+        if ((int)b[1] < 0) return;
+        for_each(d, "Access ", b[1] ? " WR/r" : " LWR/r");
+        break;
+    case 4:
+        if (b[1]) return;
+        add(add(path, " "), F->type_name);
+        for_each(d, "SetType ", path);
+        break;
+    case 5: for_each(d, "Stamp ", ""); break;
+    default: return;
+    }
+    read_again(d);
+}
+static void menu_choice(const u32 *b)
+{
+    dir *d = F->of;
+    if (!d) {
+        if (b[0] == 0) new_dir("adfs::0.$");
+        if (b[0] == 1) task_command("Free", "");
+        if (b[0] == 2) task_command("Compact", "");
+        if (b[0] == 3) {
+            while (F->dirs) close_dir(F->dirs);
+            F->booted_end = 0;
+            run_command("Close");
+        }
+        return;
+    }
+    switch (b[0]) {
+    case 0:
+        if ((int)b[1] < 0) return;
+        if (b[1] < 3) F->shown = d->shown = b[1];
+        else { F->sorted = d->sorted = b[1] - 3; sort(d); }
+        changed(d);
+        break;
+    case 1: file_choice(d, b + 1); break;
+    case 2: select_all(d, 1); break;
+    case 3: select_all(d, 0); break;
+    case 4:
+        if (b[1]) return;
+        add(add(add(add(F->line, "CDir "), d->path), "."), F->dir_name);
+        complain(run_command(F->line));
+        read_again(d);
+        break;
+    case 5: open_parent(d); break;
+    case 6: read_again(d); break;
+    }
+}
+
+/* ---- events ---- */
+
+static int shift(void)
+{
+    u32 r[11] = { 129, 0xFF, 0xFF };
+    swi(OS_Byte, r);
+    return (r[1] & 0xFF) == 0xFF;
+}
+static void clicked(const u32 *b)
+{
+    dir *d = dir_of(b[3]);
+    int x = b[0], y = b[1], i, over = -1;
+    u32 what = b[2];
+    window *w;
+    if (b[3] == ~1u) {
+        if (what == MENU) disc_menu(x - 64);
+        else new_dir("adfs::0.$");
+        return;
+    }
+    if (!d || !(w = find_window(d->window))) return;
+    x -= w->vis.x0 - w->sx;
+    y -= w->vis.y1 - w->sy;
+    for (i = 0; i < d->n; i++) {
+        box c = place(d, i);
+        if (x >= c.x0 && x < c.x1 && y >= c.y0 && y < c.y1) over = i;
+    }
+    if (what != MENU && F->menu_only) F->menu_only = 0;
+    switch (what) {
+    case MENU: open_menu(d, over, b[0] - 64, b[1]); break;
+    case SELECT << 8:
+        if (over < 0) select_all(d, 0);
+        else if (!d->e[over].selected) { select_all(d, 0); select(d, over, 1); }
+        break;
+    case ADJUST << 8:
+        if (over >= 0) select(d, over, !d->e[over].selected);
+        break;
+    case SELECT: case ADJUST:
+        if (over >= 0) open_entry(d, over, shift(), what == ADJUST);
+        break;
+    case SELECT << 4: case ADJUST << 4: {
+        u32 q[10] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        if (over >= 0) {
+            box c = place(d, over);
+            select(d, over, 1);
+            F->dragged = d;
+            F->boxed = 0;
+            q[1] = 5;
+            q[2] = c.x0 + w->vis.x0 - w->sx;
+            q[3] = c.y0 + w->vis.y1 - w->sy;
+            q[4] = q[2] + c.x1 - c.x0;
+            q[5] = q[3] + c.y1 - c.y0;
+        } else {
+            F->boxed = d;
+            F->dragged = 0;
+            q[1] = 6;
+            q[2] = q[4] = b[0];
+            q[3] = q[5] = b[1];
+            mem_copy(q + 6, &w->vis, 16);
+        }
+        F->drag_adjust = what == ADJUST << 4;
+        wimp(0x10, 0, q, 0, 0);
+        break;
+    }
+    }
+}
+static void dropped(const u32 *b)
+{
+    dir *d = F->dragged, *to;
+    if (F->boxed) {
+        window *w = find_window(F->boxed->window);
+        int ox = w->vis.x0 - w->sx, oy = w->vis.y1 - w->sy;
+        box c = { b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy };
+        for (int i = 0; i < F->boxed->n; i++) {
+            box o = both(place(F->boxed, i), c);
+            if (!empty(&o)) select(F->boxed, i, F->drag_adjust ? !F->boxed->e[i].selected : 1);
+        }
+        F->boxed = 0;
+        return;
+    }
+    F->dragged = 0;
+    if (!d) return;
+    u32 p[5];
+    wimp(0x0F, 0, p, 0, 0);
+    to = dir_of(p[3]);
+    if (to == d || p[3] == ~0u) return;
+    if (to) copy_files(d, to->path, shift());
+    else offer(d, p[3], p[4], p[0], p[1]);
+}
+static void message(u32 *b)
+{
+    dir *d;
+    switch (b[4]) {
+    case 1:                                     /* DataSave: to one of ours */
+        if (!(d = dir_of(b[5]))) return;
+        F->saving = d;
+        {
+            char name[16];
+            int n = text_length((char *)(b + 11));
+            if (n > 10) n = 10;
+            mem_copy(name, b + 11, n);
+            name[n] = 0;
+            char *end = add(add(add((char *)(b + 11), d->path), "."), name);
+            b[0] = (end + 4 - (char *)b) & ~3;
+            b[3] = b[2];
+            b[4] = 2;
+            wimp(0x27, E_MESSAGE, b, b[1], 0);
+        }
+        break;
+    case 3:                                     /* DataLoad: it is there now */
+        if (!(d = dir_of(b[5]))) return;
+        b[3] = b[2];
+        b[4] = 4;
+        wimp(0x27, E_MESSAGE, b, b[1], 0);
+        read_again(d);
+        break;
+    case 0x400: new_dir((char *)(b + 7)); break;
+    case 0x401: if ((d = dir_called((char *)(b + 5)))) close_dir(d); break;
+    case 0x402: boot((char *)(b + 5)); break;
+    }
+}
+
+void filer_task(void)
+{
+    static const u32 on_bar[9] = { ~1u, 0, 0, 80, 100, I_SPRITE | I_TEXT | I_HCENTRE | I_INDIRECT
+        | 3 << 12 | 7 << 24 | 1u << 28, (u32)":0", (u32)"Sfloppydisc", 3 };
+    u32 q[11] = { 200, 0x4B534154, (u32)"Filer" }, *b;
+    F = get_room(sizeof *F);
+    if (!F) return;
+    mem_set(F, 0, sizeof *F);
+    swi(0x400C0, q);
+    filer_handle = q[1];
+    F->drive_icon = wimp(2, 0, (void *)on_bar, 0, 0);
+    b = F->block;
+    for (;;) {
+        switch (wait_event(1, b, 0)) {
+        case E_REDRAW: draw_dir(); break;
+        case E_OPEN: open_dir(b); break;
+        case E_CLOSE: {
+            dir *d = dir_of(b[0]);
+            if (!d) break;
+            if (W->press.b == ADJUST) open_parent(d);
+            close_dir(d);
+            break;
+        }
+        case E_CLICK: clicked(b); break;
+        case E_DRAG: dropped(b); break;
+        case E_MENU: menu_choice(b); break;
+        case E_KEY: wimp(0x1C, b[6], 0, 0, 0); break;
+        case E_ACK:                             /* no task wants the file */
+            if (b[4] == 5) task_command("Run ", (char *)(b + 11));
+            break;
+        case E_MESSAGE: case E_RECORDED:
+            if (b[4] == 0) {
+                while (F->dirs) close_dir(F->dirs);
+                give_back(F);
+                F = 0;
+                return;
+            }
+            message(b);
+            break;
+        }
+    }
+}
+
+/* ---- *Filer_... ---- */
+
+static err tell_filer(u32 action, const char *name, int at)
+{
+    u32 m[64];
+    char *end;
+    int n = text_length(name);
+    if (!W || !F) return problem(0x284, "The desktop is not running");
+    if (n > 200) return problem(0x28E, "The name is too long");
+    mem_set(m, 0, sizeof m);
+    m[4] = action;
+    end = (char *)(m + at);
+    mem_copy(end, name, n);
+    m[0] = (at * 4 + n + 4) & ~3;
+    return send_message(E_MESSAGE, m, filer_handle, 0, 0);
+}
+err filer_open_command(const char *name) { return tell_filer(0x400, name, 7); }
+err filer_close_command(const char *name) { return tell_filer(0x401, name, 5); }
+err filer_boot_command(const char *name) { return tell_filer(0x402, name, 5); }
+err filer_run_command(const char *name)
+{
+    char line[260];
+    if (!W) return problem(0x284, "The desktop is not running");
+    if (text_length(name) > 250) return problem(0x28E, "The name is too long");
+    add(add(line, "Run "), name);
+    return start_task(line, 0);
+}

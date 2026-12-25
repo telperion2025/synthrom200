@@ -39,4 +39,6 @@ typedef struct { u32 r4, r5, r6, r7, r8, r9, r10, lr, r11, number, r0, r1, r2, r
 #define TICKS   WORD(0x3A0)
 #define RAM     WORD(0x20)
 #define VIDC    0x03400000u
+
+void wimp_reset(void);                          /* wimp.c: no desktop */
 #endif

@@ -86,6 +86,19 @@ static void read_pages(void)
     }
 }
 
+/* For the window manager: address ~0 takes the page away. */
+void k_put_page(u32 page, u32 address)
+{
+    if (address == ~0u) set_page(page, NOWHERE << 12, 3);
+    else set_page(page, address, 0);
+}
+u32 k_page_at(u32 address)
+{
+    u32 i;
+    for (i = 0; i < k.pages && k.map[i] != address >> 12; i++) ;
+    return i;
+}
+
 /* OS_ReadMemMapInfo, OS_ReadMemMapEntries and OS_SetMemMapEntries: r0 = list
  * of page number, address and protection, ended by -1.  Pages at 32 MB or
  * above are taken out of the map. */
@@ -337,6 +350,7 @@ void k_start(void)
 {
     k.step_x = k.step_y = 2;
     k.hidden = 0;
+    wimp_reset();
     read_pages();
     k_mode();
     k.x = (k.right + 1) / 2;

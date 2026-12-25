@@ -26,7 +26,9 @@ def where(path, option='00 (Off)', csd='$'):
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
-ROM_MODULES = ['No. Position Workspace Name', '  1 03825078 00000000  BASIC']
+ROM_MODULES = ['No. Position Workspace Name'] + [
+    re.compile(rf'  {n} 038[2-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
+        ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager'), 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -65,7 +67,7 @@ CHECKS = [
     ('modules', ROM_MODULES),
     ('rmload TestMod', []),
     ('modules', ROM_MODULES + [
-                 re.compile(r'  2 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
+                 re.compile(r'  6 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -238,6 +240,9 @@ BASIC_CHECKS = [
     ('BASIC -quit BArith', ['Numbers and text passed']),
     ('BASIC -quit BFlow', ['Statements passed']),
     ('BASIC -quit BAsm', ['Assembler passed']),
+    # The desktop ends when its program tells all tasks to quit.
+    (['desktop BASIC -quit BWimp', 'show BWimp$Result'], ['BWimp$Result : Windows passed'],
+     'show BWimp$Result'),
     # typed: a program is entered, listed, run, changed, saved and run again
     (['BASIC', '10FOR I%=1TO3', '20P."Line ";I%', '30N.', 'LIST', 'RUN', '20', '25PRINT I%*I%',
       'RENUMBER', 'LISTO 1', 'LIST', 'SAVE "Prog"', 'PRINT 1/0', '*echo Hi', 'QUIT'],
@@ -299,6 +304,10 @@ def session(cfg, disc, tag, checks):
             for line in lines:
                 rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
+                    _, rows, _ = s.settle()
+                # The desktop has ended when there is only a prompt again.
+                while line.startswith('desktop ') and [r for r in rows or [] if r.strip()] != ['*'] \
+                        and time.time() < end:
                     _, rows, _ = s.settle()
             while (not rows or rows[-1] != '*') and time.time() < end:
                 _, rows, _ = s.settle()

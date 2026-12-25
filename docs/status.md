@@ -126,8 +126,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   tints, palettes and screen banks. `PLOT` draws lines, points, rectangles,
   triangles, parallelograms, circles and their arcs, segments and sectors, and
   ellipses, fills areas and copies rectangles; `OS_Plot`, `OS_ReadPoint` and
-  `OS_ReadVduVariables` work. Patterns of colours (`VDU 23,2-5`)
-  and a visible text cursor are missing, and mode 7 shows ordinary text, not
+  `OS_ReadVduVariables` work. The text cursor
+  flashes and can be changed (`VDU 23,0` and `23,1`). Patterns of colours
+  (`VDU 23,2-5`) are missing, and mode 7 shows ordinary text, not
   teletext. The self-tests at boot still use the older text driver in
   `mksynthrom.c`. Font: printable ASCII
   0x20-0x7E, original 5x8 glyphs, RISC OS bit order (bit 7 leftmost).
@@ -142,6 +143,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   122, 129), the character at the cursor (135), the keyboard buffer (138, 145,
   152) and CMOS RAM (161, 162). `*FX 4,1` makes the cursor keys and Copy
   characters.
+- **Mouse and pointer** (`rom/c/kernel.c`): movements and buttons, `OS_Mouse`
+  with its buffer, `OS_Word` 21, `OS_Byte` 106, pointers of 32 by 32 pixels
+  in three colours, event 10.
 - **Keyboard:** full Archimedes keyboard protocol over the KART (HRST/RAK1/
   RAK2 handshake, two-byte key data acknowledged with BACK/SACK). Key codes
   are the documented low-level key numbers. Shift and Escape are verified
@@ -168,8 +172,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*SetEval`, `*SetMacro`, `*Show`, `*Time`, `*Unset`.
   Lines that start with `|` are comments. `*Opt 4` is stored on the disc but
   boot does not act on it.
-- **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`, `*Desktop`
-  (stub); several are partial, see the backlog.
+- **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`; several are partial, see the backlog.
 
 ## Real software tried
 
@@ -224,6 +227,33 @@ The C code is compiled for the ARM2 with GCC 6.3.1 by `rom/c/build.sh`. Its
 output, `rom/c/image.inc`, is in the repository, so that the ROM can be built
 without an ARM compiler; CI compiles it again and compares.
 
+## The desktop
+
+`*Desktop [<command>]` starts it, in mode 12; Exit in the menu of the icon at
+the right of the icon bar ends it. It is written in C from the published
+descriptions of RISC OS 2 (`rom/c/`), its look and its icons are this
+project's own.
+
+- **Window manager** (`wimp.c`, `wimpwin.c`, `wimpdraw.c`, `wimpin.c`): tasks
+  that take turns in `Wimp_Poll`, each with its own memory at &8000; windows
+  with title, scroll bars and tools; icons with text and sprites, all button
+  types, icons to type into with the caret; menus with submenus, windows as
+  submenus and items to type into; drag boxes; messages; templates; error
+  boxes; a window for the text of programs that do not know the desktop.
+  Commands `*WimpSlot`, `*WimpTask`, `*IconSprites`, `*Pointer`.
+- **Task manager** (`manager.c`): tasks with their memory, starting and ending
+  them, changing the mode, and a command line with F12.
+- **Filer** (`filer.c`): windows with the files of directories as icons or
+  with full information, sorted by name, type, size or date; opening and
+  running by a double click; copying by dragging (with Shift: moving); menus
+  to copy, rename, delete, protect, set types and make directories. It passes
+  files to applications and takes files saved by them. Commands
+  `*Filer_OpenDir`, `*Filer_CloseDir`, `*Filer_Run`, `*Filer_Boot`.
+
+Missing: outline fonts, sprites for the tools of windows, hard discs, the RAM
+disc and the network, the palette utility, and starting in the desktop after
+a reset.
+
 ## Fixed in the Arculator bring-up (December 2026)
 
 These were all invisible to the previous test set-up, which assumed
@@ -257,11 +287,9 @@ behaviour no real Archimedes has:
 - Most of RISC OS 2.00 is missing or stubbed: see the backlog.
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
-- There are no characters above 127 unless a program defines them, and no
-  mouse pointer.
+- There are no characters above 127 unless a program defines them.
 - The boot path still runs the self-test probes that write the marker
   words at physical 0x100-0x1FF and 0x540-0x67F.
-- `*DESKTOP` is a stub that prints a banner.
 - 512 KB machines are not supported.
 - The floppy driver writes the target track to the WD1772 track register
   before a seek. Emulators accept this, but a real controller would not
