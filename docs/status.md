@@ -63,8 +63,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
 - **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
   `OS_SerialOp` and `OS_PrintChar` find no device, `OS_ChangedBox` gives the
-  whole screen, and `OS_ReadMemMapEntries`, `OS_SetMemMapEntries`,
-  `OS_BreakPt` and `OS_CRC` are missing.
+  whole screen, and `OS_ReadMemMapEntries`, `OS_SetMemMapEntries` and
+  `OS_BreakPt` are missing.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. ADFS files can be opened for
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
@@ -186,6 +186,11 @@ repository:
   and of a file, and a search all work. Its C library was made for processors
   with `MRS`, which the ARM2 of an A3000 does not have, so the emulator had to
   provide that; on an ARM2 it stops with "No store left".
+- **Director 0.32** (GPL): the modules Director, SWIModule and CommandBASIC
+  load, and those star commands of the first two that need no desktop or
+  BASIC work. Director checks itself with `OS_CRC` before it starts. Removing
+  CommandBASIC stops the prompt: it writes past the end of the memory that it
+  claimed, over the list of blocks of the module area.
 - Programs that need the Shared C Library do not run: the only copies tried
   are compressed in a way that needs RISC OS 3.10.
 

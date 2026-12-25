@@ -95,6 +95,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x54, 0x54, "iq_add_callback" }, { 0x55, 0x55, "cs_handler" },
         { 0x56, 0x56, "oc_ret" },       { 0x57, 0x57, "cs_serial" },
         { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "cs_changed" },
+        { 0x5B, 0x5B, "cs_crc" },
         { 0x5C, 0x5C, "cs_dynamic" },   { 0x5D, 0x5D, "cs_no_printer" },
         { 0x4F, 0x4F, "cs_sort" },      { 0xC0, 0xC0, "cs_standard" },
         { 0xC1, 0xC1, "cs_date" },      { 0xD0, 0xE8, "cs_convert" },
@@ -309,6 +310,34 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(0, 'y'));
     I(COND_EQ(A_ORR_IMM(4, 4, 0x40000000u)));
     I(A_STR(4, 13, F_LR));
+    I(A_STR(0, 13, F_R0));
+    B("oc_ret");
+    /* OS_CRC: r0 = CRC so far, r1 = start, r2 = end, r3 = step -> r0.
+     * CRC-16 with the polynomial &8005, low bits first. */
+    L("cs_crc");
+    I(A_MOV_IMM(6, 0xA000));
+    I(A_ORR_IMM(6, 6, 1));
+    I(A_CMP_IMM(3, 0));
+    BEQ("cs_crc_end");
+    L("cs_crc_byte");
+    I(A_SUB_REG(5, 2, 1));
+    I(A_CMP_IMM(5, 0));
+    BEQ("cs_crc_end");
+    I(A_EOR_REG(5, 5, 3));
+    I(A_CMP_IMM(5, 0));
+    BMI("cs_crc_end");                          /* the step went past r2 */
+    I(A_LDRB(4, 1, 0));
+    I(A_EOR_REG(0, 0, 4));
+    I(A_MOV_IMM(5, 8));
+    L("cs_crc_bit");
+    I(A_TST_IMM(0, 1));
+    I(A_LSR_IMM(0, 0, 1));
+    I(COND_NE(A_EOR_REG(0, 0, 6)));
+    I(A_SUBS_IMM(5, 5, 1));
+    BNE("cs_crc_bit");
+    I(A_ADD_REG(1, 1, 3));
+    B("cs_crc_byte");
+    L("cs_crc_end");
     I(A_STR(0, 13, F_R0));
     B("oc_ret");
     /* OS_ChangedBox: r0 = 0: off, 1: on, 2: nothing has changed, -1: read ->

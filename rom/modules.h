@@ -1471,8 +1471,9 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     L("cm_help_code");
     I(A_CMP_IMM(2, 0));
     BEQ("cm_help_syntax");
-    L("cm_help_text");
+    L("cm_help_text");                          /* the text has the syntax */
     CALL("md_text");
+    B("cm_help_name");
     L("cm_help_syntax");
     I(A_LDR(1, 7, MN_BASE));
     I(A_LDR(2, 8, 8));
