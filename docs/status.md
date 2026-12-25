@@ -124,9 +124,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Display** (`rom/vdu.h`): modes 0-15 with their real sizes and colours,
   the VDU codes 0-31 and 127, text and graphics windows, 256 colours with
   tints, palettes and screen banks. `PLOT` draws lines, points, rectangles,
-  triangles, parallelograms, circles and ellipses, fills areas and copies
-  rectangles; `OS_Plot`, `OS_ReadPoint` and `OS_ReadVduVariables` work. Arcs,
-  segments and sectors (`PLOT` 160-183), patterns of colours (`VDU 23,2-5`)
+  triangles, parallelograms, circles and their arcs, segments and sectors, and
+  ellipses, fills areas and copies rectangles; `OS_Plot`, `OS_ReadPoint` and
+  `OS_ReadVduVariables` work. Patterns of colours (`VDU 23,2-5`)
   and a visible text cursor are missing, and mode 7 shows ordinary text, not
   teletext. The self-tests at boot still use the older text driver in
   `mksynthrom.c`. Font: printable ASCII
