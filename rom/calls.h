@@ -16,9 +16,11 @@
 #define CS_SORT    0x088u       /* OS_HeapSort: type or routine, its r12 */
 #define CS_GSEND   0x090u       /* OS_GSInit: end of the text */
 #define CS_KEYS    0x094u       /* OS_InstallKeyHandler */
+#define CS_CHANGED 0x098u       /* OS_ChangedBox: 5 words */
 #define CS_GS      0x100u       /* text made by OS_GSInit */
 #define CS_FORMAT  0x200u       /* Sys$DateFormat; OS_ReadArgs: a number */
 #define CS_SIZE    0x300u
+#define SCREEN_SIZE 163840u     /* OS_ReadVduVariables 150 */
 #define CS_ROM     0x79000u     /* ROM offset of the tables below */
 #define CS_NAMES   CS_ROM       /* weekdays and months, 10 bytes each */
 #define CS_CODES   (CS_ROM + 0x100u)    /* of dates: {letters, kind, part} */
@@ -59,7 +61,6 @@ static const struct date_code date_codes[] = {
 /* Like FAIL_IF, but r12 is only changed if it fails. */
 #define FAIL_ON(cond, err) do { I(COND((cond) >> 28, A_MOV_IMM(12, err))); \
                                 TO(cond, "oc_fail"); } while (0)
-#define A_AND_REG(rd, rn, rm) (0xE0000000u | (uint32_t)(rn) << 16 | (uint32_t)(rd) << 12 | (uint32_t)(rm))
 #define UPPER(r) do { I(A_CMP_IMM(r, 'a')); I(COND_CS(A_SUB_IMM(r, r, 32))); } while (0)
 
 static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
@@ -78,16 +79,23 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* From the dispatcher: r12 = the number of a SWI not in its table. */
     static const struct { uint8_t first, last; const char *to; } calls[] = {
-        { 0x18, 0x19, "cs_none" },      { 0x1A, 0x1A, "cs_memc" },
+        { 0x12, 0x12, "cs_setenv" },    { 0x18, 0x19, "cs_none" },      { 0x1A, 0x1A, "cs_memc" },
         { 0x1C, 0x1C, "cs_mouse" },     { 0x1D, 0x1D, "cs_heap" },
         { 0x25, 0x25, "cs_gsinit" },    { 0x26, 0x26, "cs_gsread" },
         { 0x28, 0x28, "cs_convert" },   { 0x2A, 0x2A, "cs_area" },
         { 0x2E, 0x2E, "sp_swi" },       { 0x32, 0x32, "vd_swi_read" },  { 0x45, 0x45, "vd_swi_plot" },
-        { 0x2F, 0x2F, "cs_palette" },   { 0x35, 0x35, "cs_modevar" },
+        { 0x34, 0x34, "iq_call_vector" }, { 0x2F, 0x2F, "cs_palette" },   { 0x35, 0x35, "cs_modevar" },
         { 0x36, 0x37, "oc_ret" },       { 0x3A, 0x3A, "cs_address" },
         { 0x3E, 0x3E, "cs_keys" },      { 0x3F, 0x3F, "cs_mode" },
         { 0x41, 0x41, "cs_screen" },    { 0x44, 0x44, "cs_pretty" },
         { 0x49, 0x49, "cs_args" },      { 0x4A, 0x4A, "cs_ramfs" },
+        { 0x48, 0x48, "cs_writeenv" }, { 0x4B, 0x4B, "iq_claim_device" }, { 0x4C, 0x4C, "iq_release_device" },
+        { 0x4D, 0x4D, "cs_delink" },    { 0x4E, 0x4E, "oc_ret" },
+        { 0x50, 0x50, "cs_die" },       { 0x51, 0x51, "cs_pages" },
+        { 0x54, 0x54, "iq_add_callback" }, { 0x55, 0x55, "cs_handler" },
+        { 0x56, 0x56, "oc_ret" },       { 0x57, 0x57, "cs_serial" },
+        { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "cs_changed" },
+        { 0x5C, 0x5C, "cs_dynamic" },   { 0x5D, 0x5D, "cs_no_printer" },
         { 0x4F, 0x4F, "cs_sort" },      { 0xC0, 0xC0, "cs_standard" },
         { 0xC1, 0xC1, "cs_date" },      { 0xD0, 0xE8, "cs_convert" },
         { 0xEB, 0xEC, "cs_filesize" } };
@@ -182,6 +190,175 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BHI("oc_ret");
     L("cs_carry_clear");
     CARRY_CLEAR();
+    B("oc_ret");
+    /* OS_SetEnv: like OS_ChangeEnvironment for r0 = exit handler, r1 = end of
+     * memory, r4-r7 = handlers of errors in hardware; r2 = end of the
+     * application space, r3 = 0. */
+    L("cs_setenv");
+    static const uint8_t setenv[][2] = {        /* where in the frame, slot */
+        { F_R0, 11 }, { F_R1, 0 }, { F_R4, 1 }, { F_R5, 2 }, { F_R6, 3 }, { F_R4 + 12, 4 } };
+    for (unsigned i = 0; i < sizeof setenv / 2; i++) {
+        I(A_LDR(1, 13, setenv[i][0]));
+        I(A_MOV_IMM(0, setenv[i][1]));
+        I(A_MOV_IMM(2, 0));
+        I(A_MOV_IMM(3, 0));
+        I(A_SWI(OS_ChangeEnvironment | OS_X));
+        I(COND_VC(A_STR(1, 13, setenv[i][0])));
+    }
+    CALL("md_limit");
+    I(A_STR(2, 13, F_R2));
+    I(A_MOV_IMM(0, 0));
+    I(A_STR(0, 13, F_R3));
+    B("oc_ret");
+    /* OS_DelinkApplication: a program's vectors go when it ends, so the list
+     * is empty. */
+    L("cs_delink");
+    I(A_SUBS_IMM(1, 1, 4));
+    I(COND_CS(A_MOV_IMM(2, 0)));
+    I(COND_CS(A_SUB_IMM(2, 2, 1)));
+    I(COND_CS(A_STR(2, 0, 0)));
+    I(COND_CS(A_STR(1, 13, F_R1)));
+    B("oc_ret");
+    /* OS_WriteEnv: r0 = command line, r1 = time, for OS_GetEnv */
+    L("cs_writeenv");
+    I(A_MOV_REG(4, 0));
+    I(A_MOV_REG(5, 1));
+    I(A_SWI(OS_GetEnv | OS_X));                 /* -> r0, r2 */
+    I(A_MOV_IMM(6, 255));
+    L("cs_writeenv_char");
+    I(A_LDRB_POST(3, 4, 1));
+    I(A_CMP_IMM(3, ' '));
+    I(COND_LO(A_MOV_IMM(3, 0)));
+    I(A_STRB_POST(3, 0, 1));
+    BLO("cs_writeenv_time");
+    I(A_SUBS_IMM(6, 6, 1));
+    BNE("cs_writeenv_char");
+    I(A_STRB(6, 0, 0));
+    L("cs_writeenv_time");
+    for (unsigned i = 0; i < 5; i++) {
+        I(A_LDRB(3, 5, i));
+        I(A_STRB(3, 2, i));
+    }
+    B("oc_ret");
+    /* OS_ExitAndDie: OS_Exit after removing module r3 */
+    L("cs_die");
+    I(A_MOV_REG(1, 3));
+    I(A_MOV_IMM(0, 4));
+    I(A_SWI(OS_Module | OS_X));
+    I(A_ADD_IMM(12, 13, F_R0));
+    I(A_LDM_NOWB(12, 0x0007u));
+    SWI_(OS_Exit);
+    /* OS_ReadMemMapInfo: r0 = size of a page, r1 = how many */
+    L("cs_pages");
+    I(A_MOV_IMM(0, 0x20));
+    I(A_LDR(0, 0, 0));
+    I(A_LSR_IMM(0, 0, 7));
+    I(A_STR(0, 13, F_R0));
+    I(A_MOV_IMM(0, 128));
+    I(A_STR(0, 13, F_R1));
+    B("oc_ret");
+    /* OS_ReadDefaultHandler: r0 = number -> r1-r3 */
+    L("cs_handler");
+    I(A_MOV_IMM(4, 0));
+    I(A_STR(4, 13, F_R2));
+    I(A_STR(4, 13, F_R3));
+    I(A_CMP_IMM(0, 6));
+    I(COND_NE(A_CMP_IMM(0, 9)));
+    I(COND_NE(A_CMP_IMM(0, 10)));
+    I(COND_NE(A_CMP_IMM(0, 11)));
+    BNE("cs_handler_set");
+    I(A_MOV_IMM(4, ROM_BASE_ADDR));
+    I(A_ADD_IMM(4, 4, OC_DEFAULT & 0xFF000u));
+    I(A_ADD_IMM(4, 4, OC_DEFAULT & 0xFFFu));
+    L("cs_handler_set");
+    I(A_STR(4, 13, F_R1));
+    B("oc_ret");
+    /* OS_SerialOp and OS_PrintChar: there is no such device; C set means that
+     * a byte was not sent or received. */
+    L("cs_serial");
+    I(A_CMP_IMM(0, 7));
+    FAIL_IF(IF_HS, E_REASON);
+    I(A_CMP_IMM(0, 0));
+    I(A_MOV_IMM(4, 0));
+    I(COND_EQ(A_STR(4, 13, F_R2)));
+    I(A_CMP_IMM(0, 3));
+    I(COND_NE(A_CMP_IMM(0, 4)));
+    I(COND_NE(A_STR(4, 13, F_R1)));
+    BNE("oc_ret");
+    L("cs_no_printer");
+    CARRY_SET();
+    B("oc_ret");
+    /* OS_ReadSysInfo: 0: r0 = size of the screen memory */
+    L("cs_sysinfo");
+    I(A_CMP_IMM(0, 0));
+    FAIL_IF(IF_NE, E_REASON);
+    I(A_MOV_IMM(0, SCREEN_SIZE));
+    I(A_STR(0, 13, F_R0));
+    B("oc_ret");
+    /* OS_Confirm: r0 = a key in lower case; Z: it was Y, C: Escape */
+    L("cs_confirm");
+    I(A_SWI(OS_ReadC | OS_X));
+    BVS("oc_ret");
+    I(A_LDR(4, 13, F_LR));
+    I(A_BIC_IMM(4, 4, 0x60000000u));
+    I(COND_CS(A_ORR_IMM(4, 4, C_FLAG)));
+    I(A_CMP_IMM(0, 'A'));
+    I(COND_CS(A_CMP_IMM(0, 'Z' + 1)));
+    I(COND_LO(A_CMP_IMM(0, 'A')));
+    I(COND_CS(A_ORR_IMM(0, 0, 0x20)));
+    I(A_CMP_IMM(0, 'y'));
+    I(COND_EQ(A_ORR_IMM(4, 4, 0x40000000u)));
+    I(A_STR(4, 13, F_LR));
+    I(A_STR(0, 13, F_R0));
+    B("oc_ret");
+    /* OS_ChangedBox: r0 = 0: off, 1: on, 2: nothing has changed, -1: read ->
+     * r0 = off or on before, r1 -> {off or on, box in pixels}.  The box is the
+     * whole screen. */
+    L("cs_changed");
+    CS(4, CS_CHANGED);
+    I(A_LDR(5, 4, 0));
+    I(A_STR(5, 13, F_R0));
+    I(A_STR(4, 13, F_R1));
+    I(A_CMP_IMM(0, 2));
+    I(COND_LO(A_STR(0, 4, 0)));
+    I(A_MOV_IMM(5, 0));
+    I(A_STR(5, 4, 4));
+    I(A_STR(5, 4, 8));
+    for (unsigned i = 0; i < 2; i++) {          /* its size - 1 */
+        I(A_SUB_IMM(0, 5, 1));                  /* -1: this mode */
+        I(A_MOV_IMM(1, 11 + i));
+        SWI_(0x35);                              /* OS_ReadModeVariable */
+        I(A_STR(2, 4, 12 + 4 * i));
+    }
+    B("oc_ret");
+    /* OS_ReadDynamicArea: r0 = number -> r0, r1 = address, size */
+    L("cs_dynamic");
+    I(A_CMP_IMM(0, 6));
+    FAIL_IF(IF_HS, E_AREA);
+    I(A_MOV_IMM(1, 0));
+    I(A_CMP_IMM(0, 1));
+    BEQ("cs_dynamic_rma");
+    I(A_CMP_IMM(0, 2));
+    BEQ("cs_dynamic_screen");
+    I(COND_LO(A_MOV_IMM(4, 0x1C00000)));        /* 0: system heap */
+    I(A_CMP_IMM(0, 4));
+    I(COND_LO(A_CMP_IMM(0, 3)));
+    I(COND_EQ(A_MOV_IMM(4, 0x1400000)));        /* 3: sprites */
+    I(A_CMP_IMM(0, 4));
+    I(COND_EQ(A_MOV_IMM(4, 0x1E00000)));        /* fonts */
+    I(COND_HI(A_MOV_IMM(4, 0x1000000)));        /* RAM disc */
+    B("cs_dynamic_set");
+    L("cs_dynamic_rma");
+    MEMORY_LIMIT(4, 1);
+    I(A_MOV_IMM(4, HEAP_BASE));
+    B("cs_dynamic_set");
+    L("cs_dynamic_screen");
+    I(A_MOV_IMM(4, 0x2000000));
+    I(A_ADD_IMM(4, 4, R2_SCREEN_OFF));
+    I(A_MOV_IMM(1, SCREEN_SIZE));
+    L("cs_dynamic_set");
+    I(A_STR(4, 13, F_R0));
+    I(A_STR(1, 13, F_R1));
     B("oc_ret");
     /* OS_InstallKeyHandler: remembered, not used. */
     L("cs_keys");

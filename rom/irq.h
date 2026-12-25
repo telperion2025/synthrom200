@@ -28,6 +28,10 @@
 #define IQ_VSYNC   0x10u    /* vertical syncs not yet passed on */
 #define IQ_RETURN  0x14u    /* return address of an IRQ that does a callback */
 #define IQ_ESCAPE  0x18u    /* Escape was pressed, handler not yet called */
+#define IQ_CLAIMED 0x1Cu    /* some vector was claimed */
+#define IQ_ADDED   0x20u    /* 3 x {routine, r12}: OS_AddCallBack */
+#define IQ_NADDED  3u
+#define IQ_DEVICES 0x38u    /* bit n: device n was claimed */
 #define IQ_VECTORS 0x40u    /* {vector + 1, routine, r12}, oldest first */
 #define IQ_NVEC    16u
 #define IQ_TICKERS 0x100u   /* {due, routine, r12, interval or 0} */
@@ -38,8 +42,11 @@
 #define TICKS      0x3A0u   /* OS_ReadMonotonicTime */
 #define EVENT_MASK 0xA0u    /* + 0x1A00: bit n for event n */
 #define V_IRQ      0x02u
+#define V_DEVICE   0x40u    /* + device number 0-15 */
 #define V_EVENT    0x10u
 #define V_TICKER   0x1Cu
+#define V_UNKNOWN  0x18u    /* UKSWIV */
+#define IQ_NVECTOR 0x24u    /* numbers there are */
 #define EV_VSYNC   4u
 #define EV_TIMER   5u
 #define EV_KEY     11u
@@ -194,6 +201,11 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(12, R2_IOC_BASE));
     I(A_LDRB(4, 12, 0x14));
     I(A_LDRB(5, 12, 0x24));
+    IQ(6);                                      /* OS_ClaimDeviceVector */
+    I(A_LDR(6, 6, IQ_DEVICES));
+    I(A_CMP_IMM(6, 0));
+    BNE("iq_device");
+    L("iq_no_device");
     I(A_AND_IMM(4, 4, 0x28));
     I(A_AND_IMM(5, 5, 0x80));
     I(A_ORR_REG(4, 4, 5));
@@ -234,6 +246,111 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("iq_return");
     I(0xE8FD900Fu);                             /* LDMFD r13!,{r0-r3,r12,pc}^ */
 
+    /* r4, r5 = IOC requests, r6 = claimed devices, r12 = IOC.  The highest
+     * device that asks gets the interrupt, with r3 = IOC. */
+    L("iq_device");
+    I(A_ORR_REG_LSL(7, 4, 5, 8));
+    I(A_TST_REG(7, 6));
+    BEQ("iq_no_device");
+    I(A_AND_REG(7, 7, 6));
+    I(A_MOV_IMM(8, V_DEVICE + 16));
+    I(A_MOV_LSL(7, 7, 15));
+    L("iq_device_next");
+    I(A_SUB_IMM(8, 8, 1));
+    I(0xE1B07087u);                             /* MOVS r7, r7, LSL #1 */
+    TO(0x5A000000u, "iq_device_next");          /* BPL */
+    I(A_MOV_REG(3, 12));
+    I(A_MOV_REG(12, 8));
+    CALL("iq_vector");
+    I(A_MOV_IMM(12, R2_IOC_BASE));
+    I(A_LDRB(4, 12, 0x14));
+    I(A_LDRB(5, 12, 0x24));
+    B("iq_no_device");
+    /* OS_ClaimDeviceVector and OS_ReleaseDeviceVector: r0 = device, r1 =
+     * routine, r2 = its r12. */
+    L("iq_claim_device");
+    I(A_BIC_IMM(4, 0, 0x80000000u));
+    I(A_CMP_IMM(4, 16));
+    FAIL_IF(IF_HS, E_VECTOR);
+    IQ(5);
+    I(A_LDR(6, 5, IQ_DEVICES));
+    I(A_MOV_IMM(7, 1));
+    I(0xE1866417u);                             /* ORR r6, r6, r7, LSL r4 */
+    I(A_STR(6, 5, IQ_DEVICES));
+    I(A_ADD_IMM(0, 4, V_DEVICE));
+    CALL("iq_find");
+    I(A_CMP_IMM(7, 0));
+    TO(0x1B000000u, "iq_drop");
+    B("iq_add");
+    L("iq_release_device");
+    I(A_BIC_IMM(4, 0, 0x80000000u));
+    I(A_AND_IMM(4, 4, 15));
+    I(A_ADD_IMM(0, 4, V_DEVICE));
+    CALL("iq_find");
+    I(A_CMP_IMM(7, 0));
+    FAIL_IF(IF_EQ, E_NOVECTOR);
+    CALL("iq_drop");
+    I(A_MOV_IMM(6, IQ_NVEC));                   /* none left? */
+    IQ(5);
+    I(A_ADD_IMM(7, 5, IQ_VECTORS));
+    I(A_ADD_IMM(8, 0, 1));
+    L("iq_release_next");
+    I(A_LDR(9, 7, 0));
+    I(A_CMP_R(9, 8));
+    BEQ("oc_ret");
+    I(A_ADD_IMM(7, 7, 12));
+    I(A_SUBS_IMM(6, 6, 1));
+    BNE("iq_release_next");
+    I(A_LDR(6, 5, IQ_DEVICES));
+    I(A_MOV_IMM(7, 1));
+    I(0xE1C66417u);                             /* BIC r6, r6, r7, LSL r4 */
+    I(A_STR(6, 5, IQ_DEVICES));
+    B("oc_ret");
+
+    /* OS_AddCallBack: r0 = routine, r1 = its r12, called once when a SWI
+     * returns to the program or the prompt waits. */
+    L("iq_add_callback");
+    IQ(4);
+    I(A_MOV_IMM(5, IQ_NADDED));
+    L("iq_add_callback_next");
+    I(A_LDR(6, 4, IQ_ADDED));
+    I(A_CMP_IMM(6, 0));
+    I(COND_EQ(A_STR(0, 4, IQ_ADDED)));
+    I(COND_EQ(A_STR(1, 4, IQ_ADDED + 4)));
+    BEQ("oc_ret");
+    I(A_ADD_IMM(4, 4, 8));
+    I(A_SUBS_IMM(5, 5, 1));
+    BNE("iq_add_callback_next");
+    FAIL(E_RMA);
+    /* Calls them.  Keeps all registers but r14. */
+    L("iq_added");
+    PUSH(0x5FFFu);
+    I(A_MOV_IMM(7, 0x1A00));                    /* the last error stays */
+    I(A_LDM_NOWB(7, 0x0007u));
+    PUSH(0x0007u);
+    L("iq_added_next");
+    IQ(4);
+    I(A_LDR(5, 4, IQ_ADDED));
+    I(A_LDR(12, 4, IQ_ADDED + 4));
+    I(A_CMP_IMM(5, 0));
+    BEQ("iq_added_end");
+    for (uint32_t i = 0; i < (IQ_NADDED - 1) * 8; i += 4) {
+        I(A_LDR(6, 4, IQ_ADDED + 8 + i));
+        I(A_STR(6, 4, IQ_ADDED + i));
+    }
+    I(A_MOV_IMM(6, 0));
+    I(A_STR(6, 4, IQ_ADDED + (IQ_NADDED - 1) * 8));
+    I(A_MOV_REG(14, 15));
+    I(A_MOV_REG(15, 5));
+    TEQP(PSR_I | 3);
+    B("iq_added_next");
+    L("iq_added_end");
+    POP(0x0007u);
+    I(A_MOV_IMM(7, 0x1A00));
+    I(A_STMIA(7, 0x0007u));
+    POP(0x5FFFu);
+    RET();
+
     /* End of a SWI, for the return address in r14: passes on the ticks that
      * were counted in SWIs, or a program that does little else would keep
      * them waiting; and does the callback if one is wanted.  Both only on the
@@ -257,6 +374,14 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(7, 4, 8));
     POP(0x40F0u);
     L("iq_swi_passed");
+    IQ(12);
+    I(A_LDR(12, 12, IQ_ADDED));
+    I(A_CMP_IMM(12, 0));
+    BEQ("iq_swi_added");
+    PUSH(0x4000u);
+    CALL("iq_added");
+    POP(0x4000u);
+    L("iq_swi_added");
     IQ(12);
     I(A_LDR(12, 12, IQ_CALL));
     I(A_CMP_IMM(12, 0));
@@ -437,9 +562,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* Calls the claimants of vector r12, the latest first, with r0-r9 and
      * their own r12.  One returns to r14 to pass the call on, or to the
      * address on the stack to keep it.  Returns r12 = 1 if one kept it; r10
-     * and r11 are used, r0-r9 are what they left. */
+     * is used, r0-r9 are what they left.  They also get the caller's r11. */
     L("iq_vector");
-    PUSH(0x4000u);
+    PUSH(0x4800u);
     PUSH(0x1000u);
     I(A_MOV_IMM(11, (IQ_NVEC - 1) * 12));
     L("iq_vector_next");
@@ -454,10 +579,11 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("iq_vector_skip");
     I(A_LDR(12, 10, 8));
     I(A_LDR(10, 10, 4));
+    I(A_LDR(11, 13, 8));
     CALL("iq_vector_call");
     /* kept */
     I(A_MOV_IMM(12, 1));
-    I(A_ADD_IMM(13, 13, 8));
+    I(A_ADD_IMM(13, 13, 12));
     POP(0x8000u);
     L("iq_vector_call");
     PUSH(0x4000u);
@@ -469,8 +595,124 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUBS_IMM(11, 11, 12));
     TO(0x5A000000u, "iq_vector_next");          /* BPL */
     I(A_MOV_IMM(12, 0));
-    I(A_ADD_IMM(13, 13, 4));
+    I(A_ADD_IMM(13, 13, 8));
     POP(0x8000u);
+
+    /* From the dispatcher, r12 = the number of a SWI up to &46: its vector,
+     * if it has one that is claimed.  The claimants get the caller's r0-r9.
+     * If none keeps the call, the ROM's own routine follows. */
+    static const uint8_t vectors[][2] = {        /* SWI, vector */
+        { OS_WriteC, 0x03 }, { OS_ReadC, 0x04 }, { OS_CLI, 0x05 }, { OS_Byte, 0x06 },
+        { OS_Word, 0x07 }, { OS_File, 0x08 }, { OS_Args, 0x09 }, { OS_BGet, 0x0A },
+        { OS_BPut, 0x0B }, { OS_GBPB, 0x0C }, { OS_Find, 0x0D }, { OS_ReadLine, 0x0E },
+        { 0x29, 0x0F }, { 0x1C, 0x1A }, { 0x33, 0x1D }, { 0x40, 0x1E }, { 0x2E, 0x1F } };
+    L("iq_swi");
+    IQ(4);
+    I(A_LDR(5, 4, IQ_CLAIMED));
+    I(A_CMP_IMM(5, 0));
+    BEQ("iq_swi_default");
+    I(A_MOV_IMM(5, 0));
+    for (unsigned i = 0; i < sizeof vectors / 2; i++) {
+        I(A_CMP_IMM(12, vectors[i][0]));
+        I(COND_EQ(A_MOV_IMM(5, vectors[i][1])));
+    }
+    I(A_CMP_IMM(5, 0));
+    BNE("iq_swi_call");
+    /* Text goes through WrchV one character at a time. */
+    I(A_CMP_IMM(12, OS_Write0));
+    I(COND_EQ(A_MOV_REG(6, 0)));
+    BEQ("iq_text");
+    I(A_CMP_IMM(12, OS_WriteN));
+    I(COND_EQ(A_MOV_REG(6, 0)));
+    I(COND_EQ(A_MOV_REG(7, 1)));
+    BEQ("iq_text_n");
+    I(A_CMP_IMM(12, OS_NewLine));
+    BEQ("iq_text_line");
+    I(A_CMP_IMM(12, OS_WriteS));
+    BNE("iq_swi_default");
+    I(A_LDR(6, 13, F_LR));
+    I(A_BIC_IMM(6, 6, 0xFC000003u));
+    L("iq_text");
+    I(A_LDRB_POST(0, 6, 1));
+    I(A_CMP_IMM(0, 0));
+    BEQ("iq_text_end");
+    I(A_SWI(OS_WriteC | OS_X));
+    TO(0x7A000000u, "iq_text");
+    B("oc_ret");
+    L("iq_text_end");
+    I(A_LDR(12, 13, F_NUM));
+    I(A_AND_IMM(12, 12, 0xFF));
+    I(A_CMP_IMM(12, OS_Write0));
+    I(COND_EQ(A_STR(6, 13, F_R0)));
+    BEQ("oc_ret");
+    I(A_LDR(7, 13, F_LR));
+    I(A_AND_IMM(7, 7, 0xFC000003u));
+    I(A_ADD_IMM(6, 6, 3));
+    I(A_BIC_IMM(6, 6, 3));
+    I(A_ORR_REG(6, 6, 7));
+    I(A_STR(6, 13, F_LR));
+    B("oc_ret");
+    L("iq_text_n");
+    I(A_SUBS_IMM(7, 7, 1));
+    BLO("oc_ret");
+    I(A_LDRB_POST(0, 6, 1));
+    I(A_SWI(OS_WriteC | OS_X));
+    TO(0x7A000000u, "iq_text_n");
+    B("oc_ret");
+    L("iq_text_line");
+    I(A_MOV_IMM(0, 10));
+    I(A_SWI(OS_WriteC | OS_X));
+    BVS("oc_ret");
+    I(A_MOV_IMM(0, 13));
+    I(A_SWI(OS_WriteC | OS_X));
+    B("oc_ret");
+    L("iq_swi_call");
+    I(A_MOV_REG(12, 5));
+    I(A_LDM_NOWB(13, 0x03F0u));
+    CALL("iq_vector");
+    I(A_MOV_REG(10, 15));                       /* the claimant's flags */
+    I(A_MOV_REG(11, 13));
+    I(A_STMIA(11, 0x03F0u));
+    I(A_ADD_IMM(11, 13, F_R0));
+    I(A_STMIA(11, 0x000Fu));
+    I(A_CMP_IMM(12, 0));
+    BNE("md_swi_done");
+    I(A_LDR(12, 13, F_NUM));
+    I(A_BIC_IMM(12, 12, SWI_KEEP));
+    I(A_BIC_IMM(12, 12, OS_X));
+    B("iq_swi_default");
+    /* A SWI that nobody has: r12 = its number, also in r11 for UKSWIV */
+    L("iq_unknown");
+    I(A_MOV_REG(11, 12));
+    I(A_MOV_IMM(12, V_UNKNOWN));
+    I(A_LDM_NOWB(13, 0x03F0u));
+    CALL("iq_vector");
+    I(A_MOV_REG(10, 15));
+    I(A_CMP_IMM(12, 0));
+    BNE("md_swi_done");
+    B("swi_unknown");
+    /* OS_CallAVector: r9 = vector.  Then its SWI's own routine, if any. */
+    L("iq_call_vector");
+    I(A_LDR(9, 13, F_R4 + 20));
+    I(A_CMP_IMM(9, IQ_NVECTOR));
+    FAIL_IF(IF_HS, E_VECTOR);
+    I(A_LDR(4, 13, F_NUM));
+    I(A_AND_IMM(4, 4, OS_X));
+    I(A_MOV_IMM(12, 0xFF));
+    for (unsigned i = 0; i < sizeof vectors / 2; i++) {
+        I(A_CMP_IMM(9, vectors[i][1]));
+        I(COND_EQ(A_MOV_IMM(12, vectors[i][0])));
+    }
+    I(A_CMP_IMM(12, 0xFF));
+    I(COND_NE(A_ORR_REG(4, 4, 12)));
+    I(COND_NE(A_STR(4, 13, F_NUM)));
+    I(COND_NE(A_MOV_REG(5, 9)));
+    BNE("iq_swi_call");
+    I(A_MOV_REG(12, 9));
+    I(A_LDM_NOWB(13, 0x03F0u));
+    CALL("iq_vector");
+    I(A_MOV_REG(10, 15));
+    B("md_swi_done");
 
     /* Removes the vector entry at r7, moving the later ones down.  Uses
      * r7-r10. */
@@ -494,14 +736,14 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* OS_Claim, OS_AddToVector and OS_Release: r0 = vector, r1 = routine,
      * r2 = its r12.  OS_Claim first removes an entry just like the new one. */
     L("iq_claim");
-    I(A_CMP_IMM(0, 0x20));
+    I(A_CMP_IMM(0, IQ_NVECTOR));
     FAIL_IF(IF_HS, E_VECTOR);
     CALL("iq_find");
     I(A_CMP_IMM(7, 0));
     TO(0x1B000000u, "iq_drop");
     B("iq_add");
     L("iq_add_swi");
-    I(A_CMP_IMM(0, 0x20));
+    I(A_CMP_IMM(0, IQ_NVECTOR));
     FAIL_IF(IF_HS, E_VECTOR);
     L("iq_add");
     IQ(7);
@@ -520,6 +762,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(2, 7, 8));
     I(A_ADD_IMM(9, 0, 1));
     I(A_STR(9, 7, 0));
+    IQ(7);
+    I(A_STR(9, 7, IQ_CLAIMED));
     B("oc_ret");
     L("iq_release");
     CALL("iq_find");

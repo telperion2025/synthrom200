@@ -624,6 +624,7 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("ob_forget");
     I(A_STR(2, 13, F_R2));
     CALL("iq_keys");
+    CALL("iq_added");
     L("ob_again");
     OW(4, 0);
     I(A_LDR(7, 4, OW_OBEY));
