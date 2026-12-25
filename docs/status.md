@@ -111,9 +111,21 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
   RAM module area at &1800000 with the built-in modules' list head at 0x564; module
   init routines run (silently) before ADFS is registered.
-- **Display:** VDU modes 0-15, screen banks, 1/2/4/8 bpp console text.
-  MEMC Vinit/Vstart/Vend are all programmed. Font: printable ASCII
+- **Display** (`rom/vdu.h`): modes 0-15 with their real sizes and colours,
+  the VDU codes 0-31 and 127, text and graphics windows, 256 colours with
+  tints, palettes and screen banks. `PLOT` draws lines, points, rectangles,
+  triangles, parallelograms, circles and ellipses, fills areas and copies
+  rectangles; `OS_Plot`, `OS_ReadPoint` and `OS_ReadVduVariables` work. Arcs,
+  segments and sectors (`PLOT` 160-183), patterns of colours (`VDU 23,2-5`)
+  and a visible text cursor are missing, and mode 7 shows ordinary text, not
+  teletext. The self-tests at boot still use the older text driver in
+  `mksynthrom.c`. Font: printable ASCII
   0x20-0x7E, original 5x8 glyphs, RISC OS bit order (bit 7 leftmost).
+- **OS_Byte** (`rom/bytes.h`): among others the variables 166-255, waiting for
+  a vertical sync (19), screen banks (112, 113), keys that are held down (121,
+  122, 129), the character at the cursor (135), the keyboard buffer (138, 145,
+  152) and CMOS RAM (161, 162). `*FX 4,1` makes the cursor keys and Copy
+  characters.
 - **Keyboard:** full Archimedes keyboard protocol over the KART (HRST/RAK1/
   RAK2 handshake, two-byte key data acknowledged with BACK/SACK). Key codes
   are the documented low-level key numbers. Shift and Escape are verified
@@ -172,8 +184,8 @@ behaviour no real Archimedes has:
 - Most of RISC OS 2.00 is missing or stubbed: see the backlog.
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
-- Negative `INKEY` (`OS_Byte` 129 scanning for one key) always says that the
-  key is not pressed.
+- There are no characters above 127 unless a program defines them, and no
+  mouse pointer.
 - The boot path still runs the self-test probes that write the marker
   words at physical 0x100-0x1FF and 0x540-0x67F.
 - `*DESKTOP` is a stub that prints a banner.

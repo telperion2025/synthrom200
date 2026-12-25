@@ -101,6 +101,7 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_HEAPREASON, 0x180, "Bad reason for OS_Heap") \
     X(E_HEAPINIT,  0x181, "Heap too small") \
     X(E_NOHEAP,    0x182, "Not a heap") \
+    X(E_VERSION,   0x0F7, "ROM200 2.00") \
     X(E_HEAPFULL,  0x184, "Not enough room in heap") \
     X(E_HEAPBLOCK, 0x185, "Not a heap block") \
     X(E_HEAPSHRINK, 0x187, "Heap can't shrink so far")
@@ -123,6 +124,9 @@ static void oc_to(rom_asm *ra, uint32_t cond, const char *to, uint32_t *rom,
     ra_patch_sym(ra, site[n], to);
     n++;
 }
+
+static void oc_when_started(rom_asm *ra, const char *to, uint32_t *rom,
+                            uint32_t **cp, uint32_t *pcp);
 
 static void oc_error_table(uint32_t *rom)
 {
@@ -213,6 +217,15 @@ static void oc_error_table(uint32_t *rom)
         I(A_LSR_IMM(rs, rs, 3));                /* module area heap */ \
         I(A_SUB_REG(rd, rd, rs)); \
         I(A_SUB_IMM(rd, rd, SYSTEM_RAM)); } while (0)
+
+/* Of the screen driver, vdu.h, and OS_Byte, bytes.h */
+#define VD_BASE    (RMA_BASE + 0x400u)
+#define VD_FRAMES  0x0C4u       /* vertical syncs so far */
+#define VD_OSB     0x390u       /* OS_Byte variables 166 to 255, a byte each */
+#define BY(n)      (VD_OSB + (n) - 166u)
+#define BY_LOAD(rd, n) do { I(A_MOV_IMM(rd, RMA_BASE)); \
+                            I(A_ADD_IMM(rd, rd, (VD_BASE - RMA_BASE))); \
+                            I(A_LDRB(rd, rd, BY(n))); } while (0)
 
 #include "irq.h"
 
@@ -2316,7 +2329,22 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 #include "gstrans.h"
 #include "clock.h"
 #include "calls.h"
+#include "vdu.h"
 #include "input.h"
+#include "bytes.h"
+
+/* Branch once the prompt has started.  Uses r12. */
+static void oc_when_started(rom_asm *ra, const char *to, uint32_t *rom,
+                            uint32_t **cp, uint32_t *pcp)
+{
+    uint32_t *c = *cp, pc = *pcp;
+    IQ(12);
+    I(A_LDR(12, 12, IQ_ON));
+    I(A_CMP_IMM(12, 0));
+    BNE(to);
+    *cp = c;
+    *pcp = pc;
+}
 
 #undef I
 #undef L
