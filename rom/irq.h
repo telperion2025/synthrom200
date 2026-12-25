@@ -120,7 +120,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("iq_start_vector");
     I(A_LDR(0, 4, IQ_ON));
     I(A_CMP_IMM(0, 0));
-    BNE("iq_started");
+    BNE("iq_restarted");
     I(A_MOV_IMM(0, 1));
     I(A_STR(0, 4, IQ_ON));
     CALL("vd_start");
@@ -137,6 +137,12 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(0, 12, 0x28));                     /* keyboard receive */
     CALL("ck_read");
     CALL("ck_var_make");
+    B("iq_started");
+    L("iq_restarted");                          /* the prompt is on the screen */
+    I(A_MOV_IMM(11, RMA_BASE));
+    I(A_ADD_IMM(11, 11, VD_BASE - RMA_BASE));
+    I(A_MOV_IMM(10, 0x780));
+    CALL("sp_screen");
     L("iq_started");
     POP(0x5FFFu);
     RET();

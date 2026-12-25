@@ -1291,7 +1291,7 @@ static void check_layout(void)
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
         { "SWI names",       MD_NAMES, 0x800u },
         { "names, dates",    CS_ROM, CS_ROMSIZE },
-        { "VDU tables",      VD_ROM, BY_ROMEND - VD_ROM },
+        { "VDU tables",      VD_ROM, SP_ROMEND - VD_ROM },
         { "file types",      CM_TYPES, 0x100u },
         { "months, weekdays", CM_MONTHS, 0x4Cu },
         { "operators",       EV_OPS, sizeof ev_ops },
@@ -1350,6 +1350,7 @@ static void check_layout(void)
         { "interrupts",      IQ_BASE, IQ_SIZE },
         { "other calls",     CS_BASE, CS_SIZE },
         { "VDU",             VD_BASE, VD_SIZE },
+        { "sprites",         SP_BASE, SP_SIZE },
         { "application",     APP_BASE, R2_SCREEN_OFF - 0x8000u - APP_BASE },
         
         
@@ -9247,6 +9248,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* OS_Word 0: read a VDU variable into [R1+4]. */
     uint32_t osword_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    oc_when_started(&ra, "cs_word", rom, &c, &pc);
+    ra_label(&ra, "cs_word_old", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_CMP_IMM(0, 11);         pc += 4;
     ra_branch(&ra, "i_osw_rp", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0xFF);       pc += 4;   /* for the prompt only */
@@ -9708,6 +9711,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_calls(&ra, rom, &c, &pc);
     emit_vdu(&ra, rom, &c, &pc);
     emit_bytes(&ra, rom, &c, &pc);
+    emit_sprites(&ra, rom, &c, &pc);
     emit_input(&ra, rom, &c, &pc);
     oc_error_table(rom);
     cm_tables(rom);

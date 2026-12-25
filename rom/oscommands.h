@@ -422,6 +422,21 @@ static void emit_oscommands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
 
     /* ---- files of characters ---- */
 
+    L("cm_screenload");
+    I(A_MOV_IMM(6, 3));
+    B("cm_screen_file");
+    L("cm_screensave");
+    I(A_MOV_IMM(6, 2));
+    L("cm_screen_file");
+    WORK(1, W_A);
+    CALL("cm_arg");
+    BEQ("cm_syntax");
+    CALL("cm_last");
+    I(A_MOV_REG(0, 6));
+    WORK(2, W_A);
+    I(A_MOV_IMM(3, 1));
+    TRY(0x2E);
+    B("cm_exit");
     L("cm_exec");
     WORK(1, W_A);
     CALL("cm_arg");

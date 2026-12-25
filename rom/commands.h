@@ -24,7 +24,7 @@
 #define W_DST      0x400u       /* destination of *Copy */
 #define W_LIST     0x500u       /* matched names, 47 entries of 32 bytes */
 #define W_COPY     0xB00u       /* file data */
-#define W_COPYSIZE 0x3100u
+#define W_COPYSIZE 0x2F00u
 #define CM_SIZE    (W_COPY + W_COPYSIZE)
 
 #define V_SP       0x00u        /* stack pointer to leave with */
@@ -103,6 +103,8 @@
     X(rmkill,   "RMKill",   "<module>") \
     X(rmreinit, "RMReInit", "<module> [<parameters>]") \
     X(rmtidy,   "RMTidy",   "") \
+    X(screenload, "ScreenLoad", "<file>") \
+    X(screensave, "ScreenSave", "<file>") \
     X(set,      "Set",      "<name> <text>") \
     X(seteval,  "SetEval",  "<name> <expression>") \
     X(setmacro, "SetMacro", "<name> <text>") \

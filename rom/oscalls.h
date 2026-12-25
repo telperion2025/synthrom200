@@ -102,6 +102,14 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_HEAPINIT,  0x181, "Heap too small") \
     X(E_NOHEAP,    0x182, "Not a heap") \
     X(E_VERSION,   0x0F7, "ROM200 2.00") \
+    X(E_MODE,      0x019, "Bad mode") \
+    X(E_NOSPRITES, 0x082, "No sprite memory") \
+    X(E_SPRITEROOM, 0x083, "Not enough room for sprites") \
+    X(E_NOSPRITE,  0x086, "Sprite doesn't exist") \
+    X(E_NOMASK,    0x087, "Sprite has no mask") \
+    X(E_SPRITEFILE, 0x08A, "Not a sprite file") \
+    X(E_SPRITESIZE, 0x08B, "Bad size or place of a sprite") \
+    X(E_SPRITETHERE, 0x08C, "Sprite already exists") \
     X(E_HEAPFULL,  0x184, "Not enough room in heap") \
     X(E_HEAPBLOCK, 0x185, "Not a heap block") \
     X(E_HEAPSHRINK, 0x187, "Heap can't shrink so far")
@@ -1502,6 +1510,15 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("oc_file_adfs");
     I(A_CMP_IMM(0, 0xFF));
     BEQ("oc_file_known");
+    I(A_CMP_IMM(0, 18));
+    BEQ("oc_file_known");
+    I(A_CMP_IMM(0, 16));                        /* 16 and 17: 255 and 5 */
+    I(COND_EQ(A_MOV_IMM(0, 0xFF)));             /* without a path */
+    I(A_CMP_IMM(0, 17));
+    I(COND_EQ(A_MOV_IMM(0, 5)));
+    I(A_STR(0, 13, F_R0));
+    I(A_CMP_IMM(0, 0xFF));
+    BEQ("oc_file_known");
     I(A_CMP_IMM(0, 12));
     FAIL_IF(IF_HS, E_REASON);
     L("oc_file_known");
@@ -1530,12 +1547,15 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     BEQ("oc_file_load");
     I(A_CMP_IMM(0, 9));
     BEQ("oc_file_change");
+    I(A_CMP_IMM(0, 18));
+    BEQ("oc_file_change");
     I(A_CMP_IMM(0, 0));
     BEQ("oc_file_save");
     I(A_CMP_IMM(0, 5));
     BHI("oc_file_save");                        /* 7, 10, 11 */
 
-    /* 1-4 write catalogue information, 9 stamps with the time. */
+    /* 1-4 write catalogue information, 9 stamps with the time, 18 sets the
+     * type, with the time if the file has none. */
     L("oc_file_change");
     I(A_CMP_IMM(9, 0));
     FAIL_IF(IF_EQ, E_NOTFOUND);
@@ -1543,6 +1563,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     FAIL_IF(IF_EQ, E_ISDIR);                    /* a root has no entry */
     I(A_LDR(2, 13, F_R2));
     I(A_LDR(3, 13, F_R3));
+    I(A_CMP_IMM(0, 18));
+    BEQ("oc_change_type");
     I(A_CMP_IMM(0, 9));
     BNE("oc_change_load");
     I(A_ADD_IMM(7, 8, 10));
@@ -1554,8 +1576,25 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LSR_IMM(2, 2, 20));
     I(COND_NE(A_MOV_IMM(2, 0xFF0)));
     I(COND_NE(A_ORR_IMM(2, 2, 0x0D)));          /* &FFD data */
+    L("oc_change_stamp");
     CALL("oc_stamp");
     I(A_MOV_IMM(0, 9));
+    B("oc_change_load");
+    L("oc_change_type");
+    I(A_MOV_LSL(2, 2, 20));
+    I(A_LSR_IMM(2, 2, 20));
+    I(A_ADD_IMM(7, 8, 10));
+    CALL("oc_word");
+    I(A_LSR_IMM(3, 0, 20));
+    I(A_ADD_IMM(3, 3, 1));
+    I(A_CMP_IMM(3, 0x1000));
+    BNE("oc_change_stamp");
+    I(A_AND_IMM(0, 0, 0xFF));
+    I(A_ORR_REG_LSL(0, 0, 2, 8));
+    I(A_ORR_IMM(0, 0, 0xFF000000u));
+    I(A_ORR_IMM(0, 0, 0x00F00000u));
+    CALL("oc_put_word");
+    B("oc_change_write");
     L("oc_change_load");
     I(A_CMP_IMM(0, 3));
     BEQ("oc_change_exec");
@@ -2332,6 +2371,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 #include "vdu.h"
 #include "input.h"
 #include "bytes.h"
+#include "sprites.h"
 
 /* Branch once the prompt has started.  Uses r12. */
 static void oc_when_started(rom_asm *ra, const char *to, uint32_t *rom,

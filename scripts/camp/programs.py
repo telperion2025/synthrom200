@@ -57,6 +57,7 @@ CHECKS = [
     ('ConvTest', ['word ' * 14 + 'word', 'long word two   the letters', 'Conversions passed']),
     ('HeapTest', ['Heap passed']),
     ('VduTest', ['VDU passed']),
+    ('SpriteTest', ['Sprite passed']),
     # modules
     ('modules', ['No modules loaded']),
     ('rmload TestMod', []),
@@ -178,6 +179,9 @@ WRITE_CHECKS = [
     ('wipe Copy r~c', ['Locked']),
     ('wipe Copy rf~c~v', []),
     ('cat Copy', ['File not found']),
+    ('SpriteFile', ['Files passed']),
+    ('screensave Shot', []),
+    ('screenload ReadMe', ['Not a sprite file']),
     ('save Block 8000 +123', []),
     ('settype Block Text', []),
     ('create Empty', []),
@@ -332,7 +336,9 @@ def main():
     ok = (not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
           and d['names'].get('$.Docs') == ['Memo', 'Out', 'Sub']
           and mkadfs.read_file(WDISC, 'Docs.Out') == progs.out_contents()
-          and {'!App', 'Block', 'Do', 'Empty', 'Log', 'Names', 'Ob'} < set(d['names']['$'])
+          and {'!App', 'Block', 'Do', 'Empty', 'Log', 'Names', 'Ob', 'Pics', 'Pics2', 'Screen'} < set(d['names']['$'])
+          and mkadfs.read_file(WDISC, 'Pics') == progs.sprite_file()
+          and mkadfs.file_type(WDISC, 'Shot') == 0xFF9
           and d['names'].get('$.NewDir') == ['Sub', 'Two'] and d['names'].get('$.Docs.Sub') == ['Out']
           and 'About' in d['names']['$'] and not {'One', 'Data', 'ReadMe'} & set(d['names']['$']))
     res.append(dict(cmd='directories and free space after writing', ok=ok, out=d))
