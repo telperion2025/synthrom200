@@ -74,7 +74,7 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
 | R200-B01 | `OS_Byte` core | Partial | P0 | L | 117/118 VDU variables, 160 palette, 161/162 CMOS, 121/122 raw keyboard, 128/129 keyboard buffer, 0 machine type. `*FX` is handled by the CLI. Mode, escape and the remaining status reasons are open. |
-| R200-B02 | `OS_Word` core | Partial | P0 | L | Reasons 1-4 (clock and interval timer), 11 and 12 (palette), 14 and 15 (date and time) and 21 (mouse). Reason 15 takes only the 5-byte form and does not write the clock chip. Open: reason 0 (read a line), 9, 10, 13, 15 with text, 20 and 22. |
+| R200-B02 | `OS_Word` core | Partial | P0 | L | Reasons 1-4 (clock and interval timer), 11 and 12 (palette), 14 and 15 (date and time) and 21 (mouse). Reason 15 writes the clock chip too. Open: reason 0 (read a line), 9, 10, 13, 20 and 22. |
 | R200-B03 | `OS_ReadVduVariables` / `OS_WriteVduVariables` | Done | P0 | M | `OS_ReadVduVariables` walks a `-1`-terminated list and returns the live block; columns/cursor/mode/pixel values validated. Writes remain via `OS_Byte 118`. |
 | R200-B04 | `OS_ReadEscapeState`, `OS_IntOn/Off` | Done | P1 | S | `OS_ReadEscapeState` returns the escape state in the C flag. `OS_IntOn` and `OS_IntOff` change the interrupt flag of the caller. The interrupt calls are checked by `IrqTest`. |
 | R200-B05 | `OS_ReadSysInfo`, `OS_ReadUnsigned`, `OS_ReadUnsigned` variants | Partial | P1 | S | `OS_ReadUnsigned` follows the PRM convention: R0 = base 2-36 with flags, R1 = string, exit R0 preserved, R1 = terminator, R2 = value; accepts `&` hexadecimal, `base_digits` prefixes and letters up to base 36. Validated for `1234` (base 10), `&1F` (31) and `2_1010` (10). `OS_ReadSysInfo 9` returns the OS version strings (`RISC OS 3.10`, build date, description, hardware) and zero for other reasons. synthrom200: exit R0 now carries the flag bits — bit 31 set on range error (digit >= base), bit 30 set when no digits were consumed; verified via markers `0x130=0000000a`, `0x134=4000000a`, `0x138=8000000a`. |
@@ -109,7 +109,7 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
 | R200-E01 | Vsync IRQ and event dispatch | Open | P1 | M | Vsync events reach the pointer/Wimp-capable layer. |
-| R200-E02 | Real-time clock, date and 5-byte time | Done | P0 | M | Date and time come from the PCF8583 once at the first prompt (`rom/clock.h`) and are counted by the 100 Hz interrupt. `OS_Word` 14 gives text, BCD or 5 bytes; checked by `ClockTest`. `OS_Byte` 161 and 162 still use a copy of the CMOS defaults in RAM. |
+| R200-E02 | Real-time clock, date and 5-byte time | Done | P0 | M | Date and time come from the PCF8583 once at the first prompt (`rom/clock.h`) and are counted by the 100 Hz interrupt. `OS_Word` 14 gives text, BCD or 5 bytes and 15 sets it, with the chip; so do `Sys$Date`, `Sys$Time` and `Sys$Year`. Checked by `ClockTest` and `programs.py`. `OS_Byte` 161 and 162 still use a copy of the CMOS defaults in RAM. |
 | R200-E03 | `OS_CallAfter` / ticker events | Open | P1 | M | Timed callbacks and ticker removal. |
 | R200-E04 | Escape handling and `*ESC` behaviour | Partial (synthrom200: prompt abort done) | P1 | S | Escape make sets the pending flag (when enabled), `*ESC ON/OFF` controls it, and `OS_Byte` 124/125/126/229 plus `OS_ReadEscapeState` are wired. Escape in the supervisor prompt sets the escape condition through `OS_Byte 125` (which calls the installed escape handler in SVC mode), drops the line, starts a new line and reprints the prompt; verified on Arculator. Error-raising semantics remain. |
 
@@ -137,9 +137,9 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
-| R200-G01 | Full system variables and expansion | Partial | P0 | M | `OS_ReadVarVal`/`OS_SetVarVal` use the documented registers for strings, numbers and macros (`VarTest`). `*Set`, `*SetEval`, `*SetMacro`, `*Show` and `*Unset`; `OS_GSTrans` and `OS_EvaluateExpression` (`rom/gstrans.h`, `TextTest`). Open: `File$Path`, `Run$Path`, `Boot$*`, `Alias$*`, `OS_GSInit`/`OS_GSRead`, code variables. |
-| R200-G02 | Core command set (`*RUN` runs Absolute programs from ADFS) | Partial | P0 | L | `*Run`, the 32 filing commands in `rom/commands.h` and the 16 kernel commands in `rom/oscommands.h` (listed in `docs/status.md`), checked by `programs.py` on Arculator. Open: `*Obey`, `*Configure`, `*Status`, module commands, booting from `*Opt 4`; filing systems other than ADFS still use the older versions. |
-| R200-G03 | `*FX`, `*KEY`, `*ALIAS`, `*SET` | Partial | P0 | M | `*FX`, `*Key` and `*Set` work as documented (`programs.py`). Open: aliases (`Alias$name`). |
+| R200-G01 | Full system variables and expansion | Partial | P0 | M | `OS_ReadVarVal`/`OS_SetVarVal` use the documented registers for strings, numbers and macros (`VarTest`). `*Set`, `*SetEval`, `*SetMacro`, `*Show` and `*Unset`; `OS_GSTrans` and `OS_EvaluateExpression` (`rom/gstrans.h`, `TextTest`). `Run$Path`, `Alias$*` and `Alias$@RunType_*` work (`rom/start.h`). Open: `File$Path`, `Boot$*`, `Alias$@LoadType_*`, `OS_GSInit`/`OS_GSRead`, code variables. |
+| R200-G02 | Core command set (`*RUN` runs Absolute programs from ADFS) | Partial | P0 | L | `*Run`, the 36 filing commands in `rom/commands.h` and the 13 kernel commands in `rom/oscommands.h` (listed in `docs/status.md`), checked by `programs.py` on Arculator. `*Obey` and application directories are in `rom/start.h`. Open: `*Configure`, `*Status`, module commands, booting from `*Opt 4`; filing systems other than ADFS still use the older versions. |
+| R200-G03 | `*FX`, `*KEY`, `*ALIAS`, `*SET` | Done | P0 | M | `*FX`, `*Key` and `*Set` work as documented (`programs.py`). Aliases (`Alias$name`) are in `rom/start.h`. |
 | R200-G04 | `*IF`/`*ELSE`/`*ENDIF`/`*ERROR` | Done | P1 | M | `*If <expression> Then <command> [Else <command>]` and `*Error [<number>] <text>` in `rom/oscommands.h`. RISC OS 2 has no `*Else` or `*EndIf` commands, so the old stubs are gone. |
 | R200-G05 | Command abbreviation and parsing | Partial (synthrom200: prefix abbreviation implemented) | P1 | M | synthrom200: module-command compare loop accepts a typed word end (NUL/space) as a prefix match (disassembly-verified); positive end-to-end verification is blocked because the module-list head `0x564` is 0 in this build (pre-existing A02 gap). Quoting/redirection remain. |
 | R200-G06 | `*BASIC`, `*DESKTOP`, `*SHUT` | Open | P1 | M | Depends on the relevant modules (RDF). |
@@ -208,8 +208,8 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 1. **R200-F03 tail** — old-map compaction (`*Compact` + documented `CompactReq`/`&98` detection for a contiguous-fit failure; **not** multi-fragment old-map files; fragmented new-map support belongs to R200-F08).
 2. **R200-F06 tail** — textual `*Map` (fragment list). *(textual fragment list emitted; see R200-F06.)*
 3. **R200-F10 tail** — `File$Path` and `Run$Path`. *(`*Dir`, `*Up`, `*Lib` and paths from `$`, `@`, `^` and `%` work.)*
-4. **R200-G02** — the commands still open there, `*Obey` first.
-5. **R200-G01** — `Alias$`, `Run$Path` and `File$Path`.
+4. **R200-A03** — load modules into the module area and run them (`*RMLoad`, `*RMRun`, `OS_Module`).
+5. **R200-G01** — `File$Path`, `OS_GSInit` and `OS_GSRead`.
 6. **R200-B05** — `OS_ReadSysInfo`.
 7. ~~R200-F11~~ done.
 8. **R200-I07 tail** — attach a disc image in the Arculator test (save, load, persist across reboot).

@@ -47,9 +47,9 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_DIR     0x3800u      /* directory buffer: entries from +5 */
 #define OC_VARS    (RMA_BASE + 0x1000u)  /* system variables */
 #define OC_NVARS   32
-#define OC_VARSIZE 0x140u       /* +0 type + 1, +4 length, +16 name, +64 value */
+#define OC_VARSIZE 0x140u       /* +0 type + 1, +4 length, +8 see clock.h, +16 name, +64 value */
 #define OC_ERRORS  0x75000u     /* ROM offset: {number, text[32]} */
-#define OC_DEFAULT 0x754F0u     /* ROM offset: default handler, MOV pc, r14 */
+#define OC_DEFAULT 0x755F0u     /* ROM offset: default handler, MOV pc, r14 */
 
 #define OC_ERROR_LIST(X) \
     X(E_CHANNEL,   0x0DE, "Bad file handle") \
@@ -85,7 +85,9 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_EXPR,      0x1A3, "Mistake in expression") \
     X(E_OPERAND,   0x1A4, "Unknown operand") \
     X(E_DIVZERO,   0x012, "Division by zero") \
-    X(E_RMA,       0x101, "No room in module area")
+    X(E_RMA,       0x101, "No room in module area") \
+    X(E_CLOCK,     0x1A5, "Bad date or time") \
+    X(E_DEPTH,     0x1A6, "Too many aliases")
 #define X(id, num, text) id,
 enum oc_error { OC_ERROR_LIST(X) E_COUNT };
 #undef X
@@ -163,8 +165,12 @@ static void oc_error_table(uint32_t *rom)
 #define OW_VAL     0x014u       /* a number */
 #define OW_TIME    0x018u       /* OS_Word 1: time at tick 0, 2 words */
 #define OW_INTERVAL 0x020u      /* OS_Word 3: 2 words */
+#define OW_OBEY    0x028u       /* files being obeyed: see start.h */
+#define OW_DEPTH   0x02Cu       /* aliases of aliases */
+#define OW_EXPLICIT 0x030u      /* it was *Run */
 #define OW_NAME    0x040u       /* name of a variable, 64 bytes */
 #define OW_TIMEBUF 0x080u
+#define OW_DISC    0x0F0u       /* name of the disc */
 #define OW_KEY     0x100u       /* text of the function key being typed */
 #define OW_VALUE   0x200u       /* new value of a variable */
 #define OW_EXPR    0x300u       /* expression, after OS_GSTrans */
@@ -1730,6 +1736,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_ADD_IMM(8, 8, OC_VARSIZE));
     B("oc_var_try");
     L("oc_var_found");
+    I(A_LDR(1, 8, 8));
+    I(A_CMP_IMM(1, 0));
+    TO(0x1B000000u, "ck_var_read");             /* BLNE */
     POP(0x4001u);
     I(A_CMP_R(0, 0));
     RET();
@@ -1952,6 +1961,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     BNE("oc_setvar_char");
     FAIL(E_VARROOM);
     L("oc_setvar_value");
+    I(A_LDR(1, 8, 8));
+    I(A_CMP_IMM(1, 0));
+    BNE("ck_var_set");
     I(A_LDR(10, 13, F_R4));
     I(A_LDR(1, 13, F_R1));
     I(A_LDR(2, 13, F_R2));
@@ -1997,8 +2009,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_var_start");
     CALL("oc_var_find");
     FAIL_IF(IF_NE, E_NOVAR);
-    I(A_MOV_IMM(0, 0));
-    I(A_STR(0, 8, 0));
+    I(A_LDR(0, 8, 8));                          /* those of the clock stay */
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_STR(0, 8, 0)));
     B("oc_ret");
 
     /* ---- input ---- */
@@ -2271,6 +2284,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
 #include "commands.h"
 #include "oscommands.h"
+#include "start.h"
 #include "gstrans.h"
 #include "clock.h"
 #include "input.h"

@@ -34,7 +34,8 @@ CHECKS = [
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
     ('Returns', ['returning']),
-    ('run ReadMe', ['No run action for this file type']),
+    ('run Data', ['No run action for this file type']),
+    ('ReadMe', ['This disc was made for the synthrom200 boot camp.', 'Second line.']),     # text
     ('run Nope', ['File not found']),
     ('Nope', ['Unknown command']),
     ('Fault', ['Abort on data transfer at &00008004']),
@@ -56,7 +57,9 @@ CHECKS = [
     ('echo |<Who> is <Who><33>', ['<Who> is SwiTest!']),
     ('setmacro Twice <Who><Who>', []),
     ('seteval Size 6 * 7', []),
-    ('show', ['Size(Number) : 42', 'Test$Num(Number) : -1230', 'Twice(Macro) : <Who><Who>', 'Who : SwiTest']),
+    ('show', ['Size(Number) : 42', re.compile(r'Sys\$Date : \w{3},\d\d \w{3}'),
+              re.compile(r'Sys\$Time : \d\d:\d\d:\d\d'), re.compile(r'Sys\$Year : \d{4}'),
+              'Test$Num(Number) : -1230', 'Twice(Macro) : <Who><Who>', 'Who : SwiTest']),
     ('unset W*', []),
     ('echo [<Twice>]', ['[]']),
     ('show Who', ['System variable not found']),
@@ -73,6 +76,19 @@ CHECKS = [
     ('<F1><Stop>', ['Size is 42'], 'echo Size is 42'),
     ('<F12>help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP'], 'help'),      # it has no text
     ('time', ANY_TIME),
+    ('set Sys$Date 29 Feb 2028', []),
+    ('set Sys$Time 23:59', []),
+    ('echo <Sys$Year>', ['2028']),
+    ('time', [re.compile(r'(Tue,29 Feb 2028\.23:59|Wed,01 Mar 2028\.00:0\d):\d\d')]),
+    ('set Sys$Year 2027', ['Bad date or time']),        # it had no 29 February
+    # aliases
+    ('set Alias$Greet echo Hello %1, %0', []),
+    ('greet a b c', ['Hello b, a c']),
+    ('set Alias$Echo %echo [%*0]', []),
+    ('echo x "y z"', ['[x "y z"]']),
+    ('unset Alias$*', []),
+    ('set Alias$Loop loop', []),
+    ('loop', ['Too many aliases']),
     # line editing
     ('hzz<BackSpace><Delete>elpx<Delete>', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP'], 'help'),
     ('xyz<Ctrl-U>Hello', HELLO, 'Hello'),
@@ -148,6 +164,22 @@ WRITE_CHECKS = [
      ['   1 echo From a file', '   2 stamp Memo', '   3']),
     ('exec Do', ['* echo From a file', 'From a file', '* stamp Memo', 'File not found']),
     ('exec Nope', ['File not found']),
+    # *Obey, and an application
+    (['build Ob', 'echo %0-%1-%*1', 'Hello', 'obey Do', 'echo No', '<Escape><Stop>'],
+     ['   1 echo %0-%1-%*1', '   2 Hello', '   3 obey Do', '   4 echo No', '   5']),
+    ('obey Ob a "b c" d', ['a-"b c"-"b c" d'] + HELLO + ['From a file', 'File not found']),
+    ('obey -v Ob', ['echo --', '--', 'Hello'] + HELLO + ['obey Do', 'From a file', 'File not found']),
+    ('cdir !App', []),
+    (['build !App.!Run', 'set App$Dir <Obey$Dir>', 'Run <App$Dir>.Prog %*0', 'echo %0', '<Escape><Stop>'],
+     ['   1 set App$Dir <Obey$Dir>', '   2 Run <App$Dir>.Prog %*0', '   3 echo %0', '   4']),
+    ('settype !App.!Run Obey', []),
+    ('copy Hello !App.Prog ~c~v', []),
+    ('!App one', HELLO + ['one']),
+    ('echo <App$Dir>', ['ADFS::BootCamp.$.!App']),
+    ('Prog', ['Unknown command']),
+    ('set Run$Path ,!App.', []),
+    ('Prog', HELLO),
+    ('unset Run$Path', []),
     ('opt 1,1', []),
     ('load Docs.Memo 9000',                              # *Append stamped it
      [re.compile(r'Memo        WR/     Text     \d\d:\d\d:\d\d \d\d-[A-Z][a-z]{2}-(19|20)\d\d     30 bytes')]),
@@ -227,7 +259,7 @@ def main():
     ok = (not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
           and d['names'].get('$.Docs') == ['Memo', 'Out', 'Sub']
           and mkadfs.read_file(WDISC, 'Docs.Out') == progs.out_contents()
-          and {'Block', 'Do', 'Empty', 'Log', 'Names'} < set(d['names']['$'])
+          and {'!App', 'Block', 'Do', 'Empty', 'Log', 'Names', 'Ob'} < set(d['names']['$'])
           and d['names'].get('$.NewDir') == ['Sub', 'Two'] and d['names'].get('$.Docs.Sub') == ['Out']
           and 'About' in d['names']['$'] and not {'One', 'Data', 'ReadMe'} & set(d['names']['$']))
     res.append(dict(cmd='directories and free space after writing', ok=ok, out=d))

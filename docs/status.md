@@ -60,8 +60,16 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   files can be open. Only old-map discs (ADFS L and D) can be written.
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
-  `OS_EvaluateExpression` work. `OS_GSInit`, `OS_GSRead` and code variables
+  `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
+  `Sys$Time` and `Sys$Year` give the clock, and setting them sets it. `OS_GSInit`, `OS_GSRead` and code variables
   are missing.
+- **Starting things** (`rom/start.h`): a program is looked for along
+  `Run$Path` (`,%.`, here and in the library, if it is not set). Naming a
+  directory such as `!App` runs its `!Run` file. A file of another type is run
+  by `Alias$@RunType_xxx`; Obey, Command and Text files need no such variable.
+  `Alias$Name` makes a command, and `%Name` ignores it. `*Obey` takes `-v`
+  and parameters, and sets `Obey$Dir`. A program that calls `*Obey` gets its
+  commands done after it ends, not before the call returns.
 - **Programs:** `Name`, `*Run Name` and `/Name` load Absolute (&FF8) files and
   files with load/execution addresses from ADFS and run them in USR mode.
   A program can install error, escape and exit handlers with `OS_Control`
@@ -76,8 +84,10 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   vertical sync (4), interval timer (5) and key transition (11).
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
-  14 and 15 work; 15 only sets the time until the next reset and only takes
-  the 5-byte form.
+  14 and 15 work, and `*Set Sys$Year 2026`, `*Set Sys$Date 25 Dec` and
+  `*Set Sys$Time 12:34:56` set the clock and its chip. The chip only counts
+  the year modulo 4; the year itself is in the CMOS RAM. Where that holds an
+  old year, as in a new Arculator set-up, it has to be set once.
 - **Discs:** boot only reads the disc in drive 0; it does not write to it.
 - **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
   RAM module area at &1800000 with the module list head at 0x564; module
@@ -103,17 +113,16 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*Count`, `*Create`, `*Delete`, `*Dir`, `*Dump`, `*EnumDir`, `*Ex`,
   `*FileInfo`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Print`,
   `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*Stamp`, `*Type`,
-  `*Up`, `*Wipe`. They take paths, abbreviations with `.` and, where RISC OS
+  `*Up`, `*Wipe`, and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
   2 does, wildcards in the last name; mistakes print the syntax. New files
   get the time of the clock.
 - **Kernel commands** (`rom/oscommands.h`): `*Echo`, `*Error`, `*Eval`,
-  `*Exec`, `*FX`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
-  `*SetEval`, `*SetMacro`, `*Show`, `*Spool`, `*SpoolOn`, `*Time`, `*Unset`.
+  `*FX`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
+  `*SetEval`, `*SetMacro`, `*Show`, `*Time`, `*Unset`.
   Lines that start with `|` are comments. `*Opt 4` is stored on the disc but
   boot does not act on it.
 - **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`, `*Desktop`
-  (stub); several are partial, see the backlog. `*Obey` and aliases
-  (`Alias$...`) are missing.
+  (stub); several are partial, see the backlog.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
@@ -142,8 +151,8 @@ behaviour no real Archimedes has:
 ## Known gaps
 
 - Most of RISC OS 2.00 is missing or stubbed: see the backlog.
-- Interrupts are off during a SWI, so routines called by the timer run late
-  when a program is in a long call. No tick of the clock is lost.
+- Interrupts are off during a SWI, so routines called by the timer run at
+  the end of a long call. No tick of the clock is lost.
 - Negative `INKEY` (`OS_Byte` 129 scanning for one key) always says that the
   key is not pressed.
 - The boot path still runs the self-test probes that write the marker

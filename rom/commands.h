@@ -83,10 +83,13 @@
     X(append,   "Append",   "<file>") \
     X(close,    "Close",    "") \
     X(shut,     "Shut",     "") \
+    X(exec,     "Exec",     "[<file>]") \
+    X(obey,     "Obey",     "[-v] [-c] <file> [<parameters>]") \
+    X(spool,    "Spool",    "[<file>]") \
+    X(spoolon,  "SpoolOn",  "[<file>]") \
     X(echo,     "Echo",     "<text>") \
     X(error,    "Error",    "[<number>] <text>") \
     X(eval,     "Eval",     "<expression>") \
-    X(exec,     "Exec",     "[<file>]") \
     X(fx,       "FX",       "<reason>[,<r1>[,<r2>]]") \
     X(if,       "If",       "<expression> Then <command> [Else ..]") \
     X(key,      "Key",      "<key number> [<text>]") \
@@ -95,8 +98,6 @@
     X(seteval,  "SetEval",  "<name> <expression>") \
     X(setmacro, "SetMacro", "<name> <text>") \
     X(show,     "Show",     "[<name>]") \
-    X(spool,    "Spool",    "[<file>]") \
-    X(spoolon,  "SpoolOn",  "[<file>]") \
     X(time,     "Time",     "") \
     X(unset,    "Unset",    "<name>")
 #define CM_FIRST_OS cm_n_echo   /* the first that needs no filing system */
@@ -682,6 +683,15 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     PUSH(0x0020u);
     CALL("cm_discname");
     POP(0x0020u);
+    CALL("cm_dirwalk");
+    PRINT(".$");
+    I(A_MOV_REG(0, 10));
+    SWI_(OS_Write0);
+    POP(0x4FF0u);
+    RET();
+    /* r10 -> the path of directory r5 after the $, in W_B.  Uses r0-r11. */
+    L("cm_dirwalk");
+    PUSH(0x4000u);
     WORK(10, W_B);                              /* the path grows down to r10 */
     I(A_ADD_IMM(10, 10, 0xFF));
     I(A_MOV_IMM(0, 0));
@@ -730,11 +740,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_STRB(0, 10, 0));
     B("cm_dirpath_up");
     L("cm_dirpath_root");
-    PRINT(".$");
-    I(A_MOV_REG(0, 10));
-    SWI_(OS_Write0);
-    POP(0x4FF0u);
-    RET();
+    POP(0x8000u);
     /* Directory at r7 -> r5 = sector of its parent.  Uses r0, r8. */
     L("cm_parent");
     I(A_ADD_IMM(8, 7, 0x400));
@@ -754,11 +760,18 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(7, OC_DIR));
     POP(0x4E00u);
     RET();
-    /* Reads the free space map and prints the name of the disc: 10 letters,
-     * in turn from map sectors 0 and 1. */
+    /* Reads the free space map and prints the name of the disc, or writes it
+     * to OW_DISC: 10 letters, in turn from map sectors 0 and 1. */
     L("cm_discname");
+    PUSH(0x4000u);
+    CALL("cm_disctext");
+    OW(0, OW_DISC);
+    SWI_(OS_Write0);
+    POP(0x8000u);
+    L("cm_disctext");
     PUSH(0x4070u);
     CALL("cm_readmap");
+    OW(6, OW_DISC);
     I(A_MOV_IMM(4, 0x3D00));
     I(A_ADD_IMM(4, 4, 0xF7));
     I(A_MOV_IMM(5, 5));
@@ -766,7 +779,8 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_AND_IMM(0, 0, 0x7F));
     I(A_CMP_IMM(0, 0x20));
     BHI("cm_disc_char");
-    CHAR('0');                                  /* no name: the drive */
+    I(A_MOV_IMM(0, '0'));                       /* no name: the drive */
+    I(A_STRB_POST(0, 6, 1));
     B("cm_disc_end");
     L("cm_disc_char");
     for (uint32_t i = 0; i < 2; i++) {
@@ -774,12 +788,14 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
         I(A_AND_IMM(0, 0, 0x7F));
         I(A_CMP_IMM(0, 0x20));
         BLS("cm_disc_end");
-        SWI_(OS_WriteC);
+        I(A_STRB_POST(0, 6, 1));
     }
     I(A_ADD_IMM(4, 4, 1));
     I(A_SUBS_IMM(5, 5, 1));
     BNE("cm_disc_char");
     L("cm_disc_end");
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 6, 0));
     POP(0x4070u);
     RET();
     /* Free space map -> 0x3D00 and 0x3E00. */
