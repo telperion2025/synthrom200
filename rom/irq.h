@@ -86,6 +86,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR_POST(2, 0, 4));
     I(A_CMP_R(0, 1));
     BLO("iq_clear_word");
+    BOOT_LIMIT(2, 0);
+    I(A_MOV_IMM(1, RMA_BASE));
+    I(A_STR(2, 1, VD_BASE - RMA_BASE + VD_APPEND));
     RET();
 
     /* Starts or restarts interrupts, in SVC mode with IRQs off.  Forgets the
@@ -133,6 +136,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 1));
     I(A_STR(0, 4, IQ_ON));
     CALL("vd_start");
+    CALL("kc_start");
     I(A_MOV_IMM(12, R2_IOC_BASE));
     I(A_MOV_IMM(0, (20000 - 1) & 0xFF));        /* 2 MHz / 20000 */
     I(A_STRB(0, 12, 0x40));
@@ -481,6 +485,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUBS_IMM(0, 0, 1));
     BMI("iq_pass_done");
     I(A_STR(0, 4, IQ_VSYNC));
+    CALL("kc_vsync");
     I(A_MOV_IMM(0, EV_VSYNC));
     CALL("iq_event");
     B("iq_pass_sync");
@@ -546,6 +551,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_LSL_REG(4, 4, 0));
     I(A_TST_REG(3, 4));
     BEQ("iq_event_end");
+    I(A_LDR(3, 13, 12));
+    I(A_LDR(4, 13, 16));
     I(A_MOV_IMM(12, V_EVENT));
     CALL("iq_vector");
     I(A_CMP_IMM(12, 0));
@@ -846,7 +853,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* OS_GenerateEvent: r0 = event, r1, r2 = its arguments. */
     L("iq_generate");
     I(A_CMP_IMM(0, 32));
-    I(COND_LO(A_MOV_REG(4, 0)));
+    I(A_LDR(4, 13, F_R4));
     TO(0x3B000000u, "iq_event");
     B("oc_ret");
 

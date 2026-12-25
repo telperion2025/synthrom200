@@ -26,7 +26,7 @@ def where(path, option='00 (Off)', csd='$'):
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
-ROM_MODULES = ['No. Position Workspace Name', '  1 03825008 00000000  BASIC']
+ROM_MODULES = ['No. Position Workspace Name', '  1 03825078 00000000  BASIC']
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),

@@ -80,18 +80,18 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* From the dispatcher: r12 = the number of a SWI not in its table. */
     static const struct { uint8_t first, last; const char *to; } calls[] = {
         { 0x12, 0x12, "cs_setenv" },    { 0x18, 0x19, "cs_none" },      { 0x1A, 0x1A, "cs_memc" },
-        { 0x1C, 0x1C, "cs_mouse" },     { 0x1D, 0x1D, "cs_heap" },
+        { 0x1C, 0x1C, "ks_mouse" },     { 0x1D, 0x1D, "cs_heap" },
         { 0x25, 0x25, "cs_gsinit" },    { 0x26, 0x26, "cs_gsread" },
         { 0x28, 0x28, "cs_convert" },   { 0x2A, 0x2A, "cs_area" },
         { 0x2E, 0x2E, "sp_swi" },       { 0x32, 0x32, "vd_swi_read" },  { 0x45, 0x45, "vd_swi_plot" },
         { 0x34, 0x34, "iq_call_vector" }, { 0x2F, 0x2F, "cs_palette" },   { 0x35, 0x35, "cs_modevar" },
-        { 0x36, 0x37, "oc_ret" },       { 0x3A, 0x3A, "cs_address" },
+        { 0x36, 0x37, "ks_cursors" },      { 0x3A, 0x3A, "cs_address" },
         { 0x3E, 0x3E, "cs_keys" },      { 0x3F, 0x3F, "cs_mode" },
         { 0x41, 0x41, "cs_screen" },    { 0x44, 0x44, "cs_pretty" },
         { 0x49, 0x49, "cs_args" },      { 0x4A, 0x4A, "cs_ramfs" },
         { 0x48, 0x48, "cs_writeenv" }, { 0x4B, 0x4B, "iq_claim_device" }, { 0x4C, 0x4C, "iq_release_device" },
         { 0x4D, 0x4D, "cs_delink" },    { 0x4E, 0x4E, "oc_ret" },
-        { 0x50, 0x50, "cs_die" },       { 0x51, 0x51, "cs_pages" },
+        { 0x50, 0x50, "cs_die" },       { 0x51, 0x52, "ks_read_map" }, { 0x53, 0x53, "ks_set_map" },
         { 0x54, 0x54, "iq_add_callback" }, { 0x55, 0x55, "cs_handler" },
         { 0x56, 0x56, "oc_ret" },       { 0x57, 0x57, "cs_serial" },
         { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "cs_changed" },
@@ -136,17 +136,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(6, 6, 0));                          /* the address is the value */
     I(A_MOV_REG(0, 5));
     B("cs_ret_r0");
-    /* OS_Mouse -> r0 = x, r1 = y, r2 = buttons, r3 = time. */
-    L("cs_mouse");
-    I(A_MOV_IMM(4, 0x1A80));
-    I(A_LDR(2, 4, 0));
-    I(A_LDR(0, 4, 4));
-    I(A_LDR(1, 4, 8));
-    I(A_MOV_IMM(3, TICKS));
-    I(A_LDR(3, 3, 0));
-    I(A_ADD_IMM(4, 13, F_R0));
-    I(A_STMIA(4, 0x000Fu));
-    B("oc_ret");
     /* OS_ChangeDynamicArea: no area can change its size. */
     L("cs_area");
     I(A_CMP_IMM(1, 0));
@@ -160,13 +149,15 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(2, 13, F_R2));
     I(A_STR(2, 13, F_R3));
     B("oc_ret");
-    /* Colour r0, of type r1 (24: the border) -> r2 = &BBGGRR00, with the low
+    /* Colour r0, of type r1 (24: the border, 25: the pointer) -> r2 = &BBGGRR00, with the low
      * digits 0, as the hardware has only 4 bits of each.  Uses r0, r3. */
     L("cs_colour");
     I(A_AND_IMM(0, 0, 0xF));
     I(A_AND_IMM(1, 1, 0xFF));
     I(A_CMP_IMM(1, 24));
     I(COND_EQ(A_MOV_IMM(0, 16)));
+    I(A_CMP_IMM(1, 25));
+    I(COND_EQ(A_ADD_IMM(0, 0, 16)));
     I(A_MOV_IMM(3, 0x1B00));
     I(A_LDR_INDEX(3, 3, 0));                    /* &BGR */
     I(A_AND_IMM(2, 3, 0xF));
@@ -178,7 +169,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     RET();
     /* OS_ValidateAddress: C clear if r0 up to r1 is all memory. */
     L("cs_address");
-    MEMORY_LIMIT(4, 5);
+    MEMORY_LIMIT(4);
     CARRY_SET();
     I(A_LDR(1, 13, F_R1));
     I(A_CMP_R(1, 0));
@@ -249,15 +240,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_IMM(12, 13, F_R0));
     I(A_LDM_NOWB(12, 0x0007u));
     SWI_(OS_Exit);
-    /* OS_ReadMemMapInfo: r0 = size of a page, r1 = how many */
-    L("cs_pages");
-    I(A_MOV_IMM(0, 0x20));
-    I(A_LDR(0, 0, 0));
-    I(A_LSR_IMM(0, 0, 7));
-    I(A_STR(0, 13, F_R0));
-    I(A_MOV_IMM(0, 128));
-    I(A_STR(0, 13, F_R1));
-    B("oc_ret");
     /* OS_ReadDefaultHandler: r0 = number -> r1-r3 */
     L("cs_handler");
     I(A_MOV_IMM(4, 0));
@@ -378,7 +360,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_HI(A_MOV_IMM(4, 0x1000000)));        /* RAM disc */
     B("cs_dynamic_set");
     L("cs_dynamic_rma");
-    MEMORY_LIMIT(4, 1);
+    BOOT_LIMIT(4, 1);                           /* r1 = its size */
     I(A_MOV_IMM(4, HEAP_BASE));
     B("cs_dynamic_set");
     L("cs_dynamic_screen");

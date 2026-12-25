@@ -24,7 +24,7 @@
 #define W_DST      0x400u       /* destination of *Copy */
 #define W_LIST     0x500u       /* matched names, 47 entries of 32 bytes */
 #define W_COPY     0xB00u       /* file data */
-#define W_COPYSIZE 0x2F00u
+#define W_COPYSIZE 0x1F00u
 #define CM_SIZE    (W_COPY + W_COPYSIZE)
 
 #define V_SP       0x00u        /* stack pointer to leave with */
@@ -1273,7 +1273,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     STOP_IF(IF_EQ, E_NOTFOUND);
     I(A_CMP_IMM(7, 0));
     I(COND_NE(A_MOV_REG(6, 2)));
-    MEMORY_LIMIT(3, 0);                         /* it must fit in memory */
+    MEMORY_LIMIT(3);                         /* it must fit in memory */
     I(A_CMP_IMM(6, APP_BASE));
     STOP_IF(IF_LO, E_NOADDR);
     I(A_CMP_R(6, 3));

@@ -215,8 +215,13 @@ static void oc_error_table(uint32_t *rom)
         I(A_ADD_IMM(rd, rd, OW_BASE - RMA_BASE)); \
         if ((off) != 0) I(A_ADD_IMM(rd, rd, off)); } while (0)
 
-/* rd = the end of application space; rs is used. */
-#define MEMORY_LIMIT(rd, rs) do { \
+/* rd = the end of application space, which the window manager moves.  At boot
+ * it is what the RAM leaves; rs is used. */
+#define MEMORY_LIMIT(rd) do { \
+        I(A_MOV_IMM(rd, RMA_BASE)); \
+        I(A_LDR(rd, rd, VD_BASE - RMA_BASE + VD_APPEND)); } while (0)
+#define VD_APPEND  0x0FCu
+#define BOOT_LIMIT(rd, rs) do { \
         I(A_MOV_IMM(rd, 0x20)); \
         I(A_LDR(rd, rd, 0)); \
         I(A_MOV_REG(rs, rd)); \
@@ -2367,6 +2372,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 #include "oscommands.h"
 #include "start.h"
 #include "modules.h"
+#include "kernel.h"
 #include "gstrans.h"
 #include "clock.h"
 #include "calls.h"

@@ -1,0 +1,345 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * kernel.c - parts of the kernel in C: the mouse, the pointer, the text
+ * cursor and the memory map.
+ *
+ * Written from the public RISC OS 2 descriptions and the VIDC and MEMC data
+ * sheets only.  mksynthrom.c calls these functions in SVC mode through the
+ * table in calls.S; a SWI gives them its registers and gets 0 or an error
+ * back.
+ */
+#include "kernel.h"
+
+enum { SHAPES = 4, CLICKS = 8, PAGES = 256 };
+enum { ADJUST = 1, MENU = 2, SELECT = 4 };
+struct click { int x, y; u32 buttons, time; };
+
+/* The start of the workspace, K_BASE in ../kernel.h, is at a multiple of 16
+ * bytes as the hardware wants it for the pointer. */
+static struct {
+    u32 image[SHAPES][64];                      /* 8 bytes a row */
+    struct { u8 width, height, x, y; } shape[SHAPES];
+    int x, y;                                   /* the mouse, in OS units from
+                                                 * the bottom left corner */
+    int px, py;                                 /* the pointer */
+    int left, bottom, right, top;               /* where the mouse may go */
+    int step_x, step_y;
+    u32 buttons;
+    u32 pointer;                                /* OS_Byte 106 */
+    struct click clicks[CLICKS];
+    u32 first, count;
+    u8 cursor_start, cursor_end, cursor_on, cursor_flash;
+    u32 cursor_time;
+    int hidden;                                 /* OS_RemoveCursors */
+    u32 page_shift, pages;
+    unsigned short map[PAGES];                  /* logical address / 4K */
+} k __attribute__((section(".kernel_bss"), aligned(16)));
+
+static int clamp(int v, int low, int high)
+{
+    return v < low ? low : v > high ? high : v;
+}
+
+/* The MEMC takes what it is told from the address; the data is the same. */
+static void memc(u32 a)
+{
+    WORD(a) = a;
+}
+
+/* ---- the memory map ---- */
+
+enum { NOWHERE = 0x1F00 };                      /* for pages not in use */
+
+static void set_page(u32 page, u32 address, u32 protection)
+{
+    u32 shift = k.page_shift, l = address >> shift, word;
+    if (shift == 15)
+        word = (l & 0xFF) << 15 | (l >> 8 & 3) << 10 | (page & 15) << 3 | (page >> 4 & 1)
+             | (page >> 5 & 1) << 2 | (page >> 6 & 1) << 1 | (page >> 7 & 1) << 7
+             | (page >> 8 & 1) << 12;
+    else if (shift == 14)
+        word = (l & 0x1FF) << 14 | (l >> 9 & 3) << 10 | (page & 0x1F) << 2 | (page >> 5 & 3);
+    else
+        word = (l & 0x3FF) << 13 | (l >> 10 & 3) << 10 | (page & 0x3F) << 1 | (page >> 6 & 1);
+    memc(0x03800000 | word | protection << 8);
+    k.map[page] = address >> 12;
+}
+
+/* Where the start of the ROM has put the pages. */
+static void read_pages(void)
+{
+    u32 ram = RAM, i;
+    u32 heap = clamp(ram, 0x100000, 0x400000) >> 3;
+    u32 low = heap == 0x20000 ? 0x10000 : 0;
+    k.page_shift = ram > 0x200000 ? 15 : ram > 0x100000 ? 14 : 13;
+    k.pages = ram >> k.page_shift;
+    if (k.pages > PAGES) k.pages = PAGES;
+    for (i = 0; i < k.pages; i++) {
+        u32 p = i << k.page_shift, l;
+        if (p < 0x8000) l = NOWHERE << 12;
+        else if (p < 0x40000 - low) l = p - 0x8000;
+        else if (p < 0x40000) l = p - 0x40000 + 0x1840000 + heap;
+        else if (p < 0x68000) l = p - 0x40000 + 0x1FD8000;
+        else if (p < 0x70000) l = p - 0x68000 + 0x1800000;
+        else if (p < 0x70000 + heap - low) l = p - 0x70000 + 0x1840000;
+        else l = p - 0x38000 - heap;
+        k.map[i] = l >> 12;
+    }
+}
+
+/* OS_ReadMemMapInfo, OS_ReadMemMapEntries and OS_SetMemMapEntries: r0 = list
+ * of page number, address and protection, ended by -1.  Pages at 32 MB or
+ * above are taken out of the map. */
+const oserror *k_read_map(swi_frame *f)
+{
+    if ((f->number & 0xFF) == 0x51) {
+        f->r0 = 1u << k.page_shift;
+        f->r1 = k.pages;
+        return 0;
+    }
+    for (u32 *e = (u32 *)f->r0; e[0] != ~0u; e += 3) {
+        u32 i, wanted = e[1] >> 12;
+        i = e[0];
+        if (i >= k.pages) {                     /* find it by its address */
+            for (i = 0; i < k.pages && k.map[i] != wanted; i++) ;
+            e[0] = i;
+            if (i == k.pages) continue;
+        }
+        e[1] = (u32)k.map[i] << 12;
+        e[2] = k.map[i] == NOWHERE ? 3 : 0;
+    }
+    return 0;
+}
+const oserror *k_set_map(swi_frame *f)
+{
+    for (const u32 *e = (const u32 *)f->r0; e[0] != ~0u; e += 3)
+        if (e[0] < k.pages && e[0] >= 0x8000u >> k.page_shift) {
+            if (e[1] >= 0x2000000) set_page(e[0], NOWHERE << 12, 3);
+            else set_page(e[0], e[1], e[2] & 3);
+        }
+    return 0;
+}
+
+/* ---- the mouse ---- */
+
+static void stay_inside(void)
+{
+    k.x = clamp(k.x, k.left, k.right);
+    k.y = clamp(k.y, k.bottom, k.top);
+    if (!(k.pointer & 0x80)) { k.px = k.x; k.py = k.y; }
+}
+
+/* From the keyboard: how far it has moved, in 7 bits each. */
+void k_mouse_move(int dx, int dy)
+{
+    k.x += (dx << 25 >> 25) * k.step_x;
+    k.y += (dy << 25 >> 25) * k.step_y;
+    stay_inside();
+}
+
+/* Key &70, &71 or &72, with bit 7 set if it is let go. */
+void k_mouse_button(u32 key)
+{
+    u32 bit = SELECT >> (key & 3), r[11];
+    if (key & 0x80) k.buttons &= ~bit; else k.buttons |= bit;
+    if (k.count < CLICKS)
+        k.clicks[(k.first + k.count++) % CLICKS] =
+            (struct click){ k.x, k.y, k.buttons, TICKS };
+    r[0] = 10;                                  /* event */
+    r[1] = k.x - VD_ORGX;
+    r[2] = k.y - VD_ORGY;
+    r[3] = k.buttons;
+    r[4] = TICKS;
+    swi(0x22, r);
+}
+
+/* OS_Mouse: the oldest change of the buttons not yet read, or how it is. */
+const oserror *k_mouse(swi_frame *f)
+{
+    struct click c = { k.x, k.y, k.buttons, TICKS };
+    if (k.count) {
+        c = k.clicks[k.first % CLICKS];
+        k.first++;
+        k.count--;
+    }
+    f->r0 = c.x - VD_ORGX;
+    f->r1 = c.y - VD_ORGY;
+    f->r2 = c.buttons;
+    f->r3 = c.time;
+    return 0;
+}
+void k_flush_mouse(void)
+{
+    k.count = 0;
+}
+
+static int signed16(const u8 *b)
+{
+    return (b[0] | b[1] << 8) << 16 >> 16;
+}
+
+/* OS_Word 21: b[0] = what to do. */
+void k_word21(u8 *b)
+{
+    int x, y;
+    switch (b[0]) {
+    case 0: {                                   /* define a shape */
+        u32 n = b[1] - 1u, w = b[2], h = b[3], row, i;
+        const u8 *from = (const u8 *)(b[6] | b[7] << 8 | b[8] << 16 | (u32)b[9] << 24);
+        if (n >= SHAPES || w > 8 || h > 32) return;
+        u8 *to = (u8 *)k.image[n];
+        mem_set(to, 0, sizeof k.image[n]);
+        for (row = 0; row < h; row++, to += 8)
+            for (i = 0; i < w; i++) to[i] = *from++;
+        k.shape[n].width = w;
+        k.shape[n].height = w ? h : 0;
+        k.shape[n].x = b[4];
+        k.shape[n].y = b[5];
+        return;
+    }
+    case 1:                                     /* where the mouse may go */
+        k.left = signed16(b + 1) + VD_ORGX;
+        k.bottom = signed16(b + 3) + VD_ORGY;
+        k.right = signed16(b + 5) + VD_ORGX;
+        k.top = signed16(b + 7) + VD_ORGY;
+        if (k.right < k.left) k.right = k.left;
+        if (k.top < k.bottom) k.top = k.bottom;
+        stay_inside();
+        return;
+    case 2:                                     /* steps */
+        k.step_x = (s8)b[1];
+        k.step_y = (s8)b[2];
+        return;
+    case 3:                                     /* set the mouse */
+        k.x = signed16(b + 1) + VD_ORGX;
+        k.y = signed16(b + 3) + VD_ORGY;
+        stay_inside();
+        return;
+    case 5:                                     /* set the pointer */
+        k.px = signed16(b + 1) + VD_ORGX;
+        k.py = signed16(b + 3) + VD_ORGY;
+        return;
+    case 4: x = k.x, y = k.y; break;            /* read the mouse, */
+    case 6: x = k.px, y = k.py; break;          /* the pointer */
+    default: return;
+    }
+    x -= VD_ORGX;
+    y -= VD_ORGY;
+    b[1] = x;
+    b[2] = x >> 8;
+    b[3] = y;
+    b[4] = y >> 8;
+}
+
+/* OS_Byte 106: which shape, 0 for none; bit 7: it does not follow the mouse.
+ * -> what it was */
+u32 k_byte106(u32 shape)
+{
+    u32 old = k.pointer;
+    if ((shape & 0x7F) <= SHAPES) k.pointer = shape & 0xFF;
+    stay_inside();
+    return old;
+}
+
+static void show_pointer(void)
+{
+    u32 n = (k.pointer & 0x7F) - 1;
+    u32 start = 0x3FF, end = 0x3FF;             /* never */
+    if (n < SHAPES && k.shape[n].height) {
+        int fast = VD_XMAX == 639 || (VD_BPC != VD_BPP && VD_XMAX == 319);
+        int x = (k.px >> VD_XEIG) - k.shape[n].x, y;
+        /* In modes 2, 4, 5, 6 and 10 a pixel is two of the hardware. */
+        if (VD_BPC != VD_BPP) x = (k.px >> (VD_XEIG - 1)) - k.shape[n].x;
+        y = VD_YMAX - (k.py >> VD_YEIG) - k.shape[n].y;
+        x += (fast ? 279 : 139) - 6;
+        if (x < 0) x = 0;
+        start = 0x26 + y;
+        end = start + k.shape[n].height;
+        WORD(VIDC) = 0x98000000u | (x & 0x7FF) << 13;
+        memc(0x03660000 + (((u32)k.image[n] - 0x1800000 + 0x68000) >> 2));
+    }
+    WORD(VIDC) = 0xB8000000u | (start & 0x3FF) << 14;
+    WORD(VIDC) = 0xBC000000u | (end & 0x3FF) << 14;
+}
+
+/* ---- the text cursor ---- */
+
+static void invert_cursor(void)
+{
+    u32 x = CUR_X, y = CUR_Y, w = 1u << VD_BPC, h = VD_CELLH, row;
+    if (x >= COLS || y >= ROWS) return;
+    u8 *at = (u8 *)SCREEN + (y * h + k.cursor_start) * BPR + x * w;
+    for (row = k.cursor_start; row <= k.cursor_end && row < h; row++, at += BPR)
+        for (u32 i = 0; i < w; i++) at[i] ^= 0xFF;
+    VD_CURSOR ^= 1;
+}
+
+/* Called before anything reads or changes the screen, if the cursor is on
+ * it. */
+void k_hide_cursor(void)
+{
+    if (VD_CURSOR) invert_cursor();
+    k.cursor_time = 0;
+}
+
+/* Each vertical sync. */
+void k_vsync(void)
+{
+    u32 period = k.cursor_flash == 2 ? 8 : 16, on;
+    if (VD_SPRITE) return;                      /* not the screen's sizes */
+    show_pointer();
+    on = k.cursor_on && k.hidden <= 0 && !(VD_FLAGS & 1) && k.cursor_flash != 1
+        && (k.cursor_flash == 0 || !(k.cursor_time & period));
+    k.cursor_time++;
+    if (on != VD_CURSOR) invert_cursor();
+}
+
+/* VDU 23, 0 or 1: b = the bytes after 23. */
+void k_vdu23(const u8 *b)
+{
+    if (b[0] == 1) {
+        k.cursor_on = b[1] != 0;
+        if (b[1] == 1 || b[1] == 3) k.cursor_flash = 3;
+        if (b[1] == 2) k.cursor_flash = 0;
+    } else if (b[1] == 10) {
+        k.cursor_start = b[2] & 31;
+        k.cursor_flash = b[2] >> 5 & 3;
+    } else if (b[1] == 11) {
+        k.cursor_end = b[2] & 31;
+    }
+}
+
+/* OS_RemoveCursors and OS_RestoreCursors */
+const oserror *k_cursors(swi_frame *f)
+{
+    if ((f->number & 0xFF) == 0x36) k.hidden++;
+    else if (k.hidden) k.hidden--;
+    return 0;
+}
+
+/* ---- starting ---- */
+
+/* A new mode: the mouse can go everywhere. */
+void k_mode(void)
+{
+    if (VD_SPRITE) return;
+    k.left = k.bottom = 0;
+    k.right = ((VD_XMAX + 1) << VD_XEIG) - 1;
+    k.top = ((VD_YMAX + 1) << VD_YEIG) - 1;
+    k.cursor_on = 1;
+    k.cursor_flash = 3;
+    k.cursor_start = VD_CELLH - 1;
+    k.cursor_end = VD_CELLH - 1;
+    VD_CURSOR = 0;
+    k.cursor_time = 0;
+    stay_inside();
+}
+void k_start(void)
+{
+    k.step_x = k.step_y = 2;
+    k.hidden = 0;
+    read_pages();
+    k_mode();
+    k.x = (k.right + 1) / 2;
+    k.y = (k.top + 1) / 2;
+    stay_inside();
+}

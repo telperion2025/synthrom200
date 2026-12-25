@@ -110,7 +110,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
 
     /* The end of application space -> r2.  Uses r0. */
     L("md_limit");
-    MEMORY_LIMIT(2, 0);
+    MEMORY_LIMIT(2);
     RET();
 
     /* ---- the module area: a list of blocks {size, used, next} ---- */
@@ -699,7 +699,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_MOV_IMM(3, 0x1A00));
     I(A_MOV_IMM(0, 1));
     I(A_STR(0, 3, 28));                         /* program running */
-    MEMORY_LIMIT(2, 0);
+    MEMORY_LIMIT(2);
     I(A_MOV_IMM(3, 0x1700));
     I(A_STR(2, 3, 0xA0));
     CALL("oc_env_start");

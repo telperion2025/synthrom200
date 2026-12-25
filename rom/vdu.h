@@ -67,7 +67,9 @@
 #define VD_ACTION  0x0F0u       /* gp_blit: as in GCOL */
 #define VD_SPRITE  0x0F4u       /* not 0: drawing into a sprite, see sprites.h */
 #define VD_ROW     0x100u       /* part of a pixel row, for copies: 164 words */
-#define VD_ARC     0x3A0u       /* the part of an ellipse to draw, see el_span */
+#define VD_CURSOR  0x0F8u       /* not 0: the text cursor is on the screen; see
+                                 * c/kernel.c, and VD_APPEND in oscalls.h */
+#define VD_ARC     0x400u       /* the part of an ellipse to draw, see el_span */
 #define VD_EDGE    0x400u       /* leftmost and rightmost x of 256 rows; or the
                                  * points of a flood fill */
 #define VD_SIZE    0xC00u
@@ -193,6 +195,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_write");
     I(A_AND_IMM(0, 0, 0xFF));
     VD(11);
+    HIDE_CURSOR(1);
     V(1, VD_NEED);
     I(A_CMP_IMM(1, 0));
     BEQ("vd_new");
@@ -866,7 +869,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(1, 2, 0));
     RET();
     /* 19: logical colour, 0-15 = a standard colour or 16 = red, green, blue;
-     * 24: the border */
+     * 24: the border; 25: colour 1 to 3 of the pointer */
     L("vd_19");
     I(A_LDRB(0, 9, 0));
     I(A_LDRB(3, 9, 1));
@@ -874,12 +877,19 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(3, 24));
     I(COND_EQ(A_MOV_IMM(0, 16)));
     BEQ("vd_19_rgb");
+    I(A_CMP_IMM(3, 25));
+    BEQ("vd_19_pointer");
     I(A_CMP_IMM(3, 16));
     BEQ("vd_19_rgb");
     I(COND_CS(A_MOV_REG(15, 14)));
     ROMADDR(1, VD_COLOURS + 0x80);
     I(A_LDR_INDEX(1, 1, 3));
     B("vd_palette");
+    L("vd_19_pointer");
+    I(A_AND_IMM(0, 0, 3));
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    I(A_ADD_IMM(0, 0, 16));
     L("vd_19_rgb");
     I(A_LDRB(1, 9, 2));
     I(A_LSR_IMM(1, 1, 4));
@@ -890,7 +900,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_AND_IMM(2, 2, 0xF0));
     I(A_ORR_REG_LSL(1, 1, 2, 4));
     I(A_CMP_IMM(0, 16));
-    BEQ("vd_vidc");
+    BHS("vd_vidc");
     B("vd_palette");
 
     /* 23: many things */
@@ -898,6 +908,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(0, 9, 0));
     I(A_CMP_IMM(0, 32));
     BHS("vd_23_character");
+    I(A_CMP_IMM(0, 2));
+    I(COND_LO(A_MOV_REG(0, 9)));
+    BLO("kc_vdu23");
     I(A_CMP_IMM(0, 17));
     BEQ("vd_23_tint");
     I(A_CMP_IMM(0, 6));
@@ -1057,6 +1070,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_show");
     CALL("vd_20");
     CALL("vd_26");
+    CALL("kc_mode");
     POP(0x8FF0u);
     /* Shows the screen from r8 bytes after its start.  Uses r0, r6. */
     L("vd_show");                               /* MEMC: addresses / 4 */
@@ -2377,12 +2391,14 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* OS_Plot: r0 = code, r1, r2 = point. */
     L("vd_swi_plot");
     VD(11);
+    HIDE_CURSOR(12);
     CALL("vd_plot");
     B("oc_ret");
     /* OS_ReadPoint: r0, r1 -> r2 = colour, r3 = tint, r4 = 0; or r4 = -1 if it
      * is outside the window. */
     L("vd_swi_read");
     VD(11);
+    HIDE_CURSOR(12);
     V(2, VD_ORGX);
     I(A_ADD_REG(0, 0, 2));
     V(2, VD_XEIG);

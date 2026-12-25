@@ -151,12 +151,17 @@ for m in 1024 2048 4096; do
     grep '^trace' "$log" | tail -3 | sed 's/^/   /'
     echo "   markers differing from expected: $ndiff / $(wc -l < scripts/arculator-markers.expected)"
     echo "   lit pixels in window: $nonblack (mean $mean)"
-    # Display vs screen memory (both 1bpp; the window is line-doubled).
+    # Display vs screen memory (both 1bpp; the window is line-doubled).  The
+    # text cursor, the last line of a character, may be on in only one of them.
     disp=$(python3 - "$out/$cfg-typed.png" "$out/$cfg.screen" <<'PY'
 import sys
 from PIL import Image
 im = Image.open(sys.argv[1]).convert('L'); ram = open(sys.argv[2], 'rb').read()
-bad = [y for y in range(256) if any((im.getpixel((x, 2 * y)) > 128) != bool(ram[y * 80 + x // 8] >> (x % 8) & 1) for x in range(640))]
+bad = []
+for y in range(256):
+    row = [sum((im.getpixel((x * 8 + b, 2 * y)) > 128) << b for b in range(8)) for x in range(80)]
+    diff = [(a, b) for a, b in zip(row, ram[y * 80:]) if a != b]
+    if diff and not (y % 8 == 7 and len(diff) == 1 and set(diff[0]) == {0, 255}): bad.append(y)
 print(len(bad))
 PY
 )
