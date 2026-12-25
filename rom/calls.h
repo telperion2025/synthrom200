@@ -9,7 +9,7 @@
 #ifndef ROM_CALLS_H
 #define ROM_CALLS_H
 
-#define CS_BASE    (RMA_BASE + 0x200u)
+#define CS_BASE    (RMA_BASE + 0x100u)
 #define CS_TEXT    0x000u       /* a number as text, ending at +&40 */
 #define CS_PARTS   0x040u       /* date: words P_* */
 #define CS_STAMP   0x080u       /* time stamp: +0 top byte, +4 low word */
@@ -82,6 +82,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x1C, 0x1C, "cs_mouse" },     { 0x1D, 0x1D, "cs_heap" },
         { 0x25, 0x25, "cs_gsinit" },    { 0x26, 0x26, "cs_gsread" },
         { 0x28, 0x28, "cs_convert" },   { 0x2A, 0x2A, "cs_area" },
+        { 0x32, 0x32, "vd_swi_read" },  { 0x45, 0x45, "vd_swi_plot" },
         { 0x2F, 0x2F, "cs_palette" },   { 0x35, 0x35, "cs_modevar" },
         { 0x36, 0x37, "oc_ret" },       { 0x3A, 0x3A, "cs_address" },
         { 0x3E, 0x3E, "cs_keys" },      { 0x3F, 0x3F, "cs_mode" },
@@ -209,10 +210,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_MOV_IMM(4, 0x780)));
     I(COND_EQ(A_LDR(0, 4, 36)));
     I(A_BIC_IMM(0, 0, 0x80));                   /* shadow modes */
-    ROMADDR(4, R2_MODE_TABLE_OFF);
-    I(A_ADD_REG_LSL(4, 4, 0, 5));
-    I(A_CMP_IMM(0, 16));
-    RET();
+    B("vd_mode_entry");
     /* OS_CheckModeValid: C set and r0 = -1 if it is not. */
     L("cs_mode");
     CALL("cs_mode_entry");
@@ -228,27 +226,14 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("cs_mode_entry");
     I(COND_LO(A_CMP_IMM(1, 13)));
     BHS("cs_modevar_none");
-    I(A_LDR(5, 4, 0));                          /* columns */
-    I(A_LDR(6, 4, 4));
-    I(A_LDR(7, 4, 8));                          /* pixels */
-    I(A_LDR(8, 4, 12));
-    I(A_LDR(9, 4, 16));                         /* bytes in a row */
-    I(A_LDR(10, 4, 20));                        /* log2 bits per pixel */
+    static const uint8_t field[13] = { 0, 0, 4, 0, 32, 36, 16, 28, 0, 20, 24, 8, 12 };
     I(A_ADD_REG_LSL(15, 15, 1, 3));             /* two words for each */
     I(A_MOV_REG(0, 0));
-    B("cs_mv_flags"); I(A_MOV_REG(0, 0));
-    I(A_SUB_IMM(2, 5, 1)); B("cs_mv_ret");
-    I(A_SUB_IMM(2, 6, 1)); B("cs_mv_ret");
-    B("cs_mv_colours"); I(A_MOV_REG(0, 0));
-    B("cs_mv_xeig"); I(A_MOV_REG(0, 0));
-    I(A_MOV_IMM(2, 2)); B("cs_mv_ret");
-    I(A_MOV_REG(2, 9)); B("cs_mv_ret");
-    I(A_LDR(2, 4, 24)); B("cs_mv_ret");
-    B("cs_mv_shift"); I(A_MOV_REG(0, 0));
-    I(A_MOV_REG(2, 10)); B("cs_mv_ret");
-    I(A_MOV_REG(2, 10)); B("cs_mv_ret");
-    I(A_SUB_IMM(2, 7, 1)); B("cs_mv_ret");
-    I(A_SUB_IMM(2, 8, 1)); B("cs_mv_ret");
+    for (unsigned i = 0; i < 13; i++) {
+        I(A_LDR(2, 4, field[i]));
+        B(i == 0 ? "cs_mv_flags" : i == 3 ? "cs_mv_colours" : i == 8 ? "cs_mv_shift" :
+          i == 1 || i == 2 || i >= 11 ? "cs_mv_less" : "cs_mv_ret");
+    }
     L("cs_mv_flags");                           /* no graphics, teletext, gaps */
     I(A_MOV_IMM(2, 0));
     I(A_CMP_IMM(0, 3));
@@ -258,26 +243,25 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_MOV_IMM(2, 7)));
     B("cs_mv_ret");
     L("cs_mv_colours");
-    I(A_CMP_IMM(10, 2));
+    I(A_LDR(1, 4, 20));
+    I(A_CMP_IMM(1, 1));
     I(COND_LO(A_MOV_IMM(2, 1)));
-    I(COND_EQ(A_MOV_IMM(2, 15)));
-    I(COND_HI(A_MOV_IMM(2, 63)));
-    I(A_CMP_IMM(10, 1));
     I(COND_EQ(A_MOV_IMM(2, 3)));
-    B("cs_mv_ret");
-    L("cs_mv_xeig");
-    I(A_CMP_IMM(7, 320));
-    I(COND_HI(A_MOV_IMM(2, 1)));
-    I(COND_EQ(A_MOV_IMM(2, 2)));
-    I(COND_LO(A_MOV_IMM(2, 3)));
+    I(COND_HI(A_MOV_IMM(2, 15)));
+    I(A_CMP_IMM(1, 3));
+    I(COND_EQ(A_MOV_IMM(2, 63)));
     B("cs_mv_ret");
     L("cs_mv_shift");                           /* 5 << r2 = bytes in a row */
+    I(A_LDR(1, 4, 16));
     I(A_MOV_IMM(2, 0));
     L("cs_mv_shift_next");
-    I(A_LSR_IMM(9, 9, 1));
-    I(A_CMP_IMM(9, 5));
+    I(A_LSR_IMM(1, 1, 1));
+    I(A_CMP_IMM(1, 5));
     I(A_ADD_IMM(2, 2, 1));
     BHI("cs_mv_shift_next");
+    B("cs_mv_ret");
+    L("cs_mv_less");
+    I(A_SUB_IMM(2, 2, 1));
     L("cs_mv_ret");
     I(A_STR(2, 13, F_R2));
     B("cs_carry_clear");

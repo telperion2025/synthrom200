@@ -544,10 +544,13 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
  * Left Shift &4C, Right Shift &58, Left Ctrl &3B, Right Ctrl &61, Alt &5E,
  * Alt Gr &60, Caps Lock &5D.  All are below &80, so bit 7 can mark release
  * and the shifted table at +&80 never overlaps the unshifted one. */
-/* Cursor keys.  They edit the line in OS_ReadLine; at other times they are
- * ignored. */
+/* Cursor keys and Copy.  They edit the line in OS_ReadLine; at other times
+ * they are ignored, or are characters &87 to &8B after *FX 4,1. */
+#define KEY_COPY  0x8B
 #define KEY_LEFT  0x8C
 #define KEY_RIGHT 0x8D
+#define KEY_DOWN  0x8E
+#define KEY_UP    0x8F
 /* Function keys: Print, then F1 to F12.  OS_ReadC types out Key$n. */
 #define KEY_F0    0x90
 static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
@@ -623,6 +626,9 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 0x67,13,13}   /* Enter */,
     { 0x62,KEY_LEFT,KEY_LEFT},
     { 0x64,KEY_RIGHT,KEY_RIGHT},
+    { 0x63,KEY_DOWN,KEY_DOWN},
+    { 0x59,KEY_UP,KEY_UP},
+    { 0x35,KEY_COPY,KEY_COPY},
     { 0x0D,KEY_F0,KEY_F0} /* Print */,
     { 0x01,KEY_F0+1,KEY_F0+1},
     { 0x02,KEY_F0+2,KEY_F0+2},
@@ -1285,6 +1291,7 @@ static void check_layout(void)
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
         { "SWI names",       MD_NAMES, 0x800u },
         { "names, dates",    CS_ROM, CS_ROMSIZE },
+        { "VDU tables",      VD_ROM, BY_ROMEND - VD_ROM },
         { "file types",      CM_TYPES, 0x100u },
         { "months, weekdays", CM_MONTHS, 0x4Cu },
         { "operators",       EV_OPS, sizeof ev_ops },
@@ -1342,6 +1349,7 @@ static void check_layout(void)
         { "command texts",   OW_BASE, OW_SIZE },
         { "interrupts",      IQ_BASE, IQ_SIZE },
         { "other calls",     CS_BASE, CS_SIZE },
+        { "VDU",             VD_BASE, VD_SIZE },
         { "application",     APP_BASE, R2_SCREEN_OFF - 0x8000u - APP_BASE },
         
         
@@ -3585,6 +3593,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* OS_WriteC: draw the caller's r0. */
     uint32_t writec_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     oc_to(&ra, 0xEB000000u, "in_spool", rom, &c, &pc);
+    oc_when_started(&ra, "vd_write", rom, &c, &pc);
     /* VDU parser: 17 (fg), 20 (reset fg), 30 (home), 31 (x,y). */
     *c++ = A_MOV_IMM(3, 0x7D0);      pc += 4;
     *c++ = A_LDR(1, 3, 0);           pc += 4;   /* pending */
@@ -6135,6 +6144,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_LSL(0, 0, 8); pc += 4;
     *c++ = A_ADD_IMM(0, 0, 0xC0); pc += 4;
     *c++ = A_LDRB(3, 0, 0); pc += 4;
+    *c++ = A_MOV_IMM(5, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(5, 5, VD_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDRB(5, 5, BY(229)); pc += 4;
+    *c++ = A_CMP_IMM(5, 0); pc += 4;                /* Escape is a character? */
+    *c++ = COND_NE(A_BIC_IMM(3, 3, 2)); pc += 4;
     *c++ = A_TST_IMM(3, 2); pc += 4;
     uint32_t kf_esc_off_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_branch(&ra, "i_kf_esc_off", 0x0A000000u, rom, &c, &pc);
@@ -6204,9 +6218,19 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(3, RMA_BASE); pc += 4;
     *c++ = A_ADD_IMM(3, 3, OC_STATE - RMA_BASE); pc += 4;
     *c++ = A_LDR(3, 3, 8); pc += 4;           /* in OS_ReadLine? */
+    *c++ = A_CMP_IMM(1, KEY_LEFT); pc += 4;
+    *c++ = COND_NE(A_CMP_IMM(1, KEY_RIGHT)); pc += 4;
+    *c++ = COND_NE(A_MOV_IMM(3, 0)); pc += 4;
     *c++ = A_CMP_IMM(3, 0); pc += 4;
+    ra_branch(&ra, "i_kf_in_line", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(3, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, VD_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDRB(3, 3, BY(237)); pc += 4;
+    *c++ = A_SUB_IMM(1, 1, KEY_LEFT - 0x88); pc += 4;
+    *c++ = A_CMP_IMM(3, 0); pc += 4;          /* or are they characters? */
     ra_branch(&ra, "i_kf_nocursor", 0x0A000000u, rom, &c, &pc);
     ra_patch_val(&ra, "i_kf_plain", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_val(&ra, "i_kf_in_line", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_val(&ra, "i_kf_function", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_LDRB(2, 4, 8); pc += 4;
     *c++ = A_CMP_IMM(2, 32); pc += 4;
@@ -8628,6 +8652,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_mk_ok", mk_done);
     /* OS_NewLine: return the cursor to column 0 and advance one text row. */
     uint32_t newline_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    oc_when_started(&ra, "vd_newline", rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 10);        pc += 4;
     oc_to(&ra, 0xEB000000u, "in_spool", rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 13);        pc += 4;
@@ -8724,6 +8749,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* OS_Byte 117/118: read/write VDU variables. */
     uint32_t osbyte_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    oc_when_started(&ra, "by_byte", rom, &c, &pc);
+    ra_label(&ra, "by_old", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_CMP_IMM(0, 0);          pc += 4;
     ra_branch(&ra, "i_osb_ver", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 128);        pc += 4;
@@ -9346,6 +9373,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* OS_ReadVduVariables: R0 = list of variables (-1 terminated), R1 = out. */
     uint32_t readvdu_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    oc_when_started(&ra, "vd_vars", rom, &c, &pc);
     *c++ = A_MOV_IMM(3, 0x78);       pc += 4;
     *c++ = A_MOV_LSL(3, 3, 4);       pc += 4;
     uint32_t vdu_list_loop = pc;
@@ -9678,6 +9706,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_gstrans(&ra, rom, &c, &pc);
     emit_clock(&ra, rom, &c, &pc);
     emit_calls(&ra, rom, &c, &pc);
+    emit_vdu(&ra, rom, &c, &pc);
+    emit_bytes(&ra, rom, &c, &pc);
     emit_input(&ra, rom, &c, &pc);
     oc_error_table(rom);
     cm_tables(rom);

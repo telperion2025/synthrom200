@@ -13,6 +13,7 @@ Exit status 1 if any check fails.  Needs Arculator built by
 scripts/arculator-test.sh.
 """
 import re, sys, time, camp, mkadfs, progs
+from PIL import Image
 
 DISC, WDISC = f'{camp.OUT}/programs.adl', f'{camp.OUT}/writing.adl'
 HELLO = ['Hello from a program', '*']
@@ -55,6 +56,7 @@ CHECKS = [
     ('help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP']),   # the prompt still works
     ('ConvTest', ['word ' * 14 + 'word', 'long word two   the letters', 'Conversions passed']),
     ('HeapTest', ['Heap passed']),
+    ('VduTest', ['VDU passed']),
     # modules
     ('modules', ['No modules loaded']),
     ('rmload TestMod', []),
@@ -276,12 +278,53 @@ def session(cfg, disc, tag, checks):
         s.close()
     return res
 
+def quarters(png):
+    """Size of the picture inside its black border, and the colour (0-15 each
+    for red, green and blue) in the middle of the quarters of progs.SCREENS."""
+    im = Image.open(png).convert('RGB'); px = im.load()
+    row, column = im.height // 2 - 20, im.width // 2 - 20
+    xs = [x for x in range(im.width) if max(px[x, row]) > 100]
+    ys = [y for y in range(im.height) if max(px[column, y]) > 100]
+    if not xs or not ys:
+        return None
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    at = [(x0 + (1 + i % 2 * 2) * (x1 - x0) // 4, y1 - (1 + i // 2 * 2) * (y1 - y0) // 4)
+          for i in range(4)]
+    return (x1 - x0 + 1, y1 - y0 + 1), [tuple(v // 16 for v in px[p]) for p in at]
+
+def pictures(cfg, disc):
+    """Looks at the window in each of progs.SCREENS: are the colours there, and
+    does the picture have the same size in all modes?"""
+    s, res = camp.Session(cfg, disc=disc, tag='screens'), []
+    try:
+        s.boot(wait=18); s.type('Screens'); s.tap('Return'); time.sleep(8)
+        first = None
+        for mode, want in progs.SCREENS:
+            for _ in range(10):
+                time.sleep(1)
+                got = quarters(s.snap(f'mode{mode}')[0])
+                ok = got is not None and all(abs(g - w) < 5 for c, (_, d) in zip(got[1], want)
+                                             for g, w in zip(c, d))
+                if ok:
+                    break
+            if ok:
+                first = first or got[0]
+                ok = all(abs(a - b) <= 8 for a, b in zip(got[0], first))
+            res.append(dict(cmd=f'picture in mode {mode}', ok=ok, out=got))
+            print(f'{"PASS" if ok else "FAIL"}  picture in mode {mode}: {got}', flush=True)
+            s.tap('space')
+    finally:
+        s.close()
+    return res
+
 def main():
     mkadfs.build(DISC, progs.build())
     before = open(DISC, 'rb').read()
     res = session('a3000_1m', DISC, 'programs', CHECKS)
     res.append(dict(cmd='disc unchanged after boot and programs', ok=open(DISC, 'rb').read() == before))
     print(f'{"PASS" if res[-1]["ok"] else "FAIL"}  {res[-1]["cmd"]}')
+
+    res += pictures('a3000_1m', DISC)
 
     mkadfs.build(WDISC, progs.build())
     res += session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)

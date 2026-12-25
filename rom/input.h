@@ -58,6 +58,11 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_IMM(1, 0, KEY_F0));
     I(A_CMP_IMM(1, 16));
     BHS("in_got");
+    BY_LOAD(2, 225);                            /* 1: its text, 0: nothing */
+    I(A_CMP_IMM(2, 1));
+    I(COND_HI(A_ADD_REG(0, 1, 2)));
+    BHI("in_got");
+    BLO("in_again");
     CALL("in_soft");
     B("in_again");
     L("in_got");
@@ -200,11 +205,10 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_AND_IMM(0, 2, 0xFF));
     I(A_CMP_IMM(0, 0xFF));
     I(COND_EQ(A_CMP_IMM(1, 0)));
-    I(A_MOV_IMM(1, 0));                         /* not pressed */
-    I(COND_EQ(A_MOV_IMM(1, 0xA1)));
-    I(A_MOV_REG(2, 1));
-    I(COND_EQ(A_MOV_IMM(2, 0)));
+    BNE("by_inkey");
+    I(A_MOV_IMM(1, 0xA1));
     I(A_STR(1, 13, F_R1));
+    I(A_MOV_IMM(2, 0));
     I(A_STR(2, 13, F_R2));
     CARRY_CLEAR();
     B("oc_ret");

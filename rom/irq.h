@@ -67,11 +67,11 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     uint32_t *c = *cp, pc = *pcp;
 
     /* Called once at boot, before the first SWI: clears the workspace above
-     * the module headers.  Uses r0-r2. */
+     * those of the self-tests.  Uses r0-r2. */
     L("iq_clear");
     I(A_MOV_IMM(0, RMA_BASE));
-    I(A_ADD_IMM(0, 0, 0x1000));
-    I(A_ADD_IMM(1, 0, RMA_SIZE - 0x1000));
+    I(A_ADD_IMM(1, 0, RMA_SIZE));
+    I(A_ADD_IMM(0, 0, 0x100));
     I(A_MOV_IMM(2, 0));
     L("iq_clear_word");
     I(A_STR_POST(2, 0, 4));
@@ -123,6 +123,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("iq_started");
     I(A_MOV_IMM(0, 1));
     I(A_STR(0, 4, IQ_ON));
+    CALL("vd_start");
     I(A_MOV_IMM(12, R2_IOC_BASE));
     I(A_MOV_IMM(0, (20000 - 1) & 0xFF));        /* 2 MHz / 20000 */
     I(A_STRB(0, 12, 0x40));
@@ -159,6 +160,12 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_NE(A_LDR(1, 12, IQ_VSYNC)));
     I(COND_NE(A_ADD_IMM(1, 1, 1)));
     I(COND_NE(A_STR(1, 12, IQ_VSYNC)));
+    I(COND_NE(A_MOV_IMM(12, RMA_BASE)));
+    I(COND_NE(A_ADD_IMM(12, 12, VD_BASE - RMA_BASE)));
+    I(COND_NE(A_LDR(1, 12, VD_FRAMES)));
+    I(COND_NE(A_ADD_IMM(1, 1, 1)));
+    I(COND_NE(A_STR(1, 12, VD_FRAMES)));
+    IQ(12);
     I(A_TST_IMM(0, 0x20));
     BEQ("iq_poll_end");
     I(A_LDR(1, 12, IQ_OWED));

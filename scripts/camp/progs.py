@@ -37,6 +37,8 @@ class Asm:
         self.w(cond << 28 | 0x0F000000 | n)
     def b_(self, to, cond=AL):
         self.fix.append(('b', len(self.b), to)); self.w(cond << 28 | 0x0A000000)
+    def call(self, to):
+        self.fix.append(('b', len(self.b), to)); self.w(0xEB000000)
     def adr(self, rd, to):
         self.fix.append(('a', len(self.b), to)); self.w(0xE28F0000 | rd << 12)
     def ldr(self, rd, to):
@@ -98,8 +100,8 @@ def stamp(year, month, day, hour, minute, second, cs):
 
 class Checks(Asm):
     """A program that prints '<name> passed' or '<name> test <letter> failed'."""
-    def __init__(self, name):
-        super().__init__(); self.name, self.n = name, 0
+    def __init__(self, name, first=()):     # first: codes to write before the answer
+        super().__init__(); self.name, self.n, self.first = name, 0, first
     def check(self, letter, bad):   # fail with the letter if `bad`
         self.mov(9, ord(letter)); self.b_('fail', bad)
     def eq(self, letter, reg, v):
@@ -123,8 +125,10 @@ class Checks(Asm):
         self.ldr(rd, f'k{self.n}')
         self.consts = getattr(self, 'consts', []) + [(f'k{self.n}', to)]
     def finish(self):
+        for n in self.first: self.swi(WriteI + n)
         self.swi(WriteS); self.text(self.name + ' passed'); self.swi(NewLine); self.swi(Exit)
         self.label('fail')
+        for n in self.first: self.swi(WriteI + n)
         self.swi(WriteS); self.text(self.name + ' test ')
         self.movr(0, 9); self.swi(WriteC)
         self.swi(WriteS); self.text(' failed'); self.swi(NewLine); self.swi(Exit)
@@ -919,6 +923,150 @@ def convtest():
         a.label(f't{i + 1}'); a.text(t)
     return a.done()
 
+def vdutest():
+    """Modes, colours, windows, plotting and what the screen then holds."""
+    # mode 0 again before the answer, and the line that the change of mode wiped
+    a = Checks('VDU', (6, 22, 0) + tuple(b'* VduTest\n\r')); streams = []
+    def vdu(*parts):                # numbers are bytes, text and bytes as they are
+        data = b''.join(bytes([p]) if isinstance(p, int) else
+                        p.encode() if isinstance(p, str) else p for p in parts)
+        streams.append(data); a.lea(0, f's{len(streams)}'); a.movi(1, len(data) & 0xFF)
+        if len(data) >> 8: a.add(1, 1, len(data) & 0xFF00)
+        a.swi(X | 0x46); a.check('A', VS)
+    def words(*v): return b''.join(struct.pack('<h', n) for n in v)
+    def plot(k, x, y): return bytes([25, k]) + words(x, y)
+    tables = []
+    def table(*v): tables.append(v); return f'w{len(tables)}'
+    def points(letter, *checks):    # x, y, colour (-1: outside)[, tint]
+        a.lea(5, table(*(n for c in checks for n in (c + (min(c[2], 0),))[:4])))
+        a.mov(6, len(checks)); a.mov(9, ord(letter)); a.call('points')
+    def variables(letter, *pairs):  # number, value
+        a.lea(0, table(*(n for n, _ in pairs), -1)); a.lea(1, 'values')
+        a.swi(X | 0x31); a.check(letter, VS)
+        a.lea(6, 'values'); a.lea(7, table(*(v for _, v in pairs)))
+        a.mov(5, len(pairs)); a.call('values?')
+    shapes = (plot(4, 96, 96) + plot(101, 192, 192) +           # rectangle
+              plot(4, 400, 96) + plot(4, 600, 96) + plot(85, 400, 296) +    # triangle
+              plot(4, 900, 200) + plot(157, 996, 200) +         # disc
+              plot(4, 96, 400) + plot(5, 400, 400) +            # line
+              plot(69, 800, 600))                               # point
+    for mode in range(16):
+        most = {0: 1, 1: 3, 2: 15, 3: 63}[(0, 1, 2, 0, 0, 1, 0, 2, 1, 2, 3, 1, 2, 3, 2, 3)[mode]]
+        tint = 192 if most == 63 else 0
+        vdu(22, mode, 18, 0, 1, shapes)
+        variables('B', (0, 0), (3, most)) if mode not in (3, 6, 7) else variables('B', (3, most))
+        points('C', *((x, y, want, tint if want else 0) for x, y, want in (
+                           (96, 96, 1), (192, 192, 1), (144, 144, 1), (80, 144, 0),
+                           (208, 144, 0), (144, 208, 0), (408, 280, 1), (592, 100, 1),
+                           (560, 240, 0), (900, 200, 1), (900, 296, 1), (900, 304, 0),
+                           (992, 200, 1), (1008, 200, 0), (968, 268, 1), (984, 284, 0),
+                           (240, 400, 1), (240, 404, 0), (800, 600, 1), (816, 600, 0))),
+               (1280, 0, -1), (0, -4, -1))
+    # actions, outlines, fills, windows, the origin, relative points and copies
+    vdu(22, 12, 18, 0, 6, plot(4, 0, 0), plot(101, 200, 200), 18, 3, 3, plot(4, 100, 0),
+        plot(101, 300, 200), 18, 1, 1, plot(69, 50, 50), 18, 2, 3, plot(69, 60, 60),
+        18, 4, 0, plot(69, 70, 60))
+    points('D', (150, 50, 5), (250, 50, 3), (50, 50, 7))
+    points('D', (60, 60, 2), (70, 60, 9))
+    vdu(18, 0, 7, plot(4, 700, 500), plot(149, 700, 700), 18, 0, 4, plot(133, 700, 500))
+    points('E', (700, 500, 4), (700, 696, 4), (700, 700, 7))
+    points('E', (700, 704, 0), (600, 600, 4), (550, 650, 0))
+    vdu(18, 0, 5, plot(4, 0, 900), plot(77, 100, 900)); points('E', (0, 900, 5))
+    points('E', (1278, 900, 5), (640, 904, 0))
+    vdu(24, words(400, 300, 600, 400), 18, 0, 130, 16, 29, words(100, 100), 18, 0, 1,
+        plot(69, 350, 250), plot(65, 2, 0), plot(69, 0, 0), 26)
+    points('F', (400, 300, 2), (600, 400, 2), (398, 300, 0))
+    points('F', (450, 350, 1), (452, 350, 1), (454, 350, 2))
+    vdu(plot(4, 400, 300), plot(4, 600, 400), plot(190, 1001, 700))
+    points('G', (1000, 700, 2), (1050, 748, 1), (1052, 748, 1))
+    points('G', (450, 350, 1), (1200, 800, 2), (1202, 800, 0))
+    vdu(18, 0, 128, plot(4, 400, 300), plot(4, 600, 400), plot(189, 420, 320))
+    points('G', (400, 300, 0), (470, 368, 1), (620, 420, 2))
+    variables('H', (11, 639), (12, 255), (4, 1), (5, 2), (6, 320), (7, 81920), (130, 639),
+              (131, 255), (134, 79), (133, 31), (138, 420), (139, 320), (153, 1), (256, 80),
+              (257, 32), (150, 163840))
+    # text: windows, colours, scrolling both ways, characters in both cursors
+    vdu(22, 12, 23, 200, bytes([0xF0] * 4 + [0x0F] * 4), 28, 10, 20, 19, 11, 17, 3, 17, 129,
+        200, 10, 10, 13, 200)
+    points('I', (160, 1023 - 11 * 32, 3), (174, 1023 - 11 * 32, 1))
+    points('I', (160, 1023 - 13 * 32 - 28, 1), (174, 1023 - 13 * 32 - 28, 3))
+    vdu(31, 0, 9, 10); points('I', (160, 1023 - 12 * 32, 3), (160, 1023 - 10 * 32, 0))
+    points('I', (160, 1023 - 20 * 32, 1), (320, 1023 - 20 * 32, 0))
+    vdu(30, 11); points('I', (160, 1023 - 13 * 32, 3), (160, 1023 - 11 * 32, 1))
+    a.mov(0, 0x86); a.swi(X | Byte); a.eq('J', 1, 0); a.eq('J', 2, 0)
+    vdu(12, 'abc'); a.mov(0, 0x86); a.swi(X | Byte); a.eq('J', 1, 3); a.eq('J', 2, 0)
+    vdu(8); a.mov(0, 0x87); a.swi(X | Byte); a.eq('J', 1, ord('c')); a.eq('J', 2, 12)
+    vdu(5, 18, 0, 2, plot(4, 800, 800), 200, 4)
+    points('K', (800, 800, 2), (808, 800, 0), (808, 772, 2))
+    points('K', (816, 800, 0)); vdu(21, 'x', 6)
+    # OS_Byte: variables, banks of the screen, CMOS RAM, the keyboard's buffer
+    def byte(letter, n, r1, r2=0, one=None, two=None, bad=VS):
+        a.mov(0, n); a.mov(1, r1); a.mov(2, r2); a.swi(X | Byte); a.check(letter, bad)
+        if one is not None: a.eq(letter, 1, one)
+        if two is not None: a.eq(letter, 2, two)
+    byte('L', 0, 1, one=6); byte('L', 0, 0, bad=VC); a.ldrr(1, 0); a.eq('L', 1, 0xF7)
+    byte('L', 4, 1, one=0); byte('L', 237, 0, 255, one=1); byte('L', 4, 0, one=1)
+    byte('L', 220, 65, one=27); byte('L', 220, 27, one=65)
+    a.swi(X | ReadMonotonicTime); a.movr(5, 0); byte('M', 19, 0); byte('M', 19, 0); byte('M', 19, 0)
+    a.swi(X | ReadMonotonicTime); a.w(0xE0400005); a.cmp(0, 3); a.check('M', CC)
+    a.cmp(0, 9); a.check('M', CS)
+    vdu(22, 0, 18, 0, 1); byte('N', 112, 2, one=0); vdu(12, plot(69, 640, 500))
+    points('N', (640, 500, 1)); byte('N', 113, 2, one=0); byte('N', 112, 1, one=2)
+    points('N', (640, 500, 0)); byte('N', 113, 1, one=2); byte('N', 112, 99, one=1)
+    byte('O', 161, 30); a.movr(5, 2); byte('O', 162, 30, 0x5A); byte('O', 161, 30, two=0x5A)
+    a.mov(0, 162); a.mov(1, 30); a.movr(2, 5); a.swi(X | Byte)
+    byte('P', 152, 0, bad=CC); byte('P', 138, 0, ord('Q'), bad=CS); byte('P', 152, 0, two=ord('Q'))
+    byte('P', 145, 0, two=ord('Q'), bad=CS); byte('P', 145, 0, bad=CC)
+    byte('P', 129, 0xFF, 0xFF, one=0, two=0); byte('P', 121, 0, one=0xFF)
+    vdu(28, 5, 9, 14, 3); byte('Q', 117, 0, one=8); byte('Q', 160, 8, one=5, two=9); vdu(26)
+    byte('Q', 117, 0, one=0); vdu(23, 65, bytes(range(1, 9)), 30, 65, 8)
+    byte('Q', 135, 0, one=65, two=0); byte('Q', 20, 0); byte('Q', 135, 0, one=0)
+    a.finish()
+    a.label('points'); a.w(0xE8B5000F); a.movr(7, 2); a.movr(8, 3)      # LDMIA r5!,{r0-r3}
+    a.w(0xE1A0A00E); a.swi(X | 0x32); a.b_('fail', VS)
+    a.cmpr(2, 7); a.b_('fail', NE); a.cmpr(3, 8); a.b_('fail', NE)
+    a.cmp(7, 0); a.w(0xA3540000); a.w(0xB3740001); a.b_('fail', NE)     # r4 = 0 or -1
+    a.w(0xE2566001); a.w(0x11A0E00A); a.b_('points', NE); a.w(0xE1A0F00A)
+    a.label('values?'); a.w(0xE4960004); a.w(0xE4971004); a.cmpr(0, 1); a.b_('fail', NE)
+    a.w(0xE2555001); a.b_('values?', NE); a.w(0xE1A0F00E)
+    for i, v in enumerate(tables):
+        a.label(f'w{i + 1}'); a.b += b''.join(struct.pack('<I', n & 0xFFFFFFFF) for n in v)
+    a.label('values'); a.b += bytes(80)
+    for i, data in enumerate(streams):
+        a.label(f's{i + 1}'); a.b += data
+    return a.done()
+
+
+# Colours of the bottom left, bottom right, top left and top right quarter
+RED, GREEN, BLUE, YELLOW, WHITE = (15, 0, 0), (0, 15, 0), (0, 0, 15), (15, 15, 0), (15, 15, 15)
+TWO, FOUR = ([(1, WHITE)] * 4), [(1, RED), (2, YELLOW), (1, RED), (3, WHITE)]
+MANY = [(1, RED), (2, GREEN), (4, BLUE), (7, WHITE)]
+MOST = [(3, RED), (12, GREEN), (48, BLUE), (63, WHITE)]
+SCREENS = [(0, TWO), (1, FOUR), (2, MANY), (4, TWO), (5, FOUR), (8, FOUR), (9, MANY), (10, MOST),
+           (12, MANY), (13, MOST), (15, MOST)]
+
+LONG = 2 + 4 * 15
+
+def screens():
+    """Fills the screen in each of SCREENS and waits for a key after each."""
+    a = Asm()
+    a.adr(4, 'data'); a.mov(6, len(SCREENS))
+    a.label('screen'); a.mov(5, LONG)
+    a.label('next'); a.w(0xE4D40001); a.swi(WriteC); a.w(0xE2555001); a.b_('next', NE)
+    a.swi(ReadC); a.w(0xE2566001); a.b_('screen', NE)
+    a.swi(WriteI + 22); a.swi(WriteI + 0); a.swi(Exit)
+    a.label('data')
+    for mode, quarters in SCREENS:
+        codes = bytes([22, mode])
+        for i, (colour, _) in enumerate(quarters):
+            x, y = i % 2 * 640, i // 2 * 512
+            codes += bytes([18, 0, colour, 25, 4]) + struct.pack('<hh', x, y)
+            codes += bytes([25, 101]) + struct.pack('<hh', x + 639, y + 511)
+        a.b += codes.ljust(LONG, b'\x06')
+    a.b += bytes(-len(a.b) % 4)
+    return a.done()
+
+
 def heaptest(steps=300):
     """OS_Heap, by a fixed list of claims, frees and changes of size, each
     block filled and checked, and OS_HeapSort."""
@@ -1012,4 +1160,5 @@ def build():
             'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(),
             'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest(),
             'ModTest': modtest(), 'ConvTest': convtest(), 'HeapTest': heaptest(),
+            'VduTest': vdutest(), 'Screens': screens(),
             'TestMod': (0xFFA, testmodule())}
