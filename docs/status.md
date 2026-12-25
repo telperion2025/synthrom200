@@ -63,10 +63,12 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
 - **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
   `OS_SerialOp` and `OS_PrintChar` find no device, `OS_ChangedBox` gives the
-  whole screen, and `OS_ReadMemMapEntries`, `OS_SetMemMapEntries` and
-  `OS_BreakPt` are missing.
+  whole screen, and `OS_BreakPt` is missing.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
-  information and make directories, with paths. ADFS files can be opened for
+  information and make directories, with paths. Files are looked for along
+  `File$Path`, a path or a variable given to `OS_File` 12 to 15 or
+  `OS_Find`, and `Lib:Name` stands for `Name` along `Lib$Path`
+  (`rom/c/path.c`). ADFS files can be opened for
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
   3 extend a file, moving it when the space after it is used. Up to four
   files can be open. Only old-map discs (ADFS L and D) can be written.
@@ -127,9 +129,10 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   triangles, parallelograms, circles and their arcs, segments and sectors, and
   ellipses, fills areas and copies rectangles; `OS_Plot`, `OS_ReadPoint` and
   `OS_ReadVduVariables` work. The text cursor
-  flashes and can be changed (`VDU 23,0` and `23,1`). Patterns of colours
-  (`VDU 23,2-5`) are missing, and mode 7 shows ordinary text, not
-  teletext. The self-tests at boot still use the older text driver in
+  flashes and can be changed (`VDU 23,0` and `23,1`). `GCOL 16` to
+  `95` draw with patterns of colours (`VDU 23,2-5`, `23,11-15`, `23,17,4`
+  and `6`, `OS_SetECFOrigin`); the patterns that are there at the start are
+  this project's own. Mode 7 shows ordinary text, not teletext. The self-tests at boot still use the older text driver in
   `mksynthrom.c`. Font: printable ASCII
   0x20-0x7E, original 5x8 glyphs, RISC OS bit order (bit 7 leftmost).
 - **Sprites** (`rom/sprites.h`): `OS_SpriteOp` makes, reads, copies, turns

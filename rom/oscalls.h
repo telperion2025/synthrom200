@@ -877,6 +877,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     RET();
 
     L("oc_find_open");
+    CALL("oc_path");
     I(A_MOV_IMM(10, 2));
     CALL("oc_adfs_only");
     CALL("oc_frame");
@@ -1503,7 +1504,22 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     RET();
 
     /* ---- OS_File ---- */
+    /* Looks along a path for the file of OS_File or OS_Find: c/path.c.  Does
+     * not return if that has done all. */
+    L("oc_path");
+    PUSH(0x400Fu);
+    I(A_ADD_IMM(0, 13, 20));
+    CALL("kc_path");
+    I(A_CMP_IMM(0, 0));
+    BNE("oc_path_done");
+    POP(0x800Fu);
+    L("oc_path_done");
+    I(A_ADD_IMM(13, 13, 20));
+    I(A_CMP_IMM(0, 1));
+    BEQ("oc_ret");
+    B("ks_end");
     L("oc_file");
+    CALL("oc_path");
     I(A_MOV_IMM(4, 0x324));
     I(A_LDR(4, 4, 0));
     I(A_CMP_IMM(4, 3));

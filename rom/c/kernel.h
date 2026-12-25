@@ -41,4 +41,5 @@ typedef struct { u32 r4, r5, r6, r7, r8, r9, r10, lr, r11, number, r0, r1, r2, r
 #define VIDC    0x03400000u
 
 void wimp_reset(void);                          /* wimp.c: no desktop */
+void path_reset(void);                          /* path.c */
 #endif
