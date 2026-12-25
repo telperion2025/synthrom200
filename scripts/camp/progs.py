@@ -22,7 +22,7 @@ CallAVector = 0x34
 EnterOS, SetEnv, WriteEnv = 0x16, 0x12, 0x48
 ClaimDeviceVector, ReleaseDeviceVector, DelinkApplication, RelinkApplication = 0x4B, 0x4C, 0x4D, 0x4E
 ReadMemMapInfo, AddCallBack, ReadDefaultHandler, SerialOp, ReadSysInfo = 0x51, 0x54, 0x55, 0x57, 0x58
-Confirm, ChangedBox, ReadDynamicArea = 0x59, 0x5A, 0x5C
+Confirm, ChangedBox, CRC, ReadDynamicArea = 0x59, 0x5A, 0x5B, 0x5C
 Claim, Release, GenerateEvent, AddToVector = 0x1F, 0x20, 0x22, 0x47
 CallAfter, CallEvery, RemoveTickerEvent, ReadMonotonicTime = 0x3B, 0x3C, 0x3D, 0x42
 EventV, TickerV = 0x10, 0x1C
@@ -568,8 +568,14 @@ def kerneltest():
     a.lea(0, 'line'); a.lea(1, 'time'); a.swi(X | WriteEnv); a.check('I', VS)
     a.swi(GetEnv); a.ldrr(3, 0); a.lea(4, 'line'); a.ldrr(4, 4); a.cmpr(3, 4); a.check('I', NE)
     a.ldrr(3, 2); a.lea(4, 'time'); a.ldrr(4, 4); a.cmpr(3, 4); a.check('I', NE)
+    # J: OS_CRC of all of "123456789" and of "1357", and nothing with a step of 0
+    for size, step, crc in (9, 1, 0xBB3D), (8, 2, 0x75a8), (9, 0, 0):
+        a.mov(0, 0); a.lea(1, 'digits'); a.add(2, 1, size); a.mov(3, step)
+        a.swi(X | CRC); a.check('J', VS)
+        a.mov(4, crc >> 8); a.w(0xE1A04404); a.add(4, 4, crc & 255)     # MOV r4,r4,LSL #8
+        a.cmpr(0, 4); a.check('J', NE)
     a.finish()
-    a.label('line'); a.text('New line'); a.label('time'); a.b += bytes(range(1, 9))
+    a.label('digits'); a.text('123456789'); a.label('line'); a.text('New line'); a.label('time'); a.b += bytes(range(1, 9))
     counter(a, 'count')
     a.label('timer'); a.mov(0, 0x40); a.w(0xE5C30014)   # STRB r0,[r3,#&14]
     a.w(0xE59C0000); a.add(0, 0, 1); a.w(0xE58C0000); a.w(0xE1A0F00E)
@@ -859,7 +865,8 @@ def testmodule():
         a.at(text)
     a.w(0)
     a.label('syntax'); a.text('Syntax: *Params <one> [<two> [<three>]]')
-    a.label('about'); a.text('*Params shows its parameters.')
+    a.label('about')
+    a.text('*Params shows its parameters.\rSyntax: *Params <one> [<two> [<three>]]')
     a.label('about2'); a.text('*ModFail gives an error.')
     a.label('start')                        # USR mode, r0 = parameters
     a.movr(4, 0)
