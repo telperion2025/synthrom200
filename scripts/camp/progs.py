@@ -6,7 +6,7 @@ They follow the public RISC OS conventions only (SWI number in the
 instruction, X bit, V on error, load and start at &8000), so they would run
 the same way on a real RISC OS 2 machine.  build() returns {name: bytes}.
 """
-import struct
+import datetime, struct
 
 AL, EQ, NE, CS, CC, VS, VC = 0xE, 0x0, 0x1, 0x2, 0x3, 0x6, 0x7
 X = 0x20000
@@ -21,6 +21,8 @@ Module, ServiceCall, UpCall, SWINumberToString, SWINumberFromString = 0x1E, 0x30
 Claim, Release, GenerateEvent, AddToVector = 0x1F, 0x20, 0x22, 0x47
 CallAfter, CallEvery, RemoveTickerEvent, ReadMonotonicTime = 0x3B, 0x3C, 0x3D, 0x42
 EventV, TickerV = 0x10, 0x1C
+Heap, GSInit, GSRead, ReadPalette, ReadModeVariable = 0x1D, 0x25, 0x26, 0x2F, 0x35
+ValidateAddress, CheckModeValid, PrettyPrint, ReadArgs, HeapSort = 0x3A, 0x3F, 0x44, 0x49, 0x4F
 NoSuchSWI = 0x1E6
 TestSWI = 0xC0000         # first SWI of the test module
 
@@ -39,12 +41,14 @@ class Asm:
         self.fix.append(('a', len(self.b), to)); self.w(0xE28F0000 | rd << 12)
     def ldr(self, rd, to):
         self.fix.append(('l', len(self.b), to)); self.w(0xE59F0000 | rd << 12)
-    def at(self, to):               # offset of a label from the start
-        self.fix.append(('o', len(self.b), to)); self.w(0)
+    def at(self, to, base=0):       # offset of a label from the start, or address
+        self.fix.append(('o', len(self.b), to)); self.w(base)
     def mov(self, rd, imm):
         assert imm < 256; self.w(0xE3A00000 | rd << 12 | imm)
     def movr(self, rd, rm):
         self.w(0xE1A00000 | rd << 12 | rm)
+    def movc(self, rd, rm, cond):
+        self.w(cond << 28 | 0x01A00000 | rd << 12 | rm)
     def cmp(self, rn, imm):
         assert imm < 256; self.w(0xE3500000 | rn << 16 | imm)
     def cmpr(self, rn, rm):
@@ -80,12 +84,17 @@ class Asm:
             if kind == 'b':
                 v |= (d >> 2) & 0xFFFFFF
             elif kind == 'o':
-                v = self.labels[to]
+                v += self.labels[to]
             else:
                 assert 0 <= d < (256 if kind == 'a' else 4096), (to, d)
                 v |= d
             struct.pack_into('<I', self.b, at, v)
         return bytes(self.b)
+
+def stamp(year, month, day, hour, minute, second, cs):
+    """5 bytes: centiseconds since 1900."""
+    t = datetime.datetime(year, month, day, hour, minute, second) - datetime.datetime(1900, 1, 1)
+    return ((t.days * 86400 + t.seconds) * 100 + cs).to_bytes(5, 'little')
 
 class Checks(Asm):
     """A program that prints '<name> passed' or '<name> test <letter> failed'."""
@@ -99,10 +108,16 @@ class Checks(Asm):
         self.consts = getattr(self, 'consts', []) + [(f'k{self.n}', v)]
     def same(self, letter, a, b):   # NUL-terminated text at two labels
         self.n += 1
-        self.lea(6, a); self.lea(7, b); self.label(f's{self.n}')
-        self.w(0xE4D60001 | 4 << 12); self.w(0xE4D70001 | 5 << 12)   # LDRB r4/r5,[],#1
+        self.lea(6, a); self.lea(7, b); self.equal(letter)
+    def equal(self, letter):         # the same with the addresses in r6, r7
+        self.n += 1; self.label(f's{self.n}')
+        self.w(0xE4D64001); self.w(0xE4D75001)           # LDRB r4/r5,[r6/r7],#1
         self.cmpr(4, 5); self.check(letter, NE)
         self.cmp(4, 0); self.b_(f's{self.n}', NE)
+    def ldrv(self, rd, v):          # any number
+        self.n += 1
+        self.ldr(rd, f'k{self.n}')
+        self.consts = getattr(self, 'consts', []) + [(f'k{self.n}', v)]
     def lea(self, rd, to):          # address of any label in the program
         self.n += 1
         self.ldr(rd, f'k{self.n}')
@@ -814,6 +829,181 @@ def modtest():
     a.label('buffer'); a.b += bytes(40)
     return a.done()
 
+def convtest():
+    """Conversions, dates, OS_GSInit, OS_ReadArgs, mode variables and others."""
+    a = Checks('Conversions'); texts = []
+    def text(t):
+        texts.append(t); return f't{len(texts)}'
+    def convert(letter, swi, value, want, first=0):
+        a.lea(0, value) if isinstance(value, str) else a.ldrv(0, value)
+        a.lea(1, 'buffer'); a.mov(2, 60); a.swi(X | swi); a.check(letter, VS)
+        a.movr(3, 0); a.lea(4, 'buffer'); a.cmpr(3, 4); a.check(letter, NE)
+        a.w(0xE0410004); a.eq(letter, 0, len(want)); a.eq(letter, 2, 60 - len(want))
+        a.same(letter, 'buffer', text(want))
+    for n, v, want in ((0xD0, 0x1F, 'F'), (0xD2, 0x1ABCD, 'ABCD'), (0xD4, 0x12AB, '000012AB'),
+                       (0xD5, 0x1FF, '255'), (0xD8, 0xFFFFFFFF, '4294967295'), (0xD8, 0, '0'),
+                       (0xD9, 0x1FF, '-1'), (0xDC, 0x80000000, '-2147483648'),
+                       (0xDD, 5, '00000101'), (0xE4, 1234567, '1 234 567'), (0xE4, 123, '123'),
+                       (0xE6, 0xFC18, '-1 000'), (0xEC, 800, '800 bytes'),
+                       (0xEC, 819200, '800 Kbytes'), (0xEB, 5, '   5  bytes')):
+        convert('A', n, v, want)
+    a.mov(0, 7); a.lea(1, 'buffer'); a.mov(2, 1); a.swi(X | 0xD5); a.check('B', VC)
+    a.ldrr(1, 0); a.eq('B', 1, 0x1E4)
+    a.ldrv(0, -45); a.lea(1, 'buffer'); a.mov(2, 3); a.swi(X | 0x28); a.check('C', VS)
+    a.eq('C', 2, 3); a.ldrv(3, 0xFFFFFF); a.lea(1, 'buffer'); a.ldrr(1, 1); a.w(0xE0011003)
+    a.eq('C', 1, 0x35342D)
+    # 25 December 2026 is a Friday, day 359, in week 52
+    a.lea(3, text('%W3 %WE %DY%ST %MO %M3 %MN %CE%YR %DN %WK')); convert('D', 0xC1, 'xmas',
+          'Fri Friday 25th December Dec 12 2026 359 52')
+    a.lea(3, text('%24:%MI:%SE.%CS %12%PM %z12 %% %WN %yr')); convert('E', 0xC1, 'xmas',
+          '15:04:05.06 03pm 3 % 6 26')
+    a.lea(3, text('%zDY%ST/%zMN/%CE%YR %DN %WK %12%AM')); convert('F', 0xC1, 'leap',
+          '29th/2/2000 060 09 12am')
+    convert('G', 0xC0, 'xmas', '15:04:05 25-Dec-2026')
+    # OS_GSInit and OS_GSRead give back what OS_GSTrans would
+    a.lea(0, 'gs'); a.mov(2, 0); a.swi(X | GSInit); a.check('H', VS); a.eq('H', 1, ord('a'))
+    a.lea(3, 'buffer'); a.label('gsnext'); a.swi(X | GSRead); a.check('H', VS)
+    a.b_('gsend', CS); a.w(0xE4C31001); a.b_('gsnext')      # STRB r1,[r3],#1
+    a.label('gsend'); a.mov(1, 0); a.w(0xE4C31001)
+    a.lea(1, 'gs'); a.w(0xE0400001); a.eq('H', 0, 6)        # at the end of the text
+    a.same('H', 'buffer', text('a b\x07c'))
+    def args(letter, keys, line, room=80):
+        a.lea(0, text(keys)); a.lea(1, text(line)); a.lea(2, 'args'); a.mov(3, room)
+        a.swi(X | ReadArgs)
+    def arg(letter, n, want):
+        a.lea(6, 'args'); a.ldri(6, 6, 4 * n)
+        if want is None:
+            a.cmp(6, 0); a.check(letter, NE)
+        else:
+            a.lea(7, text(want)); a.equal(letter)
+    args('I', 'from/a,to=into,size/k,quiet/s,mode', 'one -into "t w""o" -Q last')
+    a.check('I', VS); a.eq('I', 3, 80 - 20 - 4 - 6 - 5)
+    for n, want in enumerate(('one', 't w"o', None, 0, 'last')):
+        if want != 0: arg('I', n, want)
+    a.lea(6, 'args'); a.ldri(6, 6, 12); a.cmp(6, 0); a.check('I', EQ)
+    args('J', 'a/a,b', ''); a.check('J', VC)
+    args('J', 'a,b', 'x y z'); a.check('J', VC)
+    args('J', 'a,b', 'x -a y'); a.check('J', VC)
+    args('J', 'a,b/k', '-b'); a.check('J', VC)
+    args('J', 'a,b', 'abc', 11); a.check('J', VC); a.ldrr(1, 0); a.eq('J', 1, 0x1E4)
+    args('K', 'n/e,m/k/e,g/g', '3*4 -m -7 a|Gb'); a.check('K', VS)
+    a.lea(6, 'args'); a.ldri(5, 6, 0); a.ldrb(1, 5, 0); a.eq('K', 1, 0)
+    a.ldrb(1, 5, 1); a.eq('K', 1, 12); a.ldrb(1, 5, 4); a.eq('K', 1, 0)
+    a.ldri(5, 6, 4); a.ldrb(1, 5, 1); a.eq('K', 1, 0xF9); a.ldrb(1, 5, 4); a.eq('K', 1, 0xFF)
+    a.ldri(5, 6, 8); a.ldrb(1, 5, 0); a.eq('K', 1, 3); a.ldrb(1, 5, 1); a.eq('K', 1, 0)
+    a.ldrb(1, 5, 3); a.eq('K', 1, 7)
+    # mode variables: columns, colours, scale, row size, depth, height
+    for mode, var, want in ((0, 1, 79), (12, 3, 15), (13, 3, 63), (15, 4, 1), (13, 4, 2),
+                            (12, 5, 2), (12, 6, 320), (12, 7, 81920), (12, 8, 6),
+                            (15, 9, 3), (3, 0, 5), (8, 11, 639), (8, 12, 255)):
+        a.mov(0, mode); a.mov(1, var); a.swi(X | ReadModeVariable); a.check('L', CS)
+        a.eq('L', 2, want)
+    a.ldrv(0, -1); a.mov(1, 2); a.swi(X | ReadModeVariable); a.check('L', CS); a.eq('L', 2, 31)
+    a.mov(0, 99); a.mov(1, 2); a.mov(2, 9); a.swi(X | ReadModeVariable); a.check('L', CC)
+    a.mov(0, 12); a.swi(X | CheckModeValid); a.check('M', CS)
+    a.mov(0, 99); a.swi(X | CheckModeValid); a.check('M', CC)
+    a.movi(0, 0x8000); a.movi(1, 0x9000); a.swi(X | ValidateAddress); a.check('N', CS)
+    a.movi(1, 0x1000000); a.swi(X | ValidateAddress); a.check('N', CC)
+    a.mov(0, 0); a.mov(1, 16); a.swi(X | ReadPalette); a.check('O', VS); a.eq('O', 2, 0x10)
+    a.lea(0, 'pretty'); a.lea(1, 'words'); a.mov(2, 0); a.swi(X | PrettyPrint)
+    a.check('P', VS)
+    a.finish()
+    a.label('xmas'); a.b += stamp(2026, 12, 25, 15, 4, 5, 6)
+    a.label('leap'); a.b += stamp(2000, 2, 29, 0, 0, 0, 0); a.b += bytes(2)
+    a.label('gs'); a.text('a b|Gc')
+    a.label('words'); a.b += b'\x08letter\0\x05two\0\0'; a.b += bytes(-len(a.b) % 4)
+    a.label('pretty'); a.text(' '.join(['word'] * 15) + ' long\x1fword \x1b\x02\tthe \x1b\x01s\r')
+    a.label('buffer'); a.b += bytes(64)
+    a.label('args'); a.b += bytes(84)
+    for i, t in enumerate(texts):
+        a.label(f't{i + 1}'); a.text(t)
+    return a.done()
+
+def heaptest(steps=300):
+    """OS_Heap, by a fixed list of claims, frees and changes of size, each
+    block filled and checked, and OS_HeapSort."""
+    a = Checks('Heap'); heap, size = 0x20000, 0x4000
+    def do(reason, letter, bad=VS):
+        a.mov(0, reason); a.movi(1, heap); a.swi(X | Heap); a.check(letter, bad)
+    a.movi(1, heap); a.mov(2, 0); a.w(0xE5812000)             # no heap there yet
+    do(1, 'A', VC); a.ldrr(1, 0); a.eq('A', 1, 0x182)
+    a.movi(3, size); do(0, 'B'); do(1, 'B'); a.eq('B', 2, size - 20); a.eq('B', 3, size - 16)
+    plan, held, x = [], {}, 12345
+    for _ in range(steps):
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+        slot, n = x >> 8 & 31, (x >> 13) % 380 + 1
+        kind = 0 if slot not in held else 1 + (x >> 24 & 1)
+        plan.append(kind | slot << 8 | n << 16)
+        if kind == 1: del held[slot]
+        else: held[slot] = n
+    plan += [1 | slot << 8 for slot in held]
+    a.lea(10, 'plan')
+    a.label('step'); a.w(0xE49A7004)                          # LDR r7,[r10],#4
+    a.cmn(7, 1); a.b_('planned', EQ)
+    a.w(0xE1A06427); a.w(0xE20660FF)                          # r6 = slot
+    a.lea(11, 'slots'); a.w(0xE08BB186)                       # r11 -> {address, size}
+    a.w(0xE1A0C827)                                           # r12 = size
+    a.w(0xE59B2000)                                           # r2 = address
+    a.w(0xE31700FF); a.b_('claim', EQ)
+    a.w(0xE59B3004)                                           # check r3 bytes
+    a.label('verify'); a.w(0xE2533001); a.w(0xE7D24003); a.w(0xE1540006); a.check('C', NE)
+    a.cmp(3, 0); a.b_('verify', NE)
+    a.w(0xE3170001); a.b_('change', EQ)
+    do(6, 'D'); a.w(0xE59B4004); a.cmpr(3, 4); a.check('D', CC)
+    do(3, 'E'); a.b_('step')
+    a.label('change'); a.w(0xE59B4004); a.w(0xE04C3004); do(4, 'F')
+    a.w(0xE59B3004); a.cmpr(3, 12); a.movc(3, 12, CS)         # what was kept
+    a.label('kept'); a.w(0xE2533001); a.w(0xE7D24003); a.w(0xE1540006); a.check('G', NE)
+    a.cmp(3, 0); a.b_('kept', NE); a.b_('fill')
+    a.label('claim'); a.movr(3, 12); do(2, 'H')
+    a.label('fill'); a.w(0xE58B2000); a.w(0xE58BC004); a.movr(3, 12)
+    a.label('fills'); a.w(0xE2533001); a.w(0xE7C26003); a.b_('fills', NE); a.b_('step')
+    a.label('planned'); do(1, 'I'); a.eq('I', 2, size - 20); a.eq('I', 3, size - 16)
+    a.movi(3, 0x1000); do(5, 'J'); do(1, 'J'); a.eq('J', 3, size + 0x1000 - 16)
+    a.ldrv(3, -0x2000); do(5, 'J'); do(1, 'J'); a.eq('J', 3, size - 0x1000 - 16)
+    a.movi(3, size); do(2, 'K', VC); a.ldrr(1, 0); a.eq('K', 1, 0x184)
+    a.ldrv(2, heap + 0x100); do(3, 'L', VC); a.ldrr(1, 0); a.eq('L', 1, 0x185)
+    # OS_HeapSort: cardinals, integers, text, a routine, and whole elements
+    def sort(letter, kind, before, after, base=None):
+        n = len(a.b); a.b_(f'after{n}')
+        a.label(f'data{n}')
+        for v in before: a.at(v, 0x8000) if isinstance(v, str) else a.w(v)
+        a.label(f'after{n}')
+        a.mov(0, len(before)); a.lea(1, f'data{n}')
+        a.lea(2, kind) if isinstance(kind, str) else a.mov(2, kind)
+        a.mov(3, 5); a.swi(X | HeapSort); a.check(letter, VS)
+        a.lea(1, f'data{n}')
+        for v in after:
+            a.w(0xE4910004)                                   # LDR r0,[r1],#4
+            a.lea(8, v) if isinstance(v, str) else a.ldrv(8, v)
+            a.cmpr(0, 8); a.check(letter, NE)
+    numbers = [5, -3, 77, 0, 12, -100, 77, 3, 1]
+    card = lambda v: v & 0xFFFFFFFF
+    sort('M', 0, numbers, sorted(numbers, key=card))
+    sort('N', 1, numbers, sorted(numbers))
+    sort('O', 'down', numbers, sorted(numbers, reverse=True))
+    sort('P', 4, ['w1', 'w2', 'w3', 'w4'], ['w3', 'w1', 'w4', 'w2'])
+    sort('Q', 5, ['w1', 'w2', 'w3', 'w4'], ['w2', 'w3', 'w1', 'w4'])
+    a.mov(0, 6); a.lea(1, 'pointers'); a.w(0xE3811103)        # bits 30 and 31
+    a.mov(2, 4); a.lea(4, 'elements'); a.mov(5, 7); a.swi(X | HeapSort); a.check('R', VS)
+    a.same('R', 'elements', 'inorder')
+    a.finish()
+    # r0, r1 -> LT if r0 is the larger; r12 must be 5
+    a.label('down'); a.w(0xE35C0005); a.w(0x1A000001); a.w(0xE1510000); a.w(0xE1A0F00E)
+    a.w(0xE3500000); a.w(0xE1A0F00E)
+    for n, t in (('w1', 'delta'), ('w2', 'Zulu'), ('w3', 'bravo'), ('w4', 'echo')):
+        a.label(n); a.text(t)
+    words = ['kilo', 'lima', 'alfa', 'mike', 'golf', 'hotel']
+    # each 7 bytes; no 0 but spaces inside, so that all can be compared
+    a.label('elements'); a.b += b''.join(w.encode().ljust(6) + b'\r' for w in words) + b'\0'
+    a.label('inorder'); a.b += b''.join(w.encode().ljust(6) + b'\r' for w in sorted(words)) + b'\0'
+    a.b += bytes(-len(a.b) % 4)
+    a.label('pointers'); a.b += bytes(24)
+    a.label('slots'); a.b += bytes(256)
+    a.label('plan')
+    for v in plan + [-1]: a.w(v)
+    return a.done()
+
 def build():
     return {'SwiTest': switest(), 'GenErr': generr(), 'BadSwi': badswi(),
             'Returns': returns(), 'Fault': fault(), 'Undef': undef(),
@@ -821,4 +1011,5 @@ def build():
             'CtrlTest': handler(), 'ExitTest': exittest(), 'MemTest': bigprog(),
             'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(),
             'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest(),
-            'ModTest': modtest(), 'TestMod': (0xFFA, testmodule())}
+            'ModTest': modtest(), 'ConvTest': convtest(), 'HeapTest': heaptest(),
+            'TestMod': (0xFFA, testmodule())}

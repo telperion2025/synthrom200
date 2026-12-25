@@ -96,7 +96,14 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_NOMORE,    0x107, "No more modules") \
     X(E_NOBLOCK,   0x108, "Not a module area block") \
     X(E_PARAMETERS, 0x0DC, "Wrong number of parameters") \
-    X(E_NOSWI,     0x1E7, "Unknown SWI name")
+    X(E_NOSWI,     0x1E7, "Unknown SWI name") \
+    X(E_NOMOVE,    0x1C0, "Unable to move memory") \
+    X(E_HEAPREASON, 0x180, "Bad reason for OS_Heap") \
+    X(E_HEAPINIT,  0x181, "Heap too small") \
+    X(E_NOHEAP,    0x182, "Not a heap") \
+    X(E_HEAPFULL,  0x184, "Not enough room in heap") \
+    X(E_HEAPBLOCK, 0x185, "Not a heap block") \
+    X(E_HEAPSHRINK, 0x187, "Heap can't shrink so far")
 #define X(id, num, text) id,
 enum oc_error { OC_ERROR_LIST(X) E_COUNT };
 #undef X
@@ -2308,6 +2315,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 #include "modules.h"
 #include "gstrans.h"
 #include "clock.h"
+#include "calls.h"
 #include "input.h"
 
 #undef I

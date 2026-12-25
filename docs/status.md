@@ -63,7 +63,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
-  `Sys$Time` and `Sys$Year` give the clock, and setting them sets it. `OS_GSInit`, `OS_GSRead` and code variables
+  `Sys$Time` and `Sys$Year` give the clock, and setting them sets it.
+  `OS_GSInit` and `OS_GSRead` work on up to 256 characters. Code variables
   are missing.
 - **Starting things** (`rom/start.h`): a program is looked for along
   `Run$Path` (`,%.`, here and in the library, if it is not set). Naming a
@@ -94,6 +95,12 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   ROM are not listed by `*Modules`. A module's own SWI decoding code is not
   called; its name table is. Checked with a module made for the purpose
   (`TestMod` in `progs.py`), not yet with a real one.
+- **Other calls** (`rom/calls.h`): `OS_Heap` 0-6, `OS_HeapSort`,
+  `OS_ReadArgs`, `OS_PrettyPrint` (no built-in dictionary),
+  `OS_ConvertDateAndTime` and the number and file size conversions,
+  `OS_BinaryToDecimal`, `OS_ReadModeVariable` and `OS_CheckModeValid` for modes
+  0-15, `OS_ReadPalette`, `OS_Mouse`, `OS_ValidateAddress`, `OS_UpdateMEMC`.
+  Memory areas cannot change their size, and key handlers are not called.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
   14 and 15 work, and `*Set Sys$Year 2026`, `*Set Sys$Date 25 Dec` and

@@ -209,7 +209,7 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 2. **R200-F06 tail** — textual `*Map` (fragment list). *(textual fragment list emitted; see R200-F06.)*
 3. **R200-F10 tail** — `File$Path` and `Run$Path`. *(`*Dir`, `*Up`, `*Lib` and paths from `$`, `@`, `^` and `%` work.)*
 4. **R200-A03 tail** — moving modules (`*RMTidy`). *(Loading and running them works.)*
-5. **R200-G01** — `File$Path`, `OS_GSInit` and `OS_GSRead`.
+5. **R200-G01** — `File$Path` and code variables.
 6. **R200-B05** — `OS_ReadSysInfo`.
 7. ~~R200-F11~~ done.
 8. **R200-I07 tail** — attach a disc image in the Arculator test (save, load, persist across reboot).

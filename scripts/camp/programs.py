@@ -53,6 +53,8 @@ CHECKS = [
     ('set Who SwiTest', []),
     ('<Who> with <Who>', ['==', '== SWI tests passed SwiTest with SwiTest']),
     ('help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP']),   # the prompt still works
+    ('ConvTest', ['word ' * 14 + 'word', 'long word two   the letters', 'Conversions passed']),
+    ('HeapTest', ['Heap passed']),
     # modules
     ('modules', ['No modules loaded']),
     ('rmload TestMod', []),

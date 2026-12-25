@@ -1284,6 +1284,7 @@ static void check_layout(void)
         { "default handler", OC_DEFAULT, 4u },
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
         { "SWI names",       MD_NAMES, 0x800u },
+        { "names, dates",    CS_ROM, CS_ROMSIZE },
         { "file types",      CM_TYPES, 0x100u },
         { "months, weekdays", CM_MONTHS, 0x4Cu },
         { "operators",       EV_OPS, sizeof ev_ops },
@@ -1340,6 +1341,7 @@ static void check_layout(void)
         { "star commands",   CM_WORK, CM_SIZE },
         { "command texts",   OW_BASE, OW_SIZE },
         { "interrupts",      IQ_BASE, IQ_SIZE },
+        { "other calls",     CS_BASE, CS_SIZE },
         { "application",     APP_BASE, R2_SCREEN_OFF - 0x8000u - APP_BASE },
         
         
@@ -3575,7 +3577,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(1, 1, R2_ERR_SWI_OFF & 0xFFu);     pc += 4;
     *c++ = A_BL(pc, raise_err_pc);   pc += 4;
     ra_branch(&ra, "i_swi_unknown_done", 0xEA000000u, rom, &c, &pc);
-    ra_patch_sym(&ra, "i_swi_none", "md_swi");
+    ra_patch_sym(&ra, "i_swi_none", "cs_swi");
     ra_label(&ra, "swi_unknown", swi_unknown_pc);
     ra_patch_val(&ra, "i_swi_found", swi_found_pc);
     ra_patch_val(&ra, "i_swi_direct", swi_direct_pc);
@@ -9675,6 +9677,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_modules(&ra, rom, &c, &pc);
     emit_gstrans(&ra, rom, &c, &pc);
     emit_clock(&ra, rom, &c, &pc);
+    emit_calls(&ra, rom, &c, &pc);
     emit_input(&ra, rom, &c, &pc);
     oc_error_table(rom);
     cm_tables(rom);
