@@ -121,6 +121,12 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   teletext. The self-tests at boot still use the older text driver in
   `mksynthrom.c`. Font: printable ASCII
   0x20-0x7E, original 5x8 glyphs, RISC OS bit order (bit 7 leftmost).
+- **Sprites** (`rom/sprites.h`): `OS_SpriteOp` makes, reads, copies, turns
+  and plots sprites with masks, scaled or not and also from another number of
+  colours, draws into sprites, and loads and saves sprite files and the
+  screen (`*ScreenLoad`, `*ScreenSave`). There is no system sprite area
+  ("No sprite memory"), and reasons 31, 32, 35-37, 45, 46, 51 and 54 and
+  sprites plotted with `PLOT` 232-239 are missing.
 - **OS_Byte** (`rom/bytes.h`): among others the variables 166-255, waiting for
   a vertical sync (19), screen banks (112, 113), keys that are held down (121,
   122, 129), the character at the cursor (135), the keyboard buffer (138, 145,

@@ -143,13 +143,22 @@ def list_dir(data, sector):
         off += 26
     return out
 
-def read_file(path, name):
-    """Contents of the file with that path, such as 'Docs.Note'."""
-    data, sector = open(path, 'rb').read(), 2
+def find_file(data, name):
+    """Directory entry of the file with that path, such as 'Docs.Note'."""
+    sector = 2
     for part in name.split('.'):
         e = next(e for e in list_dir(data, sector) if e['name'].lower() == part.lower())
         sector = e['sector']
-    return data[sector * SECT:sector * SECT + e['len']]
+    return e
+
+def read_file(path, name):
+    """Contents of the file with that path."""
+    data = open(path, 'rb').read()
+    e = find_file(data, name)
+    return data[e['sector'] * SECT:e['sector'] * SECT + e['len']]
+
+def file_type(path, name):
+    return find_file(open(path, 'rb').read(), name)['load'] >> 8 & 0xFFF
 
 def check_disc(path):
     """Directory order and free-space accounting for an image."""

@@ -102,12 +102,13 @@ class Checks(Asm):
     """A program that prints '<name> passed' or '<name> test <letter> failed'."""
     def __init__(self, name, first=()):     # first: codes to write before the answer
         super().__init__(); self.name, self.n, self.first = name, 0, first
+        self.consts, self.late = [], []
     def check(self, letter, bad):   # fail with the letter if `bad`
         self.mov(9, ord(letter)); self.b_('fail', bad)
     def eq(self, letter, reg, v):
         self.n += 1
         self.ldr(8, f'k{self.n}'); self.cmpr(reg, 8); self.check(letter, NE)
-        self.consts = getattr(self, 'consts', []) + [(f'k{self.n}', v)]
+        self.consts.append((f'k{self.n}', v))
     def same(self, letter, a, b):   # NUL-terminated text at two labels
         self.n += 1
         self.lea(6, a); self.lea(7, b); self.equal(letter)
@@ -119,11 +120,11 @@ class Checks(Asm):
     def ldrv(self, rd, v):          # any number
         self.n += 1
         self.ldr(rd, f'k{self.n}')
-        self.consts = getattr(self, 'consts', []) + [(f'k{self.n}', v)]
+        self.consts.append((f'k{self.n}', v))
     def lea(self, rd, to):          # address of any label in the program
         self.n += 1
         self.ldr(rd, f'k{self.n}')
-        self.consts = getattr(self, 'consts', []) + [(f'k{self.n}', to)]
+        self.consts.append((f'k{self.n}', to))
     def finish(self):
         for n in self.first: self.swi(WriteI + n)
         self.swi(WriteS); self.text(self.name + ' passed'); self.swi(NewLine); self.swi(Exit)
@@ -132,12 +133,17 @@ class Checks(Asm):
         self.swi(WriteS); self.text(self.name + ' test ')
         self.movr(0, 9); self.swi(WriteC)
         self.swi(WriteS); self.text(' failed'); self.swi(NewLine); self.swi(Exit)
-        self.late = []
+        self.pool()
+    def pool(self):                 # the numbers so far; a long program has several
         for k, v in self.consts:
             self.label(k)
             if isinstance(v, str):
                 self.late.append((len(self.b), v)); v = 0
             self.w(v)
+        self.consts = []
+    def pool_here(self):            # between two checks
+        self.n += 1; after = f'p{self.n}'
+        self.b_(after); self.pool(); self.label(after)
     def done(self):
         for at, v in self.late:
             struct.pack_into('<I', self.b, at, 0x8000 + self.labels[v])
@@ -923,28 +929,52 @@ def convtest():
         a.label(f't{i + 1}'); a.text(t)
     return a.done()
 
-def vdutest():
-    """Modes, colours, windows, plotting and what the screen then holds."""
-    # mode 0 again before the answer, and the line that the change of mode wiped
-    a = Checks('VDU', (6, 22, 0) + tuple(b'* VduTest\n\r')); streams = []
-    def vdu(*parts):                # numbers are bytes, text and bytes as they are
+def words(*v): return b''.join(struct.pack('<h', n) for n in v)
+def plot(k, x, y): return bytes([25, k]) + words(x, y)
+
+class ScreenChecks(Checks):
+    """Checks that write VDU codes and look at points.  The answer comes in
+    mode 0, after the line that the change of mode wiped."""
+    def __init__(self, name, command):
+        super().__init__(name, (6, 22, 0) + tuple(b'* ' + command + b'\n\r'))
+        self.streams, self.tables = [], []
+    def vdu(self, *parts):          # numbers are bytes, text and bytes as they are
         data = b''.join(bytes([p]) if isinstance(p, int) else
                         p.encode() if isinstance(p, str) else p for p in parts)
-        streams.append(data); a.lea(0, f's{len(streams)}'); a.movi(1, len(data) & 0xFF)
-        if len(data) >> 8: a.add(1, 1, len(data) & 0xFF00)
-        a.swi(X | 0x46); a.check('A', VS)
-    def words(*v): return b''.join(struct.pack('<h', n) for n in v)
-    def plot(k, x, y): return bytes([25, k]) + words(x, y)
-    tables = []
-    def table(*v): tables.append(v); return f'w{len(tables)}'
-    def points(letter, *checks):    # x, y, colour (-1: outside)[, tint]
-        a.lea(5, table(*(n for c in checks for n in (c + (min(c[2], 0),))[:4])))
-        a.mov(6, len(checks)); a.mov(9, ord(letter)); a.call('points')
-    def variables(letter, *pairs):  # number, value
-        a.lea(0, table(*(n for n, _ in pairs), -1)); a.lea(1, 'values')
-        a.swi(X | 0x31); a.check(letter, VS)
-        a.lea(6, 'values'); a.lea(7, table(*(v for _, v in pairs)))
-        a.mov(5, len(pairs)); a.call('values?')
+        self.streams.append(data)
+        self.lea(0, f's{len(self.streams)}'); self.movi(1, len(data) & 0xFF)
+        if len(data) >> 8: self.add(1, 1, len(data) & 0xFF00)
+        self.swi(X | WriteN); self.check('A', VS)
+    def table(self, *v): self.tables.append(v); return f'w{len(self.tables)}'
+    def points(self, letter, *checks):      # x, y, colour (-1: outside)[, tint]
+        self.lea(5, self.table(*(n for c in checks for n in (c + (min(c[2], 0),))[:4])))
+        self.mov(6, len(checks)); self.mov(9, ord(letter)); self.call('points')
+    def values(self, letter, numbers):      # words at r6
+        self.lea(7, self.table(*numbers)); self.mov(5, len(numbers))
+        self.mov(9, ord(letter)); self.call('values?')
+    def variables(self, letter, *pairs):    # number, value
+        self.lea(0, self.table(*(n for n, _ in pairs), -1)); self.lea(1, 'values')
+        self.swi(X | 0x31); self.check(letter, VS)
+        self.lea(6, 'values'); self.values(letter, [v for _, v in pairs])
+    def finish(self):
+        a = self; super().finish()
+        a.label('points'); a.w(0xE8B5000F); a.movr(7, 2); a.movr(8, 3)      # LDMIA r5!,{r0-r3}
+        a.w(0xE1A0A00E); a.swi(X | 0x32); a.b_('fail', VS)
+        a.cmpr(2, 7); a.b_('fail', NE); a.cmpr(3, 8); a.b_('fail', NE)
+        a.cmp(7, 0); a.w(0xA3540000); a.w(0xB3740001); a.b_('fail', NE)     # r4 = 0 or -1
+        a.w(0xE2566001); a.w(0x11A0E00A); a.b_('points', NE); a.w(0xE1A0F00A)
+        a.label('values?'); a.w(0xE4960004); a.w(0xE4971004); a.cmpr(0, 1); a.b_('fail', NE)
+        a.w(0xE2555001); a.b_('values?', NE); a.w(0xE1A0F00E)
+        for i, v in enumerate(a.tables):
+            a.label(f'w{i + 1}'); a.b += b''.join(struct.pack('<I', n & 0xFFFFFFFF) for n in v)
+        a.label('values'); a.b += bytes(80)
+        for i, data in enumerate(a.streams):
+            a.b += bytes(-len(a.b) % 4)
+            a.label(f's{i + 1}'); a.b += data
+
+def vdutest():
+    """Modes, colours, windows, plotting and what the screen then holds."""
+    a = ScreenChecks('VDU', b'VduTest'); vdu, points, variables = a.vdu, a.points, a.variables
     shapes = (plot(4, 96, 96) + plot(101, 192, 192) +           # rectangle
               plot(4, 400, 96) + plot(4, 600, 96) + plot(85, 400, 296) +    # triangle
               plot(4, 900, 200) + plot(157, 996, 200) +         # disc
@@ -1021,21 +1051,175 @@ def vdutest():
     vdu(28, 5, 9, 14, 3); byte('Q', 117, 0, one=8); byte('Q', 160, 8, one=5, two=9); vdu(26)
     byte('Q', 117, 0, one=0); vdu(23, 65, bytes(range(1, 9)), 30, 65, 8)
     byte('Q', 135, 0, one=65, two=0); byte('Q', 20, 0); byte('Q', 135, 0, one=0)
+    # OS_Word 10-12: a character's shape, and colours read and set
+    vdu(23, 200, bytes(range(1, 9))); a.pool_here()
+    for n, block, want in ((10, bytes([200]) + bytes(11), bytes([200, *range(1, 9), 0, 0, 0])),
+                           (12, bytes([2, 16, 0x40, 0x80, 0xC0, 0, 0, 0]), None),
+                           (11, bytes([2]) + bytes(7), bytes([2, 16, 0x40, 0x80, 0xC0, 0, 0, 0]))):
+        a.streams.append(block); a.mov(0, n); a.lea(1, f's{len(a.streams)}'); a.swi(X | Word)
+        a.check('R', VS)
+        if want: a.lea(6, f's{len(a.streams)}'); a.values('R', struct.unpack(f'<{len(want) // 4}I', want))
     a.finish()
-    a.label('points'); a.w(0xE8B5000F); a.movr(7, 2); a.movr(8, 3)      # LDMIA r5!,{r0-r3}
-    a.w(0xE1A0A00E); a.swi(X | 0x32); a.b_('fail', VS)
-    a.cmpr(2, 7); a.b_('fail', NE); a.cmpr(3, 8); a.b_('fail', NE)
-    a.cmp(7, 0); a.w(0xA3540000); a.w(0xB3740001); a.b_('fail', NE)     # r4 = 0 or -1
-    a.w(0xE2566001); a.w(0x11A0E00A); a.b_('points', NE); a.w(0xE1A0F00A)
-    a.label('values?'); a.w(0xE4960004); a.w(0xE4971004); a.cmpr(0, 1); a.b_('fail', NE)
-    a.w(0xE2555001); a.b_('values?', NE); a.w(0xE1A0F00E)
-    for i, v in enumerate(tables):
-        a.label(f'w{i + 1}'); a.b += b''.join(struct.pack('<I', n & 0xFFFFFFFF) for n in v)
-    a.label('values'); a.b += bytes(80)
-    for i, data in enumerate(streams):
-        a.label(f's{i + 1}'); a.b += data
     return a.done()
 
+
+class SpriteChecks(ScreenChecks):
+    """The same with OS_SpriteOp.  The area is above the program."""
+    AREA = 0x18000
+    def op(self, letter, reason, *regs, bad=VS):    # regs: r1 on; text is a name or label
+        for r in range(len(regs), 0, -1):
+            v = regs[r - 1]
+            if isinstance(v, bytes): self.lea(r, self.name_at(v))
+            elif isinstance(v, str): self.lea(r, v)
+            elif v is not None: self.ldrv(r, v)
+        self.ldrv(0, reason); self.swi(X | 0x2E); self.check(letter, bad)
+    def user(self, letter, reason, name, *regs, bad=VS):
+        self.op(letter, 256 + reason, self.AREA, name, *regs, bad=bad)
+    def name_at(self, text):
+        self.streams.append(text + b'\0'); return f's{len(self.streams)}'
+    def error(self, letter, number):                # of the call that failed
+        self.ldrr(1, 0); self.eq(letter, 1, number)
+    def area(self, letter, address=None, size=0x8000):
+        self.ldrv(1, address or self.AREA); self.ldrv(2, size); self.w(0xE5812000)
+        self.mov(2, 16); self.w(0xE5812008); self.ldrv(0, 256 + 9); self.swi(X | 0x2E)
+        self.check(letter, VS)
+
+def spritetest():
+    """OS_SpriteOp: areas, making, changing and plotting sprites, and drawing
+    into them."""
+    a = SpriteChecks('Sprite', b'SpriteTest'); vdu, points, user = a.vdu, a.points, a.user
+    def counts(letter, number, used):
+        a.op(letter, 256 + 8, a.AREA); a.eq(letter, 2, 0x8000); a.eq(letter, 3, number)
+        a.eq(letter, 4, 16); a.eq(letter, 5, used)
+    def info(letter, name, *want):
+        user(letter, 40, name)
+        for r, v in zip((3, 4, 5, 6), want): a.eq(letter, r, v)
+    a.area('A'); counts('A', 0, 16)
+    a.op('A', 24, 0, b'one', bad=VC); a.error('A', 0x82)
+    user('A', 24, b'one', bad=VC); a.error('A', 0x86); user('A', 1, b'one', bad=VC)
+    # 10 x 4 pixels of 4 bits: 2 words in a row
+    vdu(22, 12); user('B', 15, b'One', 0, 10, 4, 12); counts('B', 1, 16 + 44 + 32)
+    info('B', b'ONE', 10, 4, 0, 12); user('B', 15, b'big', 0, 1000, 500, 12, bad=VC)
+    a.error('B', 0x83); user('B', 15, b'pal', 1, 3, 2, 12); counts('B', 2, 92 + 44 + 128 + 8)
+    user('B', 25, b'pal'); counts('B', 1, 92)
+    for x, y, colour in ((0, 0, 1), (9, 0, 2), (0, 3, 3), (9, 3, 4), (4, 1, 5)):
+        user('C', 42, b'one', x, y, colour, 0)
+    for x, y, colour in ((9, 3, 4), (0, 0, 1), (4, 1, 5), (5, 1, 0)):
+        user('C', 41, b'one', x, y); a.eq('C', 5, colour); a.eq('C', 6, 0)
+    user('C', 41, b'one', 10, 0, bad=VC)
+    # plotted as it is, half outside, with actions, and its shape
+    vdu(18, 0, 6, plot(4, 0, 0), plot(101, 400, 400), 18, 0, 128)
+    user('D', 34, b'one', 202, 100, 0)
+    points('D', (202, 100, 1), (220, 100, 2), (202, 112, 3), (220, 112, 4), (210, 104, 5),
+           (204, 100, 0), (200, 100, 6), (222, 100, 6), (202, 96, 6), (202, 116, 6))
+    user('D', 34, b'one', -10, 200, 0); points('D', (8, 200, 2), (0, 204, 0), (10, 200, 6))
+    user('D', 34, b'one', 100, 100, 3); points('D', (100, 100, 7), (118, 100, 4), (102, 100, 6))
+    vdu(plot(4, 300, 300)); user('D', 28, b'one', None, None, 1)
+    points('D', (300, 300, 7), (300, 312, 7), (302, 300, 6), (318, 312, 6))
+    # a mask
+    user('E', 29, b'one'); info('E', b'one', 10, 4, 1, 12); counts('E', 1, 92 + 32)
+    user('E', 44, b'one', 4, 1, 0); user('E', 43, b'one', 4, 1); a.eq('E', 5, 0)
+    user('E', 43, b'one', 5, 1); a.eq('E', 5, 1)
+    user('E', 34, b'one', 100, 200, 8)
+    points('E', (100, 200, 1), (108, 204, 6), (110, 204, 0))
+    vdu(18, 0, 131); user('E', 49, b'one', 100, 260); vdu(18, 0, 128)
+    points('E', (100, 260, 3), (108, 264, 6), (118, 272, 3), (120, 272, 6))
+    a.pool_here()
+    # copies, names, turning them round
+    user('F', 27, b'one', b'Two'); user('F', 27, b'one', b'two', bad=VC); a.error('F', 0x8C)
+    user('F', 26, b'two', b'three'); counts('F', 2, 16 + 2 * 108)
+    a.op('F', 256 + 13, a.AREA, None, 'values', 13, 2); a.eq('F', 4, 5)
+    a.same('F', 'values', a.name_at(b'three')); user('F', 33, b'three')
+    user('F', 41, b'three', 0, 0); a.eq('F', 5, 3); user('F', 43, b'three', 4, 2); a.eq('F', 5, 0)
+    user('F', 47, b'three'); user('F', 41, b'three', 0, 0); a.eq('F', 5, 4)
+    user('F', 41, b'three', 9, 3); a.eq('F', 5, 1); user('F', 43, b'three', 5, 2); a.eq('F', 5, 0)
+    user('F', 30, b'one'); info('F', b'one', 10, 4, 0, 12); info('F', b'three', 10, 4, 1, 12)
+    user('F', 25, b'three'); counts('F', 1, 92)
+    # from the screen
+    vdu(plot(4, 218, 112), plot(4, 202, 100)); user('G', 14, b'got', 0)
+    info('G', b'got', 9, 4, 0, 12); user('G', 41, b'got', 0, 3); a.eq('G', 5, 3)
+    user('G', 16, b'got', 0, 202, 100, 220, 104); info('G', b'got', 10, 2, 0, 12)
+    user('G', 41, b'got', 9, 0); a.eq('G', 5, 2); counts('G', 2, 92 + 44 + 16)
+    # other sizes and colours, and another depth
+    vdu(24, words(0, 0, 1000, 1000), 18, 0, 128)
+    user('H', 52, b'one', 602, 600, 0, a.table(3, 2, 1, 1), 'colours')
+    points('H', (602, 600, 9), (606, 604, 9), (608, 604, 8), (656, 600, 10), (660, 604, 10),
+           (662, 600, 0), (602, 628, 11), (626, 608, 13), (630, 612, 13), (632, 612, 8),
+           (600, 600, 0), (602, 632, 0))
+    user('H', 52, b'one', 700, 600, 0, a.table(1, 1, 3, 3), 0)
+    points('H', (700, 600, 3), (704, 600, 0), (706, 600, 0), (700, 604, 0))
+    user('H', 52, b'one', 990, 600, 0, a.table(2, 2, 1, 1), 0)
+    points('H', (990, 600, 1), (1000, 600, 0)); vdu(26); points('H', (1026, 600, 0))
+    user('H', 50, b'one', 700, 700, None, a.table(2, 2, 1, 1)); vdu(22, 15)
+    user('H', 34, b'one', 100, 100, 0); points('H', (118, 112, 1, 0), (100, 100, 0, 64))
+    a.pool_here()
+    # drawing into a sprite and its mask
+    vdu(22, 12, 18, 0, 2, 31, 4, 5); user('I', 29, b'one'); user('I', 15, b'pad', 0, 32, 16, 12)
+    a.lea(6, 'state'); a.mov(1, 0); a.w(0xE5861000)
+    user('I', 60, b'pad', 'state'); a.eq('I', 0, 0x23C); a.eq('I', 2, 0); a.eq('I', 3, 0)
+    vdu(18, 0, 3, plot(4, 0, 0), plot(101, 10, 60), 19, 0, 1, 0, 0, 0, 30, 'A')
+    points('I', (0, 0, 3), (12, 0, 0), (64, 0, -1), (0, 64, -1)); a.variables('I', (11, 639), (256, 4))
+    user('I', 61, b'one', 0); a.eq('I', 0, 0x23C); a.eq('I', 1, a.AREA)
+    a.lea(4, 'state'); a.w(0xE1530004); a.check('I', NE)
+    vdu(18, 0, 128, 16); user('I', 60, b'pad', 'state')
+    vdu(plot(65, 0, -4), plot(69, 40, 0))       # still colour 3 and at 10, 60
+    a.op('I', 60, 0, 0, 0); a.eq('I', 0, 0x23C); a.variables('I', (256, 80), (154, 0), (153, 2))
+    a.mov(0, 0x86); a.swi(X | Byte); a.eq('I', 1, 4); a.eq('I', 2, 5)
+    user('I', 41, b'pad', 5, 14); a.eq('I', 5, 3); user('I', 41, b'pad', 20, 0); a.eq('I', 5, 3)
+    user('I', 41, b'pad', 6, 1); a.eq('I', 5, 0); user('I', 41, b'pad', 2, 15); a.eq('I', 5, 7)
+    user('I', 43, b'one', 0, 0); a.eq('I', 5, 0); points('I', (0, 0, 0), (40, 0, 0))
+    a.finish()
+    a.label('colours'); a.b += bytes(range(8, 24))
+    a.label('state'); a.b += bytes(0x140)
+    return a.done()
+
+def sprite_file():
+    """What SpriteFile leaves in Pics, as the format is documented."""
+    data = struct.pack('<3I', 2, 16, 16 + 2 * 164)
+    for name, colour in ((b'one', 1), (b'two', 2)):     # 20 x 10, one point set
+        rows = [bytearray(12) for _ in range(10)]
+        rows[9 - 4][1] = colour << 4                    # x = 3, y = 4 from the bottom
+        data += struct.pack('<I12s7I', 164, name, 2, 9, 0, 15, 44, 44, 12) + b''.join(rows)
+    return data
+
+def spritefile():
+    """Sprite files and the screen as a file.  Leaves Pics and Screen."""
+    a = SpriteChecks('Files', b'SpriteFile'); vdu, points, user = a.vdu, a.points, a.user
+    second = a.AREA + 0x8000
+    a.area('A'); a.area('A', second); vdu(22, 12)
+    for name, colour in ((b'one', 1), (b'two', 2)):
+        user('A', 15, name, 0, 20, 10, 12); user('A', 42, name, 3, 4, colour, 0)
+    a.op('B', 256 + 12, a.AREA, b'Pics')
+    a.mov(0, 5); a.lea(1, a.name_at(b'Pics')); a.swi(X | File); a.check('B', VS)
+    a.w(0xE1A02602); a.w(0xE1A02A22); a.eq('B', 2, 0xFF9)   # its type, bits 8 to 19
+    a.eq('B', 4, 12 + 2 * (44 + 3 * 4 * 10))
+    # another "two" and a third are merged with them
+    a.op('C', 256 + 15, second, b'two', 0, 8, 8, 12); a.op('C', 256 + 15, second, b'new', 0, 8, 8, 12)
+    a.op('C', 256 + 12, second, b'Pics2'); a.op('C', 256 + 11, a.AREA, b'Pics2')
+    a.op('C', 256 + 8, a.AREA); a.eq('C', 3, 3); a.eq('C', 5, 16 + 164 + 2 * 76)
+    user('C', 40, b'two'); a.eq('C', 3, 8); user('C', 41, b'one', 3, 4); a.eq('C', 5, 1)
+    a.op('D', 256 + 10, second, b'Pics'); a.op('D', 256 + 8, second); a.eq('D', 3, 2)
+    a.op('D', 256 + 41, second, b'two', 3, 4); a.eq('D', 5, 2)
+    a.area('D', second, 100); a.op('D', 256 + 10, second, b'Pics', bad=VC); a.error('D', 0x83)
+    a.op('D', 256 + 10, second, b'Nope', bad=VC); a.error('D', 0xD6)
+    # part of the screen, with its palette
+    vdu(18, 0, 6, plot(4, 0, 0), plot(101, 400, 400), 18, 0, 3, plot(4, 210, 100),
+        plot(101, 300, 200), 19, 3, 16, 255, 0, 255, 24, words(202, 96, 330, 300))
+    a.op('E', 2, None, b'Screen', 1); vdu(20, 26, 12, 16)
+    vdu(24, words(602, 600, 1279, 1023)); a.op('E', 3, None, b'Screen')
+    points('E', (602, 600, 6), (608, 604, 6), (610, 604, 3), (700, 704, 3), (702, 704, 6),
+           (730, 804, 6), (732, 804, 0), (730, 808, 0), (600, 600, -1))
+    a.mov(0, 3); a.mov(1, 16); a.swi(X | ReadPalette); a.check('E', VS)
+    a.w(0xE1A02422); a.eq('E', 2, 0xF000F0)       # &BBGGRR
+    vdu(22, 0); a.op('F', 3, None, b'Screen', bad=VC); a.error('F', 0x19)
+    a.op('F', 3, None, b'Pics2', bad=VC); a.op('F', 3, None, b'ReadMe', bad=VC)
+    # the type of a file, set again with the time kept
+    a.op('G', 2, None, b'Screen', 0); a.mov(0, 17); a.lea(1, a.name_at(b'Screen'))
+    a.swi(X | File); a.eq('G', 0, 1); a.movr(6, 2); a.movr(7, 3)
+    a.mov(0, 18); a.ldrv(2, 0xFFD); a.swi(X | File); a.check('G', VS)
+    a.mov(0, 17); a.swi(X | File); a.cmpr(3, 7); a.check('G', NE)
+    a.w(0xE0262002); a.eq('G', 2, 0x400)
+    a.finish(); return a.done()
 
 # Colours of the bottom left, bottom right, top left and top right quarter
 RED, GREEN, BLUE, YELLOW, WHITE = (15, 0, 0), (0, 15, 0), (0, 0, 15), (15, 15, 0), (15, 15, 15)
@@ -1160,5 +1344,6 @@ def build():
             'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(),
             'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest(),
             'ModTest': modtest(), 'ConvTest': convtest(), 'HeapTest': heaptest(),
-            'VduTest': vdutest(), 'Screens': screens(),
+            'VduTest': vdutest(), 'SpriteTest': spritetest(),
+            'SpriteFile': spritefile(), 'Screens': screens(),
             'TestMod': (0xFFA, testmodule())}

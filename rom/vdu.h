@@ -64,6 +64,8 @@
 #define VD_MODE    0x0C8u
 #define VD_DOTLEN  0x0CCu       /* length of the pattern */
 #define VD_ELL     0x0D0u       /* ellipse: cx, cy, a, b, shear, filled, ... */
+#define VD_ACTION  0x0F0u       /* gp_blit: as in GCOL */
+#define VD_SPRITE  0x0F4u       /* not 0: drawing into a sprite, see sprites.h */
 #define VD_ROW     0x100u       /* part of a pixel row, for copies: 164 words */
 #define VD_EDGE    0x400u       /* leftmost and rightmost x of 256 rows; or the
                                  * points of a flood fill */
@@ -743,13 +745,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(2, 3));
     BNE("vd_colour_few");
     /* 256 colours: BBGGRR and the tint -> bits 7 3, 6 5, 4 2 and 1 0. */
-    static const uint8_t place[6] = { 2, 4, 5, 6, 3, 7 };
-    I(A_AND_IMM(1, 1, 3));
-    for (unsigned i = 0; i < 6; i++) {
-        I(A_TST_IMM(0, 1u << i));
-        I(COND_NE(A_ORR_IMM(1, 1, 1u << place[i])));
-    }
-    I(A_MOV_REG(0, 1));
+    PUSH(0x4000u);
+    CALL("vd_join");
+    POP(0x4000u);
     B("vd_colour_bytes");
     L("vd_colour_few");
     I(A_CMP_IMM(2, 1));
@@ -762,6 +760,27 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_colour_bytes");
     I(A_ORR_REG_LSL(0, 0, 0, 8));
     I(A_ORR_REG_LSL(0, 0, 0, 16));
+    RET();
+    /* Colour r0 of 64 with tint r1, 0-3 -> r0 = byte.  Uses r1. */
+    static const uint8_t place[6] = { 2, 4, 5, 6, 3, 7 };
+    L("vd_join");
+    I(A_AND_IMM(1, 1, 3));
+    for (unsigned i = 0; i < 6; i++) {
+        I(A_TST_IMM(0, 1u << i));
+        I(COND_NE(A_ORR_IMM(1, 1, 1u << place[i])));
+    }
+    I(A_MOV_REG(0, 1));
+    RET();
+    /* And back, but r1 = tint in bits 6 and 7.  Uses r3. */
+    L("vd_split");
+    I(A_MOV_IMM(3, 0));
+    for (unsigned i = 0; i < 6; i++) {
+        I(A_TST_IMM(0, 1u << place[i]));
+        I(COND_NE(A_ORR_IMM(3, 3, 1u << i)));
+    }
+    I(A_AND_IMM(1, 0, 3));
+    I(A_MOV_LSL(1, 1, 6));
+    I(A_MOV_REG(0, 3));
     RET();
     /* Works out all four colour words. */
     L("vd_colour_words");
@@ -828,13 +847,19 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_vidc");
     POP(0x83F0u);
     /* Colour r0 = &BGR r1, in the hardware and in the table at &1B00.  Uses
-     * r1-r3. */
+     * r1-r3.  Not while drawing into a sprite. */
     L("vd_palette");
-    I(A_MOV_IMM(2, 0x1B00));
-    I(A_STR_INDEX(1, 2, 0));
-    I(A_ADD_IMM(2, 2, 0x80));
+    V(2, VD_SPRITE);
+    I(A_CMP_IMM(2, 0));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(2, 0x1B80));
     I(A_STRB_REG(0, 2, 0));
     L("vd_vidc");
+    V(2, VD_SPRITE);
+    I(A_CMP_IMM(2, 0));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(2, 0x1B00));                    /* 16: the border */
+    I(A_STR_INDEX(1, 2, 0));
     I(A_ORR_REG_LSL(1, 1, 0, 26));
     I(A_MOV_IMM(2, R2_VIDC_BASE));
     I(A_STR(1, 2, 0));
@@ -925,6 +950,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     PUSH(0x4000u);
     I(A_LDRB(0, 9, 0));
     I(A_BIC_IMM(0, 0, 0x80));
+    PUSH(0x0001u);
+    CALL("sp_screen");
+    POP(0x0001u);
     CALL("vd_set");
     SCREEN(0);
     I(A_LDR(1, 10, 48));
@@ -1976,6 +2004,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LSL_BY(2, 2, 5));
     I(A_LSL_BY(3, 3, 5));
     I(A_LDR(0, 7, 0));
+    V(1, VD_ACTION);
+    I(A_CMP_IMM(1, 0));
+    TO(0x1B000000u, "gp_blit_action");          /* BLNE */
     I(A_BIC_REG(0, 0, 3));
     I(A_ORR_REG(0, 0, 2));
     I(A_STR_POST(0, 7, 4));
@@ -1985,6 +2016,26 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BGT("gp_blit_word");
     L("gp_blit_end");
     POP(0x8FF0u);
+    /* Pixels r2, those there r0, action r1, 1-7 -> r2, only bits r3.  Uses r1,
+     * r12. */
+    L("gp_blit_action");
+    I(A_MOV_REG(12, 2));
+    I(A_CMP_IMM(1, 1));
+    I(COND_EQ(A_ORR_REG(2, 0, 12)));
+    I(A_CMP_IMM(1, 2));
+    I(COND_EQ(A_AND_REG(2, 0, 12)));
+    I(A_CMP_IMM(1, 3));
+    I(COND_EQ(A_EOR_REG(2, 0, 12)));
+    I(A_CMP_IMM(1, 4));
+    I(COND_EQ(A_MVN(2, 0)));
+    I(A_CMP_IMM(1, 5));
+    I(COND_EQ(A_MOV_REG(2, 0)));
+    I(A_CMP_IMM(1, 6));
+    I(COND_EQ(A_BIC_REG(2, 0, 12)));
+    I(COND_HI(A_MVN(12, 12)));
+    I(COND_HI(A_ORR_REG(2, 0, 12)));
+    I(A_AND_REG(2, 2, 3));
+    RET();
     /* The 32 bits from bit r9 of the words at r0 -> r0.  Uses r1, r12. */
     L("gp_fetch");
     I(A_LSR_IMM(1, 9, 5));
@@ -2125,14 +2176,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     V(2, VD_BPP);
     I(A_CMP_IMM(2, 3));
     BNE("vd_read_few");
-    I(A_MOV_IMM(3, 0));
-    for (unsigned i = 0; i < 6; i++) {
-        I(A_TST_IMM(0, 1u << place[i]));
-        I(COND_NE(A_ORR_IMM(3, 3, 1u << i)));
-    }
-    I(A_AND_IMM(1, 0, 3));
-    I(A_MOV_LSL(1, 1, 6));
-    I(A_MOV_REG(0, 3));
+    CALL("vd_split");
     B("vd_read_end");
     L("vd_read_few");
     I(A_CMP_IMM(2, 1));

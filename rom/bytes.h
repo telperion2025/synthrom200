@@ -43,6 +43,42 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     uint32_t *c = *cp, pc = *pcp;
     bytes_tables((uint8_t *)rom);
 
+    /* OS_Word 10-12, with r1 = block: a character's shape, a colour, and
+     * setting a colour, which is VDU 19. */
+    L("cs_word");
+    I(A_CMP_IMM(0, 12));
+    I(COND_EQ(A_MOV_REG(9, 1)));
+    BEQ("cs_word_set");
+    I(A_CMP_IMM(0, 11));
+    BEQ("cs_word_read");
+    I(A_CMP_IMM(0, 10));
+    BNE("cs_word_old");
+    I(A_LDRB(0, 1, 0));
+    I(A_SUBS_IMM(0, 0, 32));
+    BLO("x_done");
+    I(A_MOV_IMM(2, 0x7400));
+    I(A_ADD_REG_LSL(2, 2, 0, 3));
+    for (unsigned i = 0; i < 8; i++) {
+        I(A_LDRB_POST(0, 2, 1));
+        I(A_STRB(0, 1, 1 + i));
+    }
+    B("x_done");
+    L("cs_word_read");
+    I(A_MOV_REG(4, 1));
+    I(A_LDRB(0, 4, 0));
+    I(A_MOV_IMM(1, 16));
+    CALL("cs_colour");
+    I(A_MOV_IMM(0, 16));
+    I(A_STRB(0, 4, 1));
+    for (unsigned i = 1; i < 4; i++) {
+        I(A_LSR_IMM(0, 2, 8 * i));
+        I(A_STRB(0, 4, 1 + i));
+    }
+    B("x_done");
+    L("cs_word_set");
+    VD(11);
+    CALL("vd_19");
+    B("x_done");
     /* r0 = code, r1, r2 = its arguments.  r11 = VD_BASE. */
     L("by_byte");
     VD(11);

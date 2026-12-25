@@ -82,7 +82,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x1C, 0x1C, "cs_mouse" },     { 0x1D, 0x1D, "cs_heap" },
         { 0x25, 0x25, "cs_gsinit" },    { 0x26, 0x26, "cs_gsread" },
         { 0x28, 0x28, "cs_convert" },   { 0x2A, 0x2A, "cs_area" },
-        { 0x32, 0x32, "vd_swi_read" },  { 0x45, 0x45, "vd_swi_plot" },
+        { 0x2E, 0x2E, "sp_swi" },       { 0x32, 0x32, "vd_swi_read" },  { 0x45, 0x45, "vd_swi_plot" },
         { 0x2F, 0x2F, "cs_palette" },   { 0x35, 0x35, "cs_modevar" },
         { 0x36, 0x37, "oc_ret" },       { 0x3A, 0x3A, "cs_address" },
         { 0x3E, 0x3E, "cs_keys" },      { 0x3F, 0x3F, "cs_mode" },
@@ -145,24 +145,28 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     FAIL(E_NOMOVE);
     /* OS_ReadPalette: r0 = colour, r1 = type -> r2, r3 = &BBGGRR00 + type. */
     L("cs_palette");
-    I(A_MOV_REG(4, 1));
-    CS(1, CS_TEXT);
-    I(A_STR(0, 1, 0));
-    I(A_MOV_IMM(0, 11));
-    PUSH(0x4010u);
-    SWI_(OS_Word);
-    POP(0x4010u);
-    CS(1, CS_TEXT);
-    I(A_LDRB(0, 1, 2));
-    I(A_LDRB(2, 1, 3));
-    I(A_LDRB(3, 1, 4));
-    I(A_ORR_REG_LSL(0, 0, 2, 8));
-    I(A_ORR_REG_LSL(0, 0, 3, 16));
-    I(A_AND_IMM(4, 4, 0xFF));
-    I(A_ORR_REG_LSL(0, 4, 0, 8));
-    I(A_STR(0, 13, F_R2));
-    I(A_STR(0, 13, F_R3));
+    CALL("cs_colour");
+    I(A_LDRB(1, 13, F_R1));
+    I(A_ORR_REG(2, 2, 1));
+    I(A_STR(2, 13, F_R2));
+    I(A_STR(2, 13, F_R3));
     B("oc_ret");
+    /* Colour r0, of type r1 (24: the border) -> r2 = &BBGGRR00, with the low
+     * digits 0, as the hardware has only 4 bits of each.  Uses r0, r3. */
+    L("cs_colour");
+    I(A_AND_IMM(0, 0, 0xF));
+    I(A_AND_IMM(1, 1, 0xFF));
+    I(A_CMP_IMM(1, 24));
+    I(COND_EQ(A_MOV_IMM(0, 16)));
+    I(A_MOV_IMM(3, 0x1B00));
+    I(A_LDR_INDEX(3, 3, 0));                    /* &BGR */
+    I(A_AND_IMM(2, 3, 0xF));
+    I(A_MOV_LSL(2, 2, 12));
+    I(A_AND_IMM(0, 3, 0xF0));
+    I(A_ORR_REG_LSL(2, 2, 0, 16));
+    I(A_AND_IMM(0, 3, 0xF00));
+    I(A_ORR_REG_LSL(2, 2, 0, 20));
+    RET();
     /* OS_ValidateAddress: C clear if r0 up to r1 is all memory. */
     L("cs_address");
     MEMORY_LIMIT(4, 5);
