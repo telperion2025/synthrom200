@@ -439,10 +439,11 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* None: these are there from the start. */
     static const struct { uint8_t type; const char *label, *text; } start[] = {
         { 0xEB, "st_type_obey", "Obey %*0" },
+        { 0xFA, "st_type_module", "RMRun %*0" },
         { 0xFE, "st_type_exec", "Exec %*0" },
         { 0xFF, "st_type_text", "Type %*0" } };
     I(A_SUB_IMM(7, 7, 0xF00));
-    for (unsigned i = 0; i < 3; i++) {
+    for (unsigned i = 0; i < sizeof start / sizeof start[0]; i++) {
         I(A_CMP_IMM(7, start[i].type));
         BNE(start[i].label);
         OW(5, OW_RESULT);
@@ -697,28 +698,6 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 7));
     SWI_(OS_Module);
     POP(0x8000u);
-
-    /* After OS_Module 7: joins the free blocks of the module area. */
-    L("st_join");
-    I(A_MOV_IMM(4, HEAP_BASE));
-    L("st_join_block");
-    I(A_LDR(5, 4, 8));
-    I(A_CMP_IMM(5, 0));
-    BEQ("x_done");
-    I(A_LDR(6, 4, 4));
-    I(A_LDR(7, 5, 4));
-    I(A_ORR_REG(6, 6, 7));
-    I(A_CMP_IMM(6, 0));
-    I(COND_NE(A_MOV_REG(4, 5)));
-    BNE("st_join_block");
-    I(A_LDR(6, 4, 0));
-    I(A_LDR(7, 5, 0));
-    I(A_ADD_REG(6, 6, 7));
-    I(A_ADD_IMM(6, 6, 12));
-    I(A_STR(6, 4, 0));
-    I(A_LDR(5, 5, 8));
-    I(A_STR(5, 4, 8));
-    B("st_join_block");
 
     *cp = c;
     *pcp = pc;

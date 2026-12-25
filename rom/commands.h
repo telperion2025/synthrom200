@@ -87,13 +87,22 @@
     X(obey,     "Obey",     "[-v] [-c] <file> [<parameters>]") \
     X(spool,    "Spool",    "[<file>]") \
     X(spoolon,  "SpoolOn",  "[<file>]") \
+    X(rmload,   "RMLoad",   "<file> [<parameters>]") \
+    X(rmrun,    "RMRun",    "<file> [<parameters>]") \
     X(echo,     "Echo",     "<text>") \
     X(error,    "Error",    "[<number>] <text>") \
     X(eval,     "Eval",     "<expression>") \
     X(fx,       "FX",       "<reason>[,<r1>[,<r2>]]") \
+    X(help,     "Help",     "[<subject>]") \
     X(if,       "If",       "<expression> Then <command> [Else ..]") \
     X(key,      "Key",      "<key number> [<text>]") \
+    X(modules,  "Modules",  "") \
     X(opt,      "Opt",      "[<option>[,<value>]]") \
+    X(rmclear,  "RMClear",  "") \
+    X(rmensure, "RMEnsure", "<module> <version> [<command>]") \
+    X(rmkill,   "RMKill",   "<module>") \
+    X(rmreinit, "RMReInit", "<module> [<parameters>]") \
+    X(rmtidy,   "RMTidy",   "") \
     X(set,      "Set",      "<name> <text>") \
     X(seteval,  "SetEval",  "<name> <expression>") \
     X(setmacro, "SetMacro", "<name> <text>") \
@@ -1262,9 +1271,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     STOP_IF(IF_EQ, E_NOTFOUND);
     I(A_CMP_IMM(7, 0));
     I(COND_NE(A_MOV_REG(6, 2)));
-    I(A_MOV_IMM(3, 0x20));                      /* it must fit in memory */
-    I(A_LDR(3, 3, 0));
-    I(A_SUB_IMM(3, 3, SYSTEM_RAM));
+    MEMORY_LIMIT(3, 0);                         /* it must fit in memory */
     I(A_CMP_IMM(6, APP_BASE));
     STOP_IF(IF_LO, E_NOADDR);
     I(A_CMP_R(6, 3));

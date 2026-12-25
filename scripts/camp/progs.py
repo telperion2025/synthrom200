@@ -17,10 +17,12 @@ ReadVarVal, SetVarVal, ChangeEnvironment, WriteN = 0x23, 0x24, 0x40, 0x46
 WriteI = 0x100
 Byte, Word, ReadC, IntOn, IntOff, SetCallBack = 0x06, 0x07, 0x04, 0x13, 0x14, 0x1B
 GSTrans, EvaluateExpression, SubstituteArgs = 0x27, 0x2D, 0x43
+Module, ServiceCall, UpCall, SWINumberToString, SWINumberFromString = 0x1E, 0x30, 0x33, 0x38, 0x39
 Claim, Release, GenerateEvent, AddToVector = 0x1F, 0x20, 0x22, 0x47
 CallAfter, CallEvery, RemoveTickerEvent, ReadMonotonicTime = 0x3B, 0x3C, 0x3D, 0x42
 EventV, TickerV = 0x10, 0x1C
 NoSuchSWI = 0x1E6
+TestSWI = 0xC0000         # first SWI of the test module
 
 class Asm:
     def __init__(self):
@@ -37,6 +39,8 @@ class Asm:
         self.fix.append(('a', len(self.b), to)); self.w(0xE28F0000 | rd << 12)
     def ldr(self, rd, to):
         self.fix.append(('l', len(self.b), to)); self.w(0xE59F0000 | rd << 12)
+    def at(self, to):               # offset of a label from the start
+        self.fix.append(('o', len(self.b), to)); self.w(0)
     def mov(self, rd, imm):
         assert imm < 256; self.w(0xE3A00000 | rd << 12 | imm)
     def movr(self, rd, rm):
@@ -75,6 +79,8 @@ class Asm:
             v = struct.unpack_from('<I', self.b, at)[0]
             if kind == 'b':
                 v |= (d >> 2) & 0xFFFFFF
+            elif kind == 'o':
+                v = self.labels[to]
             else:
                 assert 0 <= d < (256 if kind == 'a' else 4096), (to, d)
                 v |= d
@@ -697,10 +703,122 @@ def outtest():
     a.label('text'); a.b += b'abcdefgh'; a.label('text8'); a.w(0)
     return a.done()
 
+def testmodule():
+    """A relocatable module: workspace, commands, SWIs, a service call and
+    start code.  It refuses to start with parameters that begin with F."""
+    a = Asm()
+    for to in ('start', 'init', 'final', 'service', 'title', 'help', 'commands'):
+        a.at(to)
+    a.w(TestSWI); a.at('swi'); a.at('names')
+    a.label('title'); a.text('TestMod')
+    a.label('help'); a.text('TestMod\t1.23 (25 Dec 2026)')
+    a.label('names'); a.text('TestMod\0Add\0Fail\0Say\0')
+    a.label('commands')
+    for name, code, info, syntax, text in (
+            ('Params', 'params', 0x00030001, 'syntax', 'about'),
+            ('ModFail', 'modfail', 0, 'none', 'about2')):
+        a.text(name); a.at(code); a.w(info)
+        a.at(syntax) if syntax != 'none' else a.w(0)
+        a.at(text)
+    a.w(0)
+    a.label('syntax'); a.text('Syntax: *Params <one> [<two> [<three>]]')
+    a.label('about'); a.text('*Params shows its parameters.')
+    a.label('about2'); a.text('*ModFail gives an error.')
+    a.label('start')                        # USR mode, r0 = parameters
+    a.movr(4, 0)
+    a.swi(WriteS); a.text('TestMod runs with '); a.movr(0, 4); a.swi(Write0)
+    a.swi(NewLine); a.swi(Exit)
+    a.label('init')
+    a.w(0xE92D4000)                         # STMFD r13!,{r14}
+    a.ldrb(0, 10, 0); a.cmp(0, ord('F')); a.b_('refuse', EQ)
+    a.mov(0, 6); a.mov(3, 16); a.swi(X | Module)
+    a.w(0x68BD8000)                         # LDMVSFD r13!,{pc}
+    a.w(0xE58C2000); a.mov(0, 0); a.w(0xE5820000)
+    a.w(0xE8FD8000)                         # LDMFD r13!,{pc}^
+    a.label('refuse'); a.adr(0, 'error2'); a.w(0xE8BD4000)
+    a.w(0xE39EF201)                         # ORRS pc,r14,#V
+    a.label('final')
+    a.w(0xE92D4000); a.swi(X | WriteS); a.text('TestMod ends')
+    a.swi(X | NewLine); a.w(0xE8FD8000)
+    a.label('service')
+    a.cmp(1, 0x99); a.w(0x11B0F00E)         # MOVNES pc,r14
+    a.mov(1, 0); a.add(2, 2, 1); a.w(0xE1B0F00E)
+    a.label('swi')
+    a.cmp(11, 1); a.b_('fail', EQ); a.b_('say', CS)
+    a.w(0xE0800001)                         # Add: r0 = r0 + r1, and counts
+    a.w(0xE59CA000); a.w(0xE59AB000); a.add(11, 11, 1); a.w(0xE58AB000)
+    a.w(0xE1B0F00E)
+    a.label('fail'); a.adr(0, 'error'); a.w(0xE39EF201)
+    a.label('say')
+    a.w(0xE92D4000); a.swi(X | WriteS); a.text('Said by TestMod')
+    a.swi(X | NewLine); a.w(0xE8FD8000)
+    a.label('params')                       # r0 = text, r1 = how many
+    a.w(0xE92D4000); a.movr(4, 0)
+    a.add(0, 1, 48); a.swi(X | WriteC); a.swi(X | WriteI + 32)
+    a.label('letter'); a.w(0xE4D40001); a.cmp(0, 32)
+    a.swi(X | WriteC, CS); a.b_('letter', CS)
+    a.swi(X | NewLine); a.w(0xE8FD8000)
+    a.label('modfail'); a.adr(0, 'error'); a.w(0xE39EF201)
+    a.label('error'); a.w(0x1234); a.text('Error from TestMod')
+    a.label('error2'); a.w(0x1235); a.text('TestMod will not start')
+    return a.done()
+
+def modtest():
+    """The SWIs, service calls and workspace of the loaded TestMod."""
+    a = Checks('Modules')
+    a.mov(0, 18); a.lea(1, 'name'); a.swi(X | Module); a.check('A', VS)
+    a.cmp(4, 0); a.check('A', EQ)
+    a.mov(0, 5); a.mov(1, 7); a.mov(4, 99); a.mov(5, 98); a.swi(TestSWI)
+    a.eq('B', 0, 12); a.eq('B', 1, 7); a.eq('B', 4, 99); a.eq('B', 5, 98)
+    a.swi(X | TestSWI + 1); a.check('C', VC); a.ldrr(1, 0); a.eq('C', 1, 0x1234)
+    for text, n in (('say', TestSWI + 2), ('xmodule', X | Module)):
+        a.lea(1, text); a.swi(X | SWINumberFromString); a.check('D', VS); a.eq('D', 0, n)
+    for n, text in ((TestSWI, 'add'), (X | Module, 'xmodule'), (0x141, 'writei')):
+        a.ldr(0, f'n{n}'); a.lea(1, 'buffer'); a.mov(2, 40)
+        a.swi(X | SWINumberToString); a.check('E', VS); a.same('E', 'buffer', text)
+    a.eq('E', 2, 14)
+    a.mov(1, 0x99); a.mov(2, 4); a.swi(ServiceCall); a.eq('F', 1, 0); a.eq('F', 2, 5)
+    a.mov(0, 6); a.mov(3, 100); a.swi(X | Module); a.check('G', VS); a.eq('G', 3, 100)
+    a.mov(0, 77); a.w(0xE5C20063)                          # STRB r0,[r2,#99]
+    a.mov(0, 13); a.mov(3, 200); a.swi(X | Module); a.check('G', VS)
+    a.ldrb(0, 2, 99); a.eq('G', 0, 77)
+    a.mov(0, 7); a.swi(X | Module); a.check('G', VS)
+    a.mov(0, 7); a.swi(X | Module); a.check('G', VC)       # it is free already
+    a.ldr(0, 'n786432'); a.swi(X | TestSWI + 0x45); a.check('H', VC)
+    a.ldrr(1, 0); a.eq('H', 1, NoSuchSWI)
+    a.mov(0, 12); a.mov(1, 50); a.mov(2, 0); a.swi(X | Module); a.check('I', VC)
+    a.ldrr(1, 0); a.eq('I', 1, 0x107)
+    a.mov(0, 12); a.mov(1, 0); a.mov(2, 0); a.swi(X | Module); a.check('J', VS)
+    a.eq('J', 1, 1); a.ldri(6, 3, 0x1C); a.eq('J', 6, TestSWI)
+    a.mov(0, 9); a.swi(UpCall); a.eq('K', 0, 9)            # not claimed
+    # a second instance: made, listed, renamed, put first and removed
+    a.mov(0, 14); a.lea(1, 'two'); a.swi(X | Module); a.check('L', VS)
+    a.mov(0, 14); a.lea(1, 'two'); a.swi(X | Module); a.check('L', VC)
+    a.mov(0, 12); a.mov(1, 0); a.mov(2, 1); a.swi(X | Module); a.check('M', VS)
+    a.eq('M', 1, 1); a.eq('M', 2, 0); a.ldrr(6, 5); a.eq('M', 6, 0x6F7754)   # "Two"
+    a.mov(0, 15); a.lea(1, 'two'); a.lea(2, 'new'); a.swi(X | Module); a.check('N', VS)
+    a.mov(0, 16); a.lea(1, 'other'); a.swi(X | Module); a.check('N', VS)
+    a.mov(0, 18); a.lea(1, 'other'); a.swi(X | Module); a.check('N', VS); a.eq('N', 2, 0)
+    a.mov(0, 18); a.lea(1, 'base'); a.swi(X | Module); a.check('N', VS); a.eq('N', 2, 1)
+    a.mov(0, 4); a.lea(1, 'other'); a.swi(X | Module); a.check('O', VS)
+    a.mov(0, 18); a.lea(1, 'other'); a.swi(X | Module); a.check('O', VC)
+    a.swi(TestSWI + 2)
+    a.finish()
+    for n in (TestSWI, X | Module, 0x141):
+        a.label(f'n{n}'); a.w(n)
+    for n, t in (('name', 'TestMod'), ('say', 'TestMod_Say'), ('add', 'TestMod_Add'),
+                 ('xmodule', 'XOS_Module'), ('writei', 'OS_WriteI+"A"'),
+                 ('two', 'TestMod%Two'), ('new', 'New'), ('other', 'TestMod%New'),
+                 ('base', 'testmod%base')):
+        a.label(n); a.text(t)
+    a.label('buffer'); a.b += bytes(40)
+    return a.done()
+
 def build():
     return {'SwiTest': switest(), 'GenErr': generr(), 'BadSwi': badswi(),
             'Returns': returns(), 'Fault': fault(), 'Undef': undef(),
             'FileTest': filetest(), 'VarTest': vartest(), 'LineTest': linetest(),
             'CtrlTest': handler(), 'ExitTest': exittest(), 'MemTest': bigprog(),
             'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(),
-            'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest()}
+            'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest(),
+            'ModTest': modtest(), 'TestMod': (0xFFA, testmodule())}

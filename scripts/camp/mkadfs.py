@@ -103,7 +103,9 @@ def build(path, programs=None):
         file_entry('Untyped', b'load and exec addresses\n', load=0x00009000, exe=0x00009000),
         dict(name='Docs', load=0, exec=0, len=1280, sector=docs, dir=True, attrs='DL'),
     ]
-    entries += [file_entry(n, d, filetype=0xFF8) for n, d in (programs or {}).items()]
+    for n, d in (programs or {}).items():                       # or (type, bytes)
+        t, d = d if isinstance(d, tuple) else (0xFF8, d)
+        entries.append(file_entry(n, d, filetype=t))
     make_dir(root, root, '$', 'BootCamp', entries)
 
     # old free-space map: one free run from next_free to the end of the disc

@@ -35,9 +35,11 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 
 - **Memory:** probes RAM through the physical window with 8 KB pages, then
   selects the MEMC page size from the result (8 KB for 1 MB, 16 KB for
-  2 MB, 32 KB for 4 MB and up). Programs get one block from &8000 up to
-  RAM size - 288 KB (704 KB on a 1 MB machine). The module area is at
-  &1800000, its heap at &1840000 and the screen just below &2000000.
+  2 MB, 32 KB for 4 MB and up). Programs get one block from &8000: 640 KB
+  on a 1 MB machine, 1.5 MB with 2 MB and 3.25 MB with 4 MB. The kernel's
+  module area is at &1800000, the heap for loaded modules at &1840000
+  (128 KB, 256 KB with 2 MB, 512 KB with 4 MB) and the screen just below
+  &2000000.
   512 KB machines are not supported (Arculator has no 4 KB CAM decode).
 - **Exceptions:** the ARM2 vector table is complete: undefined instruction,
   prefetch abort, data abort and address exception print a RISC OS-style
@@ -82,6 +84,16 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `OS_Claim`, `OS_Release`, `OS_AddToVector`, `OS_GenerateEvent` and
   `OS_SetCallBack` work. Only IrqV, EventV and TickerV are called. The events are
   vertical sync (4), interval timer (5) and key transition (11).
+- **Modules** (`rom/modules.h`): relocatable modules (type FFA) load from
+  disc into the heap. `*RMLoad`, `*RMRun`, `*RMKill`, `*RMReInit`, `*RMClear`,
+  `*RMEnsure`, `*Modules` and `*Help <name>` work, and so do `OS_Module` 0-16
+  and 18, extra instances (`Name%Other`), module commands with their parameter
+  counts and syntax messages, module SWIs, `OS_SWINumberToString`,
+  `OS_SWINumberFromString` and service calls. Typing the name of a module file
+  runs it. `*RMTidy` is accepted but moves nothing. The parts built into this
+  ROM are not listed by `*Modules`. A module's own SWI decoding code is not
+  called; its name table is. Checked with a module made for the purpose
+  (`TestMod` in `progs.py`), not yet with a real one.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
   14 and 15 work, and `*Set Sys$Year 2026`, `*Set Sys$Date 25 Dec` and
@@ -90,7 +102,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   old year, as in a new Arculator set-up, it has to be set once.
 - **Discs:** boot only reads the disc in drive 0; it does not write to it.
 - **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
-  RAM module area at &1800000 with the module list head at 0x564; module
+  RAM module area at &1800000 with the built-in modules' list head at 0x564; module
   init routines run (silently) before ADFS is registered.
 - **Display:** VDU modes 0-15, screen banks, 1/2/4/8 bpp console text.
   MEMC Vinit/Vstart/Vend are all programmed. Font: printable ASCII
