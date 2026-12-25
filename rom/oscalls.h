@@ -11,9 +11,9 @@
  * through "oc_ret", so every register it does not write is preserved.  To
  * fail, branch through oc_fail() with the caller's stack level restored.
  *
- * File handles are 1-4.  Slot h is at 0x1400 + 16 * (h - 1): state (1 open,
+ * File handles are 1-16.  Slot h is at OC_SLOTS + 16 * (h - 1): state (1 open,
  * 3 open and read past the end), data address, extent, pointer.  ADFS files
- * have the data address OC_ADFS, their start sector at 0x1440 + 8 * (h - 1)
+ * have the data address OC_ADFS, their start sector at OC_STARTS + 8 * (h - 1)
  * and a record at OC_FILES + 32 * (h - 1), OF_* below.
  *
  * Writing.  A file on an old-map disc is one run of sectors.  One that
@@ -36,7 +36,10 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_TAG     0x40u        /* +: number of the sector in OC_BUF + 1, or 0;
                                  * then the saved directory and return address */
 #define OC_NAME    0x7F00u      /* file name in use, ended by 0 */
-#define OC_FILES   (RMA_BASE + 0x3800u)  /* 4 records of 32 bytes */
+#define OC_HANDLES 16u
+#define OC_SLOTS   0x5100u
+#define OC_STARTS  0x5200u
+#define OC_FILES   0x5300u      /* records of 32 bytes */
 #define OF_FLAGS   0u           /* 1: may be written, 2: was changed */
 #define OF_DIR     4u           /* sector of its directory */
 #define OF_SPACE   8u           /* sectors allocated */
@@ -175,9 +178,8 @@ static void oc_error_table(uint32_t *rom)
 #define ABORT_IF(cond, err) do { I(A_MOV_IMM(12, err)); TO(cond, "oc_abort"); } while (0)
 #define ABORT(err) ABORT_IF(0xEA000000u, err)
 /* rd = file record of slot r4 */
-#define RECORD(rd) do { I(A_SUB_IMM(rd, 4, 0x1400)); I(A_MOV_LSL(rd, rd, 1)); \
-                        I(A_ADD_IMM(rd, rd, RMA_BASE)); \
-                        I(A_ADD_IMM(rd, rd, OC_FILES - RMA_BASE)); } while (0)
+#define RECORD(rd) do { I(A_SUB_IMM(rd, 4, OC_SLOTS)); I(A_MOV_LSL(rd, rd, 1)); \
+                        I(A_ADD_IMM(rd, rd, OC_FILES)); } while (0)
 #define STATE(rd) do { I(A_MOV_IMM(rd, RMA_BASE)); \
                        I(A_ADD_IMM(rd, rd, OC_STATE - RMA_BASE)); } while (0)
 #define A_AND_REG(rd, rn, rm) (0xE0000000u | (uint32_t)(rn) << 16 | (uint32_t)(rd) << 12 | (uint32_t)(rm))
@@ -274,12 +276,12 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     /* r1 = handle -> r4 = slot, r5 = ADFS slot.  Fails if it is not open. */
     L("oc_slot");
     I(A_SUB_IMM(4, 1, 1));
-    I(A_CMP_IMM(4, 4));
+    I(A_CMP_IMM(4, OC_HANDLES));
     FAIL_IF(IF_HS, E_CHANNEL);
     I(A_MOV_LSL(5, 4, 3));
-    I(A_ADD_IMM(5, 5, 0x1440));
+    I(A_ADD_IMM(5, 5, OC_STARTS));
     I(A_MOV_LSL(4, 4, 4));
-    I(A_ADD_IMM(4, 4, 0x1400));
+    I(A_ADD_IMM(4, 4, OC_SLOTS));
     I(A_LDR(6, 4, 0));
     I(A_CMP_IMM(6, 0));
     FAIL_IF(IF_EQ, E_CHANNEL);
@@ -536,9 +538,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(0, 4, 8));
     I(A_ADD_IMM(7, 8, 18));
     CALL("oc_put_word");
-    I(A_SUB_IMM(5, 4, 0x1400));
+    I(A_SUB_IMM(5, 4, OC_SLOTS));
     I(A_LSR_IMM(5, 5, 1));
-    I(A_ADD_IMM(5, 5, 0x1440));
+    I(A_ADD_IMM(5, 5, OC_STARTS));
     I(A_LDR(0, 5, 0));
     for (uint32_t i = 0; i < 3; i++) {
         I(A_STRB(0, 8, 22 + i));
@@ -594,7 +596,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
      * open, 1 if it is, 2 or more if it may be written.  Keeps the rest. */
     L("oc_is_open");
     PUSH(0x43FEu);
-    I(A_MOV_IMM(4, 0x1400));
+    I(A_MOV_IMM(4, OC_SLOTS));
     I(A_MOV_IMM(3, 0));
     I(A_CMP_IMM(8, 0));
     BEQ("oc_is_open_end");
@@ -618,7 +620,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(COND_NE(A_ORR_IMM(3, 3, 2)));
     L("oc_is_open_next");
     I(A_ADD_IMM(4, 4, 16));
-    I(A_CMP_IMM(4, 0x1440));
+    I(A_CMP_IMM(4, OC_STARTS));
     BNE("oc_is_open_slot");
     L("oc_is_open_end");
     I(A_MOV_REG(0, 3));
@@ -764,7 +766,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     B("oc_ret");
     L("oc_args_ensure_all");
     CALL("oc_frame");
-    I(A_MOV_IMM(4, 0x1400));
+    I(A_MOV_IMM(4, OC_SLOTS));
     L("oc_args_ensure_slot");
     I(A_LDR(6, 4, 0));
     I(A_CMP_IMM(6, 0));
@@ -772,7 +774,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_ensure");
     L("oc_args_ensure_next");
     I(A_ADD_IMM(4, 4, 16));
-    I(A_CMP_IMM(4, 0x1440));
+    I(A_CMP_IMM(4, OC_STARTS));
     BNE("oc_args_ensure_slot");
     B("oc_ret");
     L("oc_args_ensure");
@@ -824,7 +826,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     B("oc_ret");
     L("oc_find_all");
     CALL("oc_frame");
-    I(A_MOV_IMM(4, 0x1400));
+    I(A_MOV_IMM(4, OC_SLOTS));
     L("oc_find_each");
     I(A_LDR(6, 4, 0));
     I(A_CMP_IMM(6, 0));
@@ -832,13 +834,13 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_close");
     L("oc_find_skip");
     I(A_ADD_IMM(4, 4, 16));
-    I(A_CMP_IMM(4, 0x1440));
+    I(A_CMP_IMM(4, OC_STARTS));
     BNE("oc_find_each");
     B("oc_ret");
     /* Closes slot r4, even if writing what is left of it fails.  Uses r6. */
     L("oc_close");
     PUSH(0x4FBFu);
-    I(A_SUB_IMM(6, 4, 0x1400));
+    I(A_SUB_IMM(6, 4, OC_SLOTS));
     I(A_LSR_IMM(6, 6, 4));
     I(A_ADD_IMM(6, 6, 1));
     CALL("in_closed");
@@ -856,9 +858,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_TST_IMM(6, 2));
     BEQ("oc_close_end");
     CALL("oc_flush");
-    I(A_SUB_IMM(5, 4, 0x1400));
+    I(A_SUB_IMM(5, 4, OC_SLOTS));
     I(A_LSR_IMM(5, 5, 1));
-    I(A_ADD_IMM(5, 5, 0x1440));
+    I(A_ADD_IMM(5, 5, OC_STARTS));
     I(A_LDR(8, 5, 0));                          /* sector */
     I(A_LDR(2, 4, 8));
     I(A_ADD_IMM(2, 2, 0xFF));
@@ -930,7 +932,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, 0));
     FAIL_IF(IF_NE, E_OPEN);
     L("oc_find_ready");
-    I(A_MOV_IMM(4, 0x1400));
+    I(A_MOV_IMM(4, OC_SLOTS));
     I(A_MOV_IMM(0, 1));
     L("oc_find_slot");
     I(A_LDR(7, 4, 0));
@@ -938,7 +940,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     BEQ("oc_find_use");
     I(A_ADD_IMM(4, 4, 16));
     I(A_ADD_IMM(0, 0, 1));
-    I(A_CMP_IMM(0, 5));
+    I(A_CMP_IMM(0, OC_HANDLES + 1));
     BNE("oc_find_slot");
     FAIL(E_HANDLES);
     L("oc_find_use");
@@ -952,8 +954,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(2, OC_TEXT));                   /* the disc may be another one */
     I(A_STR(7, 2, OC_TAG));
     I(A_MOV_LSL(7, 0, 3));
-    I(A_ADD_IMM(7, 7, 0x1400));
-    I(A_ADD_IMM(7, 7, 0x38));                   /* 0x1440 + 8 * (handle - 1) */
+    I(A_ADD_IMM(7, 7, OC_STARTS));
+    I(A_SUB_IMM(7, 7, 8));
     I(A_STR(5, 7, 0));
     I(A_STR(6, 7, 4));
     RECORD(7);
@@ -2329,7 +2331,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_STRB(0, 1, 0));
     L("oc_error_go");
     I(A_LDR(0, 3, 0xEC));                       /* the value for r0 */
-    I(A_MOV_IMM(13, SVC_STACK));
+    SVC_SP(c, pc);
     TEQP(USR_ON);
     I(A_MOV_REG(15, 4));
 
@@ -2341,21 +2343,35 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(3, 0x16C0));
     I(A_MOV_IMM(0, 2));                         /* enabled, none */
     I(A_STRB(0, 3, 0));
-    PUSH(0x4000u);
-    CALL("oc_env_clear");
-    POP(0x4000u);
-    I(A_MOV_IMM(0, ROM_BASE_ADDR));
-    I(A_ADD_IMM(0, 0, OC_DEFAULT & 0xFF000u));
-    I(A_ADD_IMM(0, 0, OC_DEFAULT & 0xFFFu));
-    static const uint32_t slot[] = { 6, 9, 10, 11 };
-    for (unsigned i = 0; i < 4; i++)
+    static const uint32_t slot[] = { 6, 7, 9, 10, 11 };
+    PUSH(0x4006u);
+    I(A_MOV_IMM(3, 0x1700));
+    I(A_LDR(1, 3, 0xA0));                       /* its memory limit */
+    MEMORY_LIMIT(2);
+    for (unsigned i = 0; i < 5; i++) {          /* not those above it: md_limit */
+        I(A_LDR(0, 3, 0xA0 + slot[i] * 12));
+        I(A_CMP_R(0, 1));
+        I(COND_CS(A_CMP_R(2, 0)));
+        BHI(i == 0 ? "oc_env_keep0" : i == 1 ? "oc_env_keep1" : i == 2 ? "oc_env_keep2"
+            : i == 3 ? "oc_env_keep3" : "oc_env_keep4");
+        I(A_MOV_IMM(0, 0));
+        I(A_STR(0, 3, 0xA0 + slot[i] * 12 + 4));
+        I(A_STR(0, 3, 0xA0 + slot[i] * 12 + 8));
+        if (slot[i] != 7) {
+            I(A_MOV_IMM(0, ROM_BASE_ADDR));
+            I(A_ADD_IMM(0, 0, OC_DEFAULT & 0xFF000u));
+            I(A_ADD_IMM(0, 0, OC_DEFAULT & 0xFFFu));
+        }
         I(A_STR(0, 3, 0xA0 + slot[i] * 12));
-    RET();
+        L(i == 0 ? "oc_env_keep0" : i == 1 ? "oc_env_keep1" : i == 2 ? "oc_env_keep2"
+          : i == 3 ? "oc_env_keep3" : "oc_env_keep4");
+    }
+    POP(0x8006u);
     /* No program: no handlers.  Uses r0, r3. */
     L("oc_env_clear");
     I(A_MOV_IMM(3, 0x1700));
     I(A_MOV_IMM(0, 0));
-    for (unsigned i = 0; i < 4; i++)
+    for (unsigned i = 0; i < 5; i++)
         for (uint32_t f = 0; f < 3; f++)
             I(A_STR(0, 3, 0xA0 + slot[i] * 12 + f * 4));
     RET();
@@ -2376,7 +2392,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(12, 3, 0x28));
     I(A_MOV_IMM(5, ROM_BASE_ADDR));
     I(A_STR(5, 3, 0x24));
-    I(A_MOV_IMM(13, SVC_STACK));
+    SVC_SP(c, pc);
     TEQP(USR_ON);
     I(A_MOV_REG(15, 4));
 

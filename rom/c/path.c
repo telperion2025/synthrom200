@@ -130,3 +130,25 @@ const oserror *k_path(swi_frame *f)
     if ((u32)e <= 1) WORD(0x1A08) = f->r11;
     return e;
 }
+
+/* OS_FSControl 25: rename r1 to r2, as the command does. */
+const oserror *k_fscontrol(swi_frame *f)
+{
+    static const oserror bad = { 0xCC, "Bad file name" };
+    char line[256] = "Rename ", *to = line + 7;
+    const char *from;
+    u32 r[11], count = WORD(0x1A08);
+    const oserror *e;
+    int i;
+    for (i = 0; i < 2; i++) {
+        for (from = (const char *)(i ? f->r2 : f->r1); (u8)*from > ' '; ) {
+            if (to > line + 250) return &bad;
+            *to++ = *from++;
+        }
+        *to++ = i ? 0 : ' ';
+    }
+    r[0] = (u32)line;
+    e = swi(OS_CLI, r);
+    if (!e) WORD(0x1A08) = count;
+    return e;
+}

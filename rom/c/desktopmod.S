@@ -121,6 +121,7 @@ manager_entry:
 @ Calls a function that never returns, on an empty stack.
         .global fresh_stack
 fresh_stack:
-        mov     sp, #0x6000
+        ldr     sp, =0x01C02000         @ SVC_STACK in mksynthrom.c
         mov     lr, #0
         mov     pc, r0
+        .ltorg

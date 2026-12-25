@@ -30,6 +30,8 @@ jobs:
           sh rom/c/build.sh /tmp/image.inc
           cmp /tmp/image.inc rom/c/image.inc
           python3 rom/c/art.py | cmp - rom/c/wimpart.c
+          mkdir /tmp/clib && sh scripts/camp/clib/build.sh /tmp/clib
+          diff -r /tmp/clib scripts/camp/clib/bin
       - name: Generator sanitizer smoke test
         env:
           ASAN_OPTIONS: detect_leaks=0

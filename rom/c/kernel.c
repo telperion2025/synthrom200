@@ -77,7 +77,8 @@ static void read_pages(void)
     if (k.pages > PAGES) k.pages = PAGES;
     for (i = 0; i < k.pages; i++) {
         u32 p = i << k.page_shift, l;
-        if (p < 0x8000) l = NOWHERE << 12;
+        if (p < 0x8000)                         /* the last one is the SVC stack */
+            l = p == 0x8000 - (1u << k.page_shift) ? 0x1C00000 : NOWHERE << 12;
         else if (p < 0x40000 - low) l = p - 0x8000;
         else if (p < 0x40000) l = p - 0x40000 + 0x1840000 + heap;
         else if (p < 0x68000) l = p - 0x40000 + 0x1FD8000;
@@ -454,4 +455,20 @@ void k_start(void)
     k.x = (k.right + 1) / 2;
     k.y = (k.top + 1) / 2;
     stay_inside();
+}
+
+/* A processor exception, kind 1 to 4, at an address: the error for the handler
+ * of a program. */
+void k_fault(u32 kind, u32 at, oserror *e)
+{
+    static const char *const text[] = { "Undefined instruction", "Abort on instruction fetch",
+                                        "Abort on data transfer", "Address exception" };
+    const char *s = text[kind - 1];
+    char *to = e->text;
+    int i;
+    e->number = 0x80000000 + kind - 1;
+    while (*s) *to++ = *s++;
+    for (s = " at &"; *s; ) *to++ = *s++;
+    for (i = 28; i >= 0; i -= 4) *to++ = "0123456789ABCDEF"[at >> i & 15];
+    *to = 0;
 }

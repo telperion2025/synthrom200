@@ -17,7 +17,7 @@ static const char *const kernel_calls[] = {
     "kc_mouse_move", "kc_mouse_button", "kc_mouse", "kc_word21",
     "kc_byte106", "kc_vdu23", "kc_cursors", "kc_flush_mouse",
     "kc_read_map", "kc_set_map", "kc_program_end",
-    "kc_ecf_origin", "kc_path" };
+    "kc_ecf_origin", "kc_path", "kc_fpe", "kc_fault", "kc_fscontrol" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -32,7 +32,7 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     static const char *const swis[][2] = {
         { "ks_mouse", "kc_mouse" }, { "ks_cursors", "kc_cursors" },
         { "ks_read_map", "kc_read_map" }, { "ks_set_map", "kc_set_map" },
-        { "ks_ecf", "kc_ecf_origin" } };
+        { "ks_ecf", "kc_ecf_origin" }, { "ks_fscontrol", "kc_fscontrol" } };
     for (unsigned i = 0; i < sizeof swis / sizeof swis[0]; i++) {
         L(swis[i][0]);
         I(A_MOV_REG(0, 13));

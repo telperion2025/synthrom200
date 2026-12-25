@@ -70,8 +70,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `OS_Find`, and `Lib:Name` stands for `Name` along `Lib$Path`
   (`rom/c/path.c`). ADFS files can be opened for
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
-  3 extend a file, moving it when the space after it is used. Up to four
-  files can be open. Only old-map discs (ADFS L and D) can be written.
+  3 extend a file, moving it when the space after it is used. Up to
+  16 files can be open. `OS_FSControl` 25 renames. Only old-map discs (ADFS L and D) can be written.
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
@@ -89,7 +89,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   files with load/execution addresses from ADFS and run them in USR mode.
   A program can install error, escape and exit handlers with `OS_Control`
   or `OS_ChangeEnvironment`; they are forgotten when it ends. Processor
-  exceptions still end the program without calling its error handler.
+  exceptions go to the error handler of the program, if it has one. A program
+  that has moved itself up in memory can run another one below and go on.
 - **Interrupts** (`rom/irq.h`): programs and the prompt run with interrupts
   on; SWIs run with them off, except while `OS_ReadC` waits for a key. The
   100 Hz timer, vertical sync and the keyboard interrupt. The clock ticks and
@@ -197,8 +198,31 @@ repository:
   BASIC work. Director checks itself with `OS_CRC` before it starts. Removing
   CommandBASIC stops the prompt: it writes past the end of the memory that it
   claimed, over the list of blocks of the module area.
-- Programs that need the Shared C Library do not run: the only copies tried
-  are compressed in a way that needs RISC OS 3.10.
+- **Sockets** from Director 0.32, made with Acorn's C compiler for the Shared
+  C Library: it connects, asks the network module, which is missing, and ends
+  normally. Other C programs tried are compressed in a way that needs
+  RISC OS 3.10.
+
+## The Shared C Library
+
+The module `SharedCLibrary` is in the ROM, for programs and modules written in
+C or with the C library stubs (`rom/c/clib*`, written from the published
+descriptions of the calls, the stubs and the C standard):
+
+- **Connecting:** SWIs &80680 to &80682, with all 48 entries of the language
+  kernel and all 183 of the C library. Functions of later libraries give an
+  error. The version number returned is 6, because newer programs compare it.
+- **Language kernel:** stack extension, division, errors, Escape, calls to
+  the system, running other programs, starting and entering modules.
+- **C library:** the whole of ANSI C: files, formatted text, memory, sorting,
+  signals, time and mathematics; `< > >> 2>` on the command line. The only
+  locale is "C".
+- **Floating point:** the module `FPEmulator` works out the instructions of
+  the FPA for the ARM2, also with packed decimal numbers. Results in extended
+  precision may differ in the last bit.
+
+Not checked against an original library. Tested with the programs in
+`scripts/camp/clib/`: 270 checks, and a module.
 
 ## BASIC
 

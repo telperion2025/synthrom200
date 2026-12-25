@@ -165,7 +165,7 @@ wrch_entry:
         .set    T_USR, 4
         .set    T_ROOM, 12
         .set    T_STACK, 16
-        .set    SVC_STACK, 0x6000
+        .set    SVC_STACK, 0x01C02000
 
 @ void task_switch(task *from, task *to): keeps the stack of this mode in
 @ from->stack (from->room bytes; the caller has made sure that it fits) and
@@ -183,7 +183,7 @@ task_resume:
         ldr     r2, [r0, #T_SP]
         mov     sp, r2
         ldr     r1, [r0, #T_STACK]
-        mov     r3, #SVC_STACK
+        ldr     r3, =SVC_STACK
 1:      cmp     r2, r3
         ldrlo   r12, [r1], #4
         strlo   r12, [r2], #4
@@ -202,7 +202,7 @@ save:                                   @ r0 = task
         mov     r0, r0
         ldr     r1, [r0, #T_STACK]
         mov     r2, sp
-        mov     r3, #SVC_STACK
+        ldr     r3, =SVC_STACK
 1:      cmp     r2, r3
         ldrlo   r12, [r2], #4
         strlo   r12, [r1], #4
@@ -214,11 +214,11 @@ task_start:
         stmfd   sp!, {r4-r11, lr}
         mov     r4, r1
         bl      save
-        mov     sp, #SVC_STACK
+        ldr     sp, =SVC_STACK
         mov     lr, #0
         mov     pc, r4
 stack_used:
-        rsb     r0, sp, #SVC_STACK
-        add     r0, r0, #64
+        ldr     r0, =SVC_STACK + 64
+        sub     r0, r0, sp
         mov     pc, lr
         .ltorg
