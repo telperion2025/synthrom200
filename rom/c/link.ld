@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: Apache-2.0
  * link.ld - the C code in the ROM from CODE on: a list of its modules, 0 at
- * the end, and then the code.  Only BASIC may have variables with fixed
- * addresses: they are in its application space.
+ * the end, the functions of the kernel, and then the code.  Variables with
+ * fixed addresses are those of BASIC, in its application space, and those of
+ * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
 CODE = 0x03825000;
 ENTRY(basic_module)
@@ -11,6 +12,8 @@ SECTIONS
     .image : {
         KEEP(*(.modules))
         LONG(0)
+        . = 0x40;
+        KEEP(*(.kernel))
         *(.text .text.*)
         *(.rodata .rodata.*)
         . = ALIGN(4);
@@ -26,5 +29,8 @@ SECTIONS
         __bss_end = .;
     }
     ASSERT(. <= 0x8F00, "BASIC has too many variables")
+    . = 0x01806300;
+    .kbss (NOLOAD) : { *(.kernel_bss) }
+    ASSERT(. <= 0x01807300, "the kernel has too many variables")
     /DISCARD/ : { *(.comment) *(.ARM.*) *(.note*) }
 }

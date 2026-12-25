@@ -51,6 +51,8 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BEQ("cs_word_set");
     I(A_CMP_IMM(0, 11));
     BEQ("cs_word_read");
+    I(A_CMP_IMM(0, 21));
+    BEQ("cs_word_mouse");
     I(A_CMP_IMM(0, 10));
     BNE("cs_word_old");
     I(A_LDRB(0, 1, 0));
@@ -85,7 +87,8 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(10, 0x780));
     static const struct { uint8_t code; const char *to; } codes[] = {
         { 0, "by_version" }, { 15, "by_flush_all" }, { 21, "by_flush" }, { 19, "by_sync" },
-        { 20, "by_font" }, { 25, "by_font" }, { 112, "by_bank" }, { 113, "by_shown" },
+        { 20, "by_font" }, { 25, "by_font" }, { 106, "by_pointer" },
+        { 112, "by_bank" }, { 113, "by_shown" },
         { 117, "by_status" }, { 121, "by_scan" }, { 122, "by_scan_most" },
         { 127, "by_eof" }, { 134, "by_cursor" }, { 165, "by_cursor" }, { 135, "by_read" },
         { 138, "by_insert" }, { 145, "by_remove" }, { 152, "by_next" }, { 160, "by_vdu" },
@@ -142,11 +145,17 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     FAIL(E_VERSION);
 
     /* 15: empty all buffers, or those for input if r1 is 1; 21: buffer r1.
-     * The keyboard's is the only one there is. */
+     * There are those of the keyboard and, 9, the mouse. */
     L("by_flush");
+    I(A_CMP_IMM(1, 9));
+    BEQ("by_flush_mouse");
     I(A_CMP_IMM(1, 0));
     BNE("oc_ret");
+    L("by_flush_mouse");
+    CALL("kc_flush_mouse");
+    B("oc_ret");
     L("by_flush_all");
+    CALL("kc_flush_mouse");
     OW(4, 0);
     I(A_MOV_IMM(5, 0));
     I(A_STR(5, 4, OW_KEYLEN));
@@ -186,6 +195,7 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* 112, 113: the bank of the screen that is written to, or is shown.  They
      * count from 1; 0 is the one the mode starts with. */
     L("by_bank");
+    HIDE_CURSOR(12);
     L("by_shown");
     I(A_SUB_IMM(4, 0, 112));                    /* 0 or 1 */
     I(A_ADD_REG(4, 4, 11));
@@ -250,6 +260,7 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* 135: the character at the cursor, or 0; and the mode */
     L("by_read");
+    HIDE_CURSOR(12);
     I(A_MOV_IMM(8, 0));                         /* its 8 rows: r6, r7 */
     L("by_read_row");
     I(A_MOV_IMM(9, 0));

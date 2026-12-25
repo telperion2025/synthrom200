@@ -124,6 +124,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_ADD_IMM(12, 12, SP_R(4)));
     I(A_STMIA(12, 0x00F0u));
     VD(11);
+    HIDE_CURSOR(10);
     I(A_MOV_IMM(10, 0x780));
     I(A_MOV_REG(9, 1));
     I(A_MOV_REG(8, 2));

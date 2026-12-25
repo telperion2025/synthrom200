@@ -77,6 +77,8 @@ def screen_text(png):
         for cx in range(w // 8):
             cell = tuple(''.join('#' if px[cx * 8 + 1 + k, (cy * 8 + r) * 2] > 128 else '.'
                                  for k in range(5)) for r in range(8))
+            if all(px[cx * 8 + k, (cy * 8 + 7) * 2] > 128 for k in range(8)):
+                cell = cell[:7] + ('.....',)    # the text cursor
             line += FONTMAP.get(cell, '\x7f')
         rows.append(line.rstrip())
     while rows and not rows[-1]:

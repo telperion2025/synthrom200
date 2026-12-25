@@ -1304,7 +1304,7 @@ static void check_layout(void)
         { "mount RAM",       0x1600u, 0x80u },
         { "key state",       0x1680u, 0x40u },
         { "escape state",    0x16C0u, 0x04u },
-        { "KART state",      0x16E0u, 0x02u },
+        { "KART state",      0x16E0u, 0x03u },
         { "input probe",     0x1700u, 0x40u },
         { "error block",     0x1A00u, 0x40u },
         { "mouse state",     0x1A80u, 0x20u },
@@ -1350,6 +1350,7 @@ static void check_layout(void)
         { "interrupts",      IQ_BASE, IQ_SIZE },
         { "other calls",     CS_BASE, CS_SIZE },
         { "VDU",             VD_BASE, VD_SIZE },
+        { "C kernel",        K_BASE, K_SIZE },
         { "sprites",         SP_BASE, SP_SIZE },
         { "application",     APP_BASE, R2_SCREEN_OFF - 0x8000u - APP_BASE },
         
@@ -6314,11 +6315,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(15, 14); pc += 4;
     /* key_scan: poll the KART and run the Archimedes keyboard protocol.
      *   keyboard HRST (&FF) -> reply RAK1 (&FE); RAK1 -> RAK2 (&FD);
-     *   RAK2 -> SACK (&31, enable key scanning);
+     *   RAK2 -> SMAK (&33, enable the keys and the mouse);
      *   key data: first byte (&C0|row down, &D0|row up) -> BACK (&3F);
      *   second byte (&C0/&D0|column) -> key_feed(row << 4 | column,
-     *   bit 7 set on release), then SACK.
-     * State (0x16E0): +0 phase (0 = expect first byte), +1 saved row byte.
+     *   bit 7 set on release), then SMAK;
+     *   mouse data: two bytes below &80, how far it has moved to the right
+     *   and up, in 7 bits each -> BACK, then SMAK.  Its buttons are the keys
+     *   &70 to &72.
+     * State (0x16E0): +0 phase (0 = expect first byte, 1 = second byte of a
+     * key, 2 = of the mouse), +1 first byte.
      * Preserves r1-r3 and r12; r0 is scratch. */
     uint32_t key_scan_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x500Eu); pc += 4;           /* r1-r3, r12, lr */
@@ -6339,19 +6344,35 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = COND_EQ(A_MOV_IMM(1, 0xFD)); pc += 4;    /* RAK1 -> RAK2 */
     ra_branch(&ra, "ks_send_2", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0xFD); pc += 4;
-    *c++ = COND_EQ(A_MOV_IMM(1, 0x31)); pc += 4;    /* RAK2 -> SACK */
+    *c++ = COND_EQ(A_MOV_IMM(1, 0x33)); pc += 4;    /* RAK2 -> SMAK */
     ra_branch(&ra, "ks_send_3", 0x0A000000u, rom, &c, &pc);
     *c++ = A_AND_IMM(1, 0, 0xE0); pc += 4;
     *c++ = A_CMP_IMM(1, 0xC0); pc += 4;             /* key data &C0-&DF? */
-    ra_branch(&ra, "ks_ignore", 0x1A000000u, rom, &c, &pc);
+    ra_branch(&ra, "ks_not_key", 0x1A000000u, rom, &c, &pc);
     *c++ = A_LDRB(2, 3, 0); pc += 4;
-    *c++ = A_CMP_IMM(2, 0); pc += 4;
-    ra_branch(&ra, "ks_second_br", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(2, 1); pc += 4;
+    ra_branch(&ra, "ks_second_br", 0x0A000000u, rom, &c, &pc);
     *c++ = A_STRB(0, 3, 1); pc += 4;                /* save row byte */
     *c++ = A_MOV_IMM(2, 1); pc += 4;
     *c++ = A_STRB(2, 3, 0); pc += 4;                /* phase = 1 */
     *c++ = A_MOV_IMM(1, 0x3F); pc += 4;             /* BACK */
     ra_branch(&ra, "ks_send_4", 0xEA000000u, rom, &c, &pc);
+    ra_label(&ra, "ks_moved", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_CMP_IMM(0, 0x80); pc += 4;
+    ra_branch(&ra, "ks_ignore", 0x2A000000u, rom, &c, &pc);
+    *c++ = A_LDRB(2, 3, 0); pc += 4;
+    *c++ = A_CMP_IMM(2, 2); pc += 4;
+    *c++ = COND_NE(A_MOV_IMM(2, 2)); pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(2, 0)); pc += 4;
+    *c++ = A_STRB(2, 3, 0); pc += 4;
+    *c++ = COND_NE(A_STRB(0, 3, 1)); pc += 4;
+    *c++ = COND_NE(A_MOV_IMM(1, 0x3F)); pc += 4;    /* BACK */
+    ra_branch(&ra, "ks_send_5", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_REG(1, 0); pc += 4;
+    *c++ = A_LDRB(0, 3, 1); pc += 4;
+    oc_to(&ra, 0xEB000000u, "ks_mouse_move", rom, &c, &pc);
+    *c++ = A_MOV_IMM(1, 0x33); pc += 4;             /* SMAK */
+    ra_branch(&ra, "ks_send_6", 0xEA000000u, rom, &c, &pc);
     ra_label(&ra, "ks_second", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_MOV_IMM(2, 0); pc += 4;
     *c++ = A_STRB(2, 3, 0); pc += 4;                /* phase = 0 */
@@ -6371,9 +6392,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_AND_IMM(2, 2, 0x7F); pc += 4;
     oc_to(&ra, 0xEB000000u, "iq_event", rom, &c, &pc);
     *c++ = A_LDMIA(13, 0x0004u); pc += 4;
+    *c++ = A_AND_IMM(0, 2, 0x7F); pc += 4;
+    *c++ = A_SUB_IMM(0, 0, 0x70); pc += 4;
+    *c++ = A_CMP_IMM(0, 3); pc += 4;
+    *c++ = A_MOV_REG(0, 2); pc += 4;
+    oc_to(&ra, 0x3B000000u, "ks_mouse_button", rom, &c, &pc);
     *c++ = A_MOV_REG(0, 2); pc += 4;
     *c++ = A_BL(pc, key_feed_pc); pc += 4;
-    *c++ = A_MOV_IMM(1, 0x31); pc += 4;             /* SACK */
+    *c++ = A_MOV_IMM(1, 0x33); pc += 4;             /* SMAK */
     ra_label(&ra, "ks_send", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_STRB(1, 12, 4); pc += 4;               /* KART transmit */
     ra_branch(&ra, "ks_loop_br", 0xEA000000u, rom, &c, &pc);
@@ -6385,6 +6411,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_sym(&ra, "ks_send_2", "ks_send");
     ra_patch_sym(&ra, "ks_send_3", "ks_send");
     ra_patch_sym(&ra, "ks_send_4", "ks_send");
+    ra_patch_sym(&ra, "ks_send_5", "ks_send");
+    ra_patch_sym(&ra, "ks_send_6", "ks_send");
+    ra_patch_sym(&ra, "ks_not_key", "ks_moved");
     ra_patch_sym(&ra, "ks_ignore", "ks_loop");
     ra_patch_sym(&ra, "ks_second_br", "ks_second");
     ra_patch_sym(&ra, "ks_loop_br", "ks_loop");
@@ -9825,6 +9854,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_oscommands(&ra, rom, &c, &pc);
     emit_start(&ra, rom, &c, &pc);
     emit_modules(&ra, rom, &c, &pc);
+    emit_kernel(&ra, rom, &c, &pc);
     emit_gstrans(&ra, rom, &c, &pc);
     emit_clock(&ra, rom, &c, &pc);
     emit_calls(&ra, rom, &c, &pc);
