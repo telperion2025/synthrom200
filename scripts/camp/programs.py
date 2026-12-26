@@ -456,30 +456,43 @@ def pictures(cfg, disc):
         s.close()
     return res
 
+def notes(samples, rate=48000):
+    """The loud notes in a recording: (Hz, tenths of a second).  What is less
+    loud is Arculator's noise of the disc drive."""
+    n = rate // 10
+    loud = max(map(abs, samples), default=0) * 0.85
+    res = []
+    for i in range(0, len(samples) - n, n):
+        part = samples[i:i + n]
+        hz = 0
+        if loud and max(map(abs, part)) > loud:
+            hz = 10 * sum(a < 0 <= b for a, b in zip(part, part[1:]))
+        if hz and res and abs(res[-1][0] - hz) <= 20:
+            res[-1][1] += 1
+        elif hz or not res or res[-1][0]:
+            res.append([hz, 1])
+    return [(hz, t) for hz, t in res if hz]
+
 def heard(cfg, disc):
-    """Records what Arculator plays, as 16 bit stereo, and looks at its pitch."""
+    """Records what Arculator plays, as 16 bit stereo: two notes of 3 s."""
     raw = f'{camp.OUT}/sound.raw'
     s = camp.Session(cfg, disc=disc, tag='sound', extra_env=dict(
         SDL_AUDIODRIVER='disk', SDL_DISKAUDIOFILE=raw))
     try:
         s.boot(wait=18)
-        type_line(s, 'Sound 1 -15 53 100')
-        time.sleep(6)
+        for pitch in 53, 101:
+            type_line(s, f'Sound 1 -15 {pitch} 60')
+            time.sleep(6)
     finally:
         s.close()
     if not os.path.exists(raw):
         return False, 'nothing recorded'
     data = open(raw, 'rb').read()
-    a = array.array('h', data[:len(data) // 4 * 4])
-    left = a[::2]
-    loud = max(map(abs, left), default=0)
-    on = [i for i, v in enumerate(left) if abs(v) > loud / 4]
-    if not loud:
-        return False, f'{len(left)} samples of silence'
-    part = left[on[0]:on[-1]]
-    ups = [i for i in range(1, len(part)) if part[i - 1] < 0 <= part[i]]
-    return True, dict(samples=len(left), loud=loud, length=len(part), waves=len(ups),
-                      samples_per_wave=round((ups[-1] - ups[0]) / max(1, len(ups) - 1), 2) if ups else 0)
+    os.remove(raw)                              # it is large
+    got = notes(array.array('h', data[:len(data) // 4 * 4])[::2])
+    ok = len(got) == 2 and all(abs(hz - want) <= 20 and 26 <= t <= 33
+                               for (hz, t), want in zip(got, (262, 523)))
+    return ok, got
 
 def main():
     mkadfs.build(DISC, progs.build())
@@ -493,7 +506,9 @@ def main():
     mkadfs.build(BDISC, basic_disc())
     res += session('a3000_1m', BDISC, 'basic', BASIC_CHECKS)
 
-    print('INFO  heard:', heard('a3000_1m', BDISC), flush=True)
+    ok, got = heard('a3000_1m', BDISC)
+    res.append(dict(cmd='two notes heard from Arculator', ok=ok, out=got))
+    print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {got}', flush=True)
 
     mkadfs.build(CDISC, c_disc())
     res += session('a3000_1m', CDISC, 'clib', C_CHECKS)
