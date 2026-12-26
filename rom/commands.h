@@ -115,7 +115,9 @@
     X(setmacro, "SetMacro", "<name> <text>") \
     X(show,     "Show",     "[<name>]") \
     X(time,     "Time",     "") \
-    X(unset,    "Unset",    "<name>")
+    X(unset,    "Unset",    "<name>") \
+    X(ram,      "RAM",      "") \
+    X(adfs,     "ADFS",     "")
 #define CM_FIRST_OS cm_n_echo   /* the first that needs no filing system */
 
 #define X(id, name, args) cm_n_##id,
@@ -692,10 +694,17 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* ---- directories ---- */
 
-    /* r5 = sector of a directory: prints "ADFS::disc.$.path". */
+    /* r5 = sector of a directory: prints "ADFS::disc.$.path", or RAM. */
     L("cm_dirpath");
     PUSH(0x4FF0u);
+    I(A_LSR_IMM(0, 5, 29));
+    I(A_CMP_IMM(0, 7));
+    BEQ("cm_dirpath_ram");
     PRINT("ADFS::");
+    B("cm_dirpath_disc");
+    L("cm_dirpath_ram");
+    PRINT("RAM::");
+    L("cm_dirpath_disc");
     PUSH(0x0020u);
     CALL("cm_discname");
     POP(0x0020u);
@@ -2080,6 +2089,17 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, 1));
     STOP_IF(IF_EQ, E_NODISC);
     B("cm_mount_set");
+    /* *RAM and *ADFS: the filing system of names without one */
+    L("cm_adfs");
+    I(A_MOV_IMM(0, 0));
+    CALL("kc_filing_system");
+    B("cm_exit");
+    L("cm_ram");
+    I(A_MOV_IMM(0, 1));
+    CALL("kc_filing_system");
+    I(A_CMP_IMM(0, 0));
+    STOP_IF(IF_EQ, E_NORAM);
+    B("cm_exit");
     L("cm_mount");
     CALL("cm_on_drive");
     I(A_MOV_REG(0, 5));

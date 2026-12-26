@@ -21,10 +21,10 @@ HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
 # <Stop>: do not press Return.
 KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Hold-h|Stop)>')
-def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None):
+def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None, of=None):
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
-    return [f'Dir. {d}{path}  Option {option}', f'CSD  {d}{csd}',
+    return [f'Dir. {of or d}{path}  Option {option}', f'CSD  {d}{csd}',
             f'Lib. ADFS::{lib or disc}.$', f'URD  ADFS::{urd or disc}.$']
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
@@ -41,9 +41,13 @@ CHECKS = [
     ('SwiTest one two', ['==', '== SWI tests passed SwiTest one two']),
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
-    ('status', ['Delay      32', 'Drive      0', re.compile(r'FontSize   \d+K'), 'Language   0', 'NoBoot', 'NoCaps', 'Repeat     8']),
+    ('status', ['Delay      32', 'Drive      0', re.compile(r'FontSize   \d+K'), 'Language   0', 'NoBoot', 'NoCaps',
+                'RamFsSize  0K', 'Repeat     8']),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
     (['configure fontsize 62k', 'status fontsize'], ['* status fontsize', 'FontSize   64K']),
+    (['configure ramfssize 9k', 'status ramfssize', 'configure ramfssize 0'],
+     ['* status ramfssize', re.compile('RamFsSize  (16|32)K'), '* configure ramfssize 0'], 'configure ramfssize 9k'),
+    ('ram', ['There is no RAM disc']),
     ('configure drive 8', ['The number is too large']),
     ('configure nothing', ['Unknown configuration option']),
     ('Returns', ['returning']),
@@ -323,6 +327,8 @@ BASIC_CHECKS = [
      ['Type:', 'typed while a disc is read', 'Repeats passed']),
     (['BASIC -quit BFont', 'show BFont$Result'], ['BFont$Result : Fonts passed 71'],
      'show BFont$Result'),
+    (['BASIC -quit BRam', 'show BRam$Result'], ['BRam$Result : RAM disc passed 36'],
+     'show BRam$Result'),
     ('fontcat', ['Pixel.Medium', 'Plain.Medium', 'Plain.Slanted']),
     ('fontcat Nowhere', ['No fonts found']),
     ('fontlist', ['No. Name                                    Used by  Dots/inch  Size'] + [
@@ -495,10 +501,11 @@ def starts(cfg, disc):
             png, rows, _ = s.settle()
             rows = [r for r in rows or [] if r.strip()]
             got = 'desktop' if in_desktop(png) else rows[1:-1] if rows and rows[-1] == '*' else None
-            if got == want or time.time() > end:
+            ok = got == want or (isinstance(got, list) and isinstance(want, list) and same(got, want))
+            if ok or time.time() > end:
                 break
-        res.append(dict(cmd=what, ok=got == want, out=got if got is not None else rows))
-        print(f'{"PASS" if got == want else "FAIL"}  {what}: {res[-1]["out"]}', flush=True)
+        res.append(dict(cmd=what, ok=ok, out=got if got is not None else rows))
+        print(f'{"PASS" if ok else "FAIL"}  {what}: {res[-1]["out"]}', flush=True)
     def reset(key, also=None):
         for k in filter(None, (key, also)):
             s._x('keydown', k); time.sleep(0.1)
@@ -531,9 +538,22 @@ def starts(cfg, disc):
             HEARD += ['* ' + line, out]
         check('a module and a variable after a soft reset', HEARD)
         reset('Control_L')
+        command('configure ramfssize 64k')
         command('params'); command('BASIC -quit Kind')
-        check('no module after a hard reset', BOOT + [
+        check('no module after a hard reset', BOOT + ['* configure ramfssize 64k',
             '* params', 'Unknown command', '* BASIC -quit Kind', 'Reset 2'])
+        # The RAM disc is there from the next hard reset on, a new one each time.
+        reset('Control_L')
+        command('copy TestMod ram::0.Kept ~c')
+        copied = ['* copy TestMod ram::0.Kept ~c', re.compile(r'1 file copied, total \d+ bytes')]
+        check('a file copied to the RAM disc', BOOT + copied)
+        reset('Shift_L')
+        ram, disc = where('$', of='RAM::RamDisc0.'), ['* cat ram:']
+        command('cat ram:')
+        check('it is there after a soft reset', disc + ram + ['Kept       WR/'])
+        reset('Control_L'); command('cat ram:')
+        check('and not after a hard reset', BOOT + disc + ram)
+        command('configure ramfssize 0')
         command('configure noboot')
         reset('Shift_L')
         check('the boot file after *Configure NoBoot with Shift', BOOT)

@@ -12,12 +12,13 @@
 #define CSD     WORD(0x1F90)                    /* the current directory */
 #define HELD    BYTE(0x16E2)                    /* key that repeats: ../irq.h */
 #define RESET   BYTE(0x018007E7)                 /* 0: it was a soft one */
+#define KIND    WORD(0x01807F1C)                 /* the same, before that is set */
 #define KEYS    BYTE(0x168C)                    /* bit 1: Caps Lock is on */
 
 enum { SIZE = 240, YEAR = 128 };                /* bytes; two for the year */
 enum { NUMBER = 0xFF };                         /* the option takes one */
 
-static const struct option { char name[9]; u8 at, shift, bits, value; } options[] = {
+static const struct option { char name[10]; u8 at, shift, bits, value; } options[] = {
     { "Boot", 16, 4, 1, 1 },
     { "Caps", 11, 3, 3, 4 },
     { "Delay", 12, 0, 8, NUMBER },
@@ -26,8 +27,9 @@ static const struct option { char name[9]; u8 at, shift, bits, value; } options[
     { "Language", 185, 0, 8, NUMBER },
     { "NoBoot", 16, 4, 1, 0 },
     { "NoCaps", 11, 3, 3, 2 },
+    { "RamFsSize", 144, 0, 8, NUMBER },         /* the RAM disc, in pages */
     { "Repeat", 13, 0, 8, NUMBER } };
-enum { BOOT, CAPS, DELAY, DRIVE, FONTSIZE, LANGUAGE, NOBOOT, NOCAPS, REPEAT, OPTIONS };
+enum { BOOT, CAPS, DELAY, DRIVE, FONTSIZE, LANGUAGE, NOBOOT, NOCAPS, RAMSIZE, REPEAT, OPTIONS };
 
 enum { BOOT_FILE, START, PROMPT };              /* what k_boot does next */
 static u8 step __attribute__((section(".kernel_bss")));
@@ -65,6 +67,7 @@ u32 k_config(u32 there)
         r[2] = 0;
         swi(OS_Byte, r);
     }
+    ram_disc_reset(!KIND, value(RAMSIZE));
     KEYS = (KEYS & ~2) | (value(CAPS) == 2 || !value(CAPS) ? 0 : 2);
     step = BOOT_FILE;
     return there && blank;
@@ -94,15 +97,20 @@ static const char *spaces(const char *s)
     return s;
 }
 static void text(const char *s) { os(OS_Write0, (u32)s, 0, 0, 0); }
+/* What a number stands for, in K; 0 = for itself. */
+static u32 unit(u32 n)
+{
+    return n == FONTSIZE ? 4 : n == RAMSIZE ? (1u << k_page_shift()) >> 10 : 0;
+}
 static void show(u32 n)
 {
     static const char gap[] = "           ";
     char digits[6];
-    u32 v = value(n) * (n == FONTSIZE ? 4 : 1), i = 4;
+    u32 v = value(n) * (unit(n) ? unit(n) : 1), i = 4;
     text(options[n].name);
     if (options[n].value == NUMBER) {
         text(gap + str_len(options[n].name));
-        digits[4] = n == FONTSIZE ? 'K' : 0;
+        digits[4] = unit(n) ? 'K' : 0;
         digits[5] = 0;
         do digits[--i] = '0' + v % 10; while (v /= 10);
         text(digits + i);
@@ -133,7 +141,7 @@ const oserror *k_configure(const char *s, u32 status)
                 if (is_set(n)) show(n);
             } else {
                 text(options[n].name);
-                text(options[n].value != NUMBER ? "\n\r" : n == FONTSIZE ? " <size>K\n\r" : " <number>\n\r");
+                text(options[n].value != NUMBER ? "\n\r" : unit(n) ? " <size>K\n\r" : " <number>\n\r");
             }
         }
         return 0;
@@ -156,7 +164,10 @@ const oserror *k_configure(const char *s, u32 status)
         if ((u8)*s < ' ' || swi(OS_ReadUnsigned, r) || r[1] == (u32)s) return &number;
         v = r[2];
         s = (const char *)r[1];
-        if (n == FONTSIZE) { v = (v + 3) >> 2; s += letter(*s) == 'K'; }
+        if (n == FONTSIZE || (n == RAMSIZE && letter(*s) == 'K')) {
+            v = (v + unit(n) - 1) / unit(n);
+            s += letter(*s) == 'K';
+        }
         if (v >> o->bits) return &large;
         s = spaces(s);
     }

@@ -14,7 +14,6 @@ wimp_state *W __attribute__((section(".kernel_bss")));
 static oserror error_block __attribute__((section(".kernel_bss")));
 const u32 task_sp = __builtin_offsetof(task, sp);
 
-#define ENV       ((u32 *)0x17A0)
 #define RUNNING   WORD(0x1A1C)
 #define OBEYING   WORD(0x01807528)
 #define RAISED    ((const oserror *)0x1A00)     /* number, address of text */

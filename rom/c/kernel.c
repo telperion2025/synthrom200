@@ -94,8 +94,10 @@ static void read_pages(void)
 void k_put_page(u32 page, u32 address)
 {
     if (address == ~0u) set_page(page, NOWHERE << 12, 3);
-    else set_page(page, address, 0);
+    else set_page(page, address, address >> 23 == 2 ? 2 : 0);   /* the RAM disc */
 }
+u32 k_page_shift(void) { return k.page_shift; }
+u32 k_pages(void) { return k.pages; }
 /* Of an address where a page starts, or in the first 32K of RAM. */
 u32 k_physical(u32 address)
 {

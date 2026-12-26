@@ -14,6 +14,8 @@ char *add(char *to, const char *s);             /* gives its end */
 char *add_number(char *to, u32 n);
 int   same(const char *a, const char *b);       /* ignores case */
 
+void  complain(err e);                          /* shows it, if there is one */
+
 /* Menus are built in a buffer: */
 typedef struct { u32 *data; int n; char *text, *end; } maker;
 void menu_start(maker *m, u32 *space, u32 words, const char *title);

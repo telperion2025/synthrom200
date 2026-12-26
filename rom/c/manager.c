@@ -44,6 +44,11 @@ int same(const char *a, const char *b)
         if (!c) return 1;
     }
 }
+void complain(err e)
+{
+    u32 r[11] = { (u32)e, 1, (u32)W->now->name };
+    if (e) swi(0x400C0 + 0x1F, r);
+}
 void menu_start(maker *m, u32 *space, u32 words, const char *title)
 {
     mem_set(space, 0, 28);
@@ -88,7 +93,8 @@ void menu_writable(maker *m, char *text, u32 size, const char *valid)
 
 /* ---- the task manager ---- */
 
-enum { ROW = 40, WIDE = 760, MOST = 24, NAME_WIDTH = 288 };
+enum { ROW = 40, WIDE = 760, MOST = 24, NAME_WIDTH = 288, BARS = NAME_WIDTH + 96 };
+enum { FREE, NEXT, RAM_BAR, FIRST };            /* the rows, FIRST: of the tasks */
 typedef struct {
     u32 block[64];
     u32 window;
@@ -97,6 +103,7 @@ typedef struct {
     char line[128], mode[4];
     u32 known[MOST], memory[MOST];              /* as shown */
     int rows, chosen;
+    int pulled;                                 /* the bar held by the mouse, or 0 */
     u32 leaving;                                /* when to give up waiting */
     char start[256];                            /* parameters of *Desktop */
 } manager;
@@ -106,13 +113,14 @@ static u32 kilobytes(u32 pages)
 {
     return pages * W->page_size >> 10;
 }
-/* The rows: free memory, that for the next task, and the tasks. */
+/* The rows: free memory, that for the next task, the RAM disc and the tasks. */
 static int read_rows(void)
 {
-    int n = 2, changed = 0;
+    int n = FIRST, changed = 0;
     u32 next = W->next_slot >> 10, seen[MOST], memory[MOST];
-    seen[0] = 0; memory[0] = kilobytes(W->free);
-    seen[1] = 1; memory[1] = next;
+    seen[FREE] = 0; memory[FREE] = kilobytes(W->free);
+    seen[NEXT] = 1; memory[NEXT] = next;
+    seen[RAM_BAR] = 2; memory[RAM_BAR] = ram_disc_size() >> 10;
     for (task *t = W->tasks; t && n < MOST; t = t->next)
         if (t->known) { seen[n] = t->handle; memory[n++] = kilobytes(t->pages); }
     changed = n != M->rows || mem_cmp(seen, M->known, n * 4) || mem_cmp(memory, M->memory, n * 4);
@@ -128,18 +136,18 @@ static void draw_tasks(void)
     for (more = wimp(8, 0, b, 0, 0); more && more != ~0u; more = wimp(10, 0, b, 0, 0)) {
         int x = b[1] - b[5], y = b[4] - b[6];
         for (int i = 0; i < M->rows; i++) {
-            int top = y - 8 - i * ROW - (i > 1 ? 16 : 0), size = M->memory[i] / 4;
-            const char *name = i == 0 ? "Free" : i == 1 ? "Next" : 0;
+            int top = y - 8 - i * ROW - (i >= FIRST ? 16 : 0), size = M->memory[i] / 4;
+            const char *name = i == FREE ? "Free" : i == NEXT ? "Next" : "RAM disc";
             char text[16];
-            if (!name) { task *t = task_of(M->known[i]); name = t ? t->name : ""; }
+            if (i >= FIRST) { task *t = task_of(M->known[i]); name = t ? t->name : ""; }
             text_at(x + 12, top, name, text_length(name), 7);
             add(add_number(text, M->memory[i]), "K");
             text_at(x + NAME_WIDTH + 80 - str_len(text) * 16, top, text, str_len(text), 7);
-            if (size > WIDE - NAME_WIDTH - 112) size = WIDE - NAME_WIDTH - 112;
-            fill((box){ x + NAME_WIDTH + 96, top - 28, x + NAME_WIDTH + 96 + (size & -4), top - 4 },
-                 i == 0 ? 10 : i == 1 ? 11 : 8);
+            if (size > WIDE - BARS - 16) size = WIDE - BARS - 16;
+            fill((box){ x + BARS, top - 28, x + BARS + (size & -4), top - 4 },
+                 i >= FIRST ? 8 : i == FREE ? 10 : i == NEXT ? 11 : 14);
         }
-        fill((box){ x, y - 96, x + WIDE, y - 92 }, 4);
+        fill((box){ x, y - 16 - FIRST * ROW, x + WIDE, y - 12 - FIRST * ROW }, 4);
     }
 }
 static int height_of_rows(void)
@@ -206,7 +214,7 @@ static void menu_choice(const u32 *b)
     switch (item) {
     case 1: rows_changed(1); break;
     case 2:
-        if (b[1] == 0 && M->line[0] >= ' ') start_task(M->line, 0);
+        if (b[1] == 0 && M->line[0] >= ' ') complain(start_task(M->line, 0));
         break;
     case 3:
         if (b[1] == 0) {
@@ -225,12 +233,42 @@ static void make_window(void)
 {
     static const u32 block[22] = { 240, 400, 240 + WIDE, 700, 0, 0, ~0u,
         W_NEW | W_MOVE | W_BACK | W_CLOSE | W_TITLE | W_TOGGLE | W_VBAR,
-        0x01070207, 0x000C0103, 0, -1000, WIDE, 0, I_TEXT | I_HCENTRE | I_VCENTRE, 3 << 12,
+        0x01070207, 0x000C0103, 0, -1000, WIDE, 0, I_TEXT | I_HCENTRE | I_VCENTRE, 6 << 12,
         0, 0, 0x6B736154, 0x73, 0, 0 };         /* "Tasks" */
     static const u32 on_bar[9] = { ~0u, 0, 16, 68, 84, I_SPRITE | 3 << 12,
         0x74697773, 0x72656863, 0 };            /* "switcher" */
     M->window = wimp(1, 0, (void *)block, 0, 0);
     M->icon = wimp(2, 0, (void *)on_bar, 0, 0);
+}
+
+/* The row of the window at that height of the screen. */
+static int row_at(int y)
+{
+    window *w = find_window(M->window);
+    y = w->vis.y1 - w->sy - y - 8;
+    if (y >= FIRST * ROW + 16) y -= 16;
+    return y / ROW;
+}
+/* The bars of the next task and of the RAM disc can be pulled with Select. */
+static void pull(void)
+{
+    window *w = find_window(M->window);
+    u32 p[5], r[11];
+    int size;
+    wimp(0x0F, 0, p, 0, 0);
+    size = ((int)p[0] - (w->vis.x0 - w->sx) - BARS) * 4;            /* in K */
+    if (size < 0) size = 0;
+    if (M->pulled == NEXT) {
+        r[0] = r[2] = ~0u;
+        r[1] = size << 10;
+        swi(0x400C0 + 0x2C, r);
+    } else if (M->pulled == RAM_BAR) {
+        r[0] = 5;
+        r[1] = (size << 10 & -W->page_size) - ram_disc_size();
+        swi(0x2A, r);                           /* as far as it can */
+    }
+    if (!(p[2] & SELECT)) M->pulled = 0;
+    rows_changed(0);
 }
 
 /* F12: commands until an empty line.  When a command was a program, this is
@@ -266,14 +304,17 @@ void manager_task(void)
     make_window();
     M->chosen = -1;
     for (;;) {
-        r = wait_event(0, b, 50);
+        r = wait_event(0, b, M->pulled ? 5 : 50);
         if (M->leaving) {
             int others = 0;
             for (task *t = W->tasks; t; t = t->next) others += t->known && t != W->now;
             if (!others || (int)(now() - M->leaving) >= 0) return;
         }
         switch (r) {
-        case E_NULL: rows_changed(0); break;
+        case E_NULL:
+            if (M->pulled) pull();
+            else rows_changed(0);
+            break;
         case E_REDRAW: draw_tasks(); break;
         case E_OPEN: wimp(5, 0, b, 0, 0); break;
         case E_CLOSE: wimp(6, 0, b, 0, 0); break;
@@ -282,18 +323,21 @@ void manager_task(void)
             M->chosen = -1;
             if (b[2] == MENU) {
                 if (b[3] == M->window) {
-                    window *w = find_window(b[3]);
-                    int row = (w->vis.y1 - w->sy - y - 24) / ROW;
-                    if (row > 1 && row < M->rows) M->chosen = row;
+                    int row = row_at(y);
+                    if (row >= FIRST && row < M->rows) M->chosen = row;
                     open_menu(x - 64, y);
                 } else
                     open_menu(x - 64, 96 + 40 + 5 * 44 + 24);
             } else if (b[3] == ~1u) rows_changed(1);
+            else if (b[2] == SELECT << 4) {
+                int row = row_at(y);
+                if (row > FREE && row < FIRST) M->pulled = row;
+            }
             break;
         }
         case E_MENU: menu_choice(b); break;
         case E_KEY:
-            if (b[6] == 0x1CC) start_code(command_line, "Command line", 1);     /* F12 */
+            if (b[6] == 0x1CC) complain(start_code(command_line, "Command line", 1));     /* F12 */
             break;
         case E_MESSAGE: case E_RECORDED:
             if (b[4] == 0) leave();

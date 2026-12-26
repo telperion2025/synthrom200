@@ -49,7 +49,9 @@
 #define RS_POWER   1u       /* switching on, */
 #define RS_HARD    2u       /* or a hard reset */
 #define RS_PRINTER 0x20u    /* OS_Byte 5 and 6, over a soft one */
-#define RS_SIZE    0x24u
+#define RS_DISC    0x24u    /* the size of the RAM disc, over a soft one, */
+#define RS_PAGES   0x80u    /* and its pages, a byte for each: c/ramdisc.c */
+#define RS_SIZE    0x100u
 #define RS_MARKER  0x5a5aa55au      /* also what the memory test writes */
 #define RS_GUARD   0xa55a5aa5u
 #define RS(rd)     do { I(A_MOV_IMM(rd, RMA_BASE)); \

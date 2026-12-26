@@ -106,6 +106,16 @@ def drive(floppy):
     return p.box(4, 11, 15, 11, 4).box(4, 15, 7, 15, 7).box(26, 15, 29, 15, 7)
 
 
+def ram():
+    p = Picture(34, 17).box(3, 3, 30, 12, 2, 7)     # a board with chips
+    for x in range(6, 26, 7):
+        p.box(x, 4, x + 4, 8, 7)
+    p.box(5, 13, 28, 15, 9)
+    for x in range(7, 28, 3):
+        p.box(x, 13, x, 15, 7)
+    return p.box(17, 14, 17, 15, CLEAR)
+
+
 def chip():
     p = Picture(34, 17).box(5, 2, 28, 14, 7, 5)
     for x in range(7, 28, 4):
@@ -154,7 +164,7 @@ GLYPHS['K'] = ['#.#', '#.#', '##.', '#.#', '#.#']
 
 SPRITES = [('directory', folder(False)), ('directoryo', folder(True)), ('small_dir', small_folder()),
            ('application', application()), ('small_app', small_page(14)),
-           ('harddisc', drive(False)), ('floppydisc', drive(True)), ('apps', shelf()),
+           ('harddisc', drive(False)), ('floppydisc', drive(True)), ('ramdisc', ram()), ('apps', shelf()),
            ('switcher', chip()), ('optoff', switch(0, 0)), ('opton', switch(1, 0)),
            ('radiooff', switch(0, 1)), ('radioon', switch(1, 1)),
            ('left', arrow(-1, 0)), ('right', arrow(1, 0)), ('up', arrow(0, -1)), ('down', arrow(0, 1))]
