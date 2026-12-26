@@ -14,8 +14,8 @@
  * The IRQ handler does its work in SVC mode, because routines called on a
  * tick or an event may themselves call SWIs.
  *
- * Sources: timer 0 at 100 Hz (IRQ A bit 5), vertical sync (IRQ A bit 3) and
- * keyboard receive (IRQ B bit 7).  Any other goes to the claimants of IrqV.
+ * Sources: timer 0 at 100 Hz (IRQ A bit 5), vertical sync (IRQ A bit 3),
+ * keyboard receive (IRQ B bit 7) and sound (IRQ B bit 1).  Any other goes to the claimants of IrqV.
  */
 #ifndef ROM_IRQ_H
 #define ROM_IRQ_H
@@ -36,8 +36,8 @@
 #define IQ_NVEC    16u
 #define IQ_TICKERS 0x100u   /* {due, routine, r12, interval or 0} */
 #define IQ_NTICK   16u
-#define IQ_STACK   0x300u   /* IRQ mode stack, 256 bytes */
-#define IQ_SIZE    0x300u
+#define IQ_SPEAKER 0x200u   /* bit 5: the loudspeaker is off */
+#define IQ_SIZE    0x204u
 
 #define TICKS      0x3A0u   /* OS_ReadMonotonicTime */
 #define EVENT_MASK 0xA0u    /* + 0x1A00: bit n for event n */
@@ -51,14 +51,14 @@
 #define EV_TIMER   5u
 #define EV_KEY     11u
 #define PSR_I      0x08000000u
+#define PSR_F      0x04000000u
 #define USR_ON     0x00000000u              /* USR mode, IRQs enabled */
 #define TEQP(psr)  do { I(0xE33FF000u | A_IMM12(psr)); I(0xE1A00000u); } while (0)
 #define IQ(rd)     do { I(A_MOV_IMM(rd, RMA_BASE)); \
                         I(A_ADD_IMM(rd, rd, IQ_BASE - RMA_BASE)); } while (0)
 
-/* In a wait that keeps IRQs off for long: counts a tick if there is one.
- * Quick when there is none, so the disc controller is not kept waiting.
- * Uses r0 and r10. */
+/* In a wait that keeps IRQs off for long: counts a tick if there is one, and
+ * fills a buffer for the sound if it needs one.  Uses r0 and r10. */
 #define POLL_TICK() do { \
         *c++ = A_MOV_IMM(10, R2_IOC_BASE); pc += 4; \
         *c++ = A_LDRB(0, 10, 0x10); pc += 4; \
@@ -66,6 +66,12 @@
         *c++ = A_BEQ(pc, pc + 16); pc += 4; \
         *c++ = A_STMDB(13, 0x4000u); pc += 4; \
         oc_to(&ra, 0xEB000000u, "iq_poll", rom, &c, &pc); \
+        *c++ = A_LDMIA(13, 0x4000u); pc += 4; \
+        *c++ = A_LDRB(0, 10, 0x24); pc += 4; \
+        *c++ = A_TST_IMM(0, 2); pc += 4; \
+        *c++ = A_BEQ(pc, pc + 16); pc += 4; \
+        *c++ = A_STMDB(13, 0x4000u); pc += 4; \
+        oc_to(&ra, 0xEB000000u, "iq_sound", rom, &c, &pc); \
         *c++ = A_LDMIA(13, 0x4000u); pc += 4; \
     } while (0)
 
@@ -95,8 +101,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     PUSH(0x5FFFu);
     IQ(4);
     TEQP(PSR_I | 2);
-    I(A_MOV_IMM(13, RMA_BASE));
-    I(A_ADD_IMM(13, 13, IQ_BASE + IQ_STACK - RMA_BASE));
+    I(A_MOV_IMM(13, SVC_BASE));
+    I(A_ADD_IMM(13, 13, 0x8000));               /* c/sound.h */
     TEQP(PSR_I | 3);
     I(A_MOV_IMM(0, 0));
     I(A_STR(0, 4, IQ_BUSY));
@@ -144,8 +150,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 0x28));
     I(A_STRB(0, 12, 0x14));                     /* clear old requests */
     I(A_STRB(0, 12, 0x18));                     /* timer 0, vertical sync */
-    I(A_MOV_IMM(0, 0x80));
-    I(A_STRB(0, 12, 0x28));                     /* keyboard receive */
+    I(A_MOV_IMM(0, 0x82));
+    I(A_STRB(0, 12, 0x28));                     /* keyboard receive, sound */
     CALL("ck_read");
     CALL("ck_var_make");
     CALL("md_rom");
@@ -197,6 +203,55 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     POP(0x1003u);
     RET();
 
+    /* The sound asks for a buffer while a SWI is busy. */
+    L("iq_sound");
+    PUSH(0x500Eu);
+    I(A_MOV_IMM(0, 1));
+    CALL("kc_sound");
+    POP(0x500Eu);
+    RET();
+
+    /* The bytes of a floppy disc's sector come and go by FIQ: 256 of them,
+     * between the controller's data register and r9.  In FIQ mode, r8 =
+     * controller, r10 = bytes left, r12 = IOC, r13 = 1 to write. */
+    L("fq_fiq");
+    I(A_CMP_IMM(13, 0));
+    I(COND_EQ(A_LDRB(11, 8, 12)));
+    I(COND_EQ(A_STRB_POST(11, 9, 1)));
+    I(COND_NE(A_LDRB_POST(11, 9, 1)));
+    I(COND_NE(A_STRB(11, 8, 12)));
+    I(A_SUBS_IMM(10, 10, 1));
+    I(COND_EQ(A_STRB(10, 12, 0x38)));           /* that was all */
+    I(0xE25EF004u);                             /* SUBS pc, r14, #4 */
+    /* Starts one: r0 = 1 to write, r4 = controller, r6 = its command, r7 =
+     * address.  With IRQs off, in SVC mode.  Uses r0. */
+    L("fq_start");
+    TEQP(PSR_I | PSR_F | 1);
+    I(A_MOV_REG(8, 4));
+    I(A_MOV_REG(9, 7));
+    I(A_MOV_IMM(10, 256));
+    I(A_MOV_IMM(12, R2_IOC_BASE));
+    I(A_MOV_REG(13, 0));
+    TEQP(PSR_I | 3);
+    I(A_STRB(6, 4, 0));
+    I(A_MOV_IMM(0, R2_IOC_BASE));
+    I(A_MOV_IMM(6, 1));
+    I(A_STRB(6, 0, 0x38));
+    RET();
+    /* Ends it -> r8 = bytes left, r7 = address after the sector. */
+    L("fq_end");
+    I(A_ADD_IMM(7, 7, 256));
+    PUSH(0x0041u);
+    I(A_MOV_IMM(0, R2_IOC_BASE));
+    I(A_MOV_IMM(6, 0));
+    I(A_STRB(6, 0, 0x38));
+    TEQP(PSR_I | PSR_F | 1);
+    I(A_MOV_REG(0, 10));
+    TEQP(PSR_I | 3);
+    I(A_MOV_REG(8, 0));
+    POP(0x0041u);
+    RET();
+
     /* The IRQ vector. */
     L("iq_irq");
     I(A_SUB_IMM(14, 14, 4));
@@ -212,7 +267,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("iq_device");
     L("iq_no_device");
     I(A_AND_IMM(4, 4, 0x28));
-    I(A_AND_IMM(5, 5, 0x80));
+    I(A_AND_IMM(5, 5, 0x82));
     I(A_ORR_REG(4, 4, 5));
     I(A_CMP_IMM(4, 0));
     I(COND_EQ(A_MOV_IMM(12, V_IRQ)));
@@ -225,6 +280,11 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(7, 4, 8));
     PUSH(0x00F0u);
     CALL("iq_keys");
+    I(A_MOV_IMM(0, R2_IOC_BASE));
+    I(A_LDRB(0, 0, 0x24));
+    I(A_TST_IMM(0, 2));                         /* the sound has a new buffer */
+    I(COND_NE(A_MOV_IMM(0, 0)));
+    TO(0x1B000000u, "kc_sound");
     CALL("iq_pass");
     POP(0x00F0u);
     I(A_STR(5, 4, 0));

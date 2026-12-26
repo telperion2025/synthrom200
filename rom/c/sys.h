@@ -39,6 +39,9 @@ enum {
     OS_ServiceCall = 0x30, OS_ReadVduVariables = 0x31, OS_ReadPoint = 0x32,
     OS_ReadModeVariable = 0x35, OS_SWINumberFromString = 0x39,
     OS_ChangeEnvironment = 0x40, OS_ReadMonotonicTime = 0x42, OS_Plot = 0x45,
-    OS_WriteN = 0x46
+    OS_WriteN = 0x46,
+    Sound_Configure = 0x40140, Sound_Enable, Sound_Stereo,
+    Sound_ControlPacked = 0x40186, Sound_AttachNamedVoice = 0x4018A,
+    Sound_QSchedule = 0x401C1, Sound_QTempo = 0x401C5, Sound_QBeat
 };
 #endif

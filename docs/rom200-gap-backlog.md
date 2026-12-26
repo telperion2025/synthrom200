@@ -154,6 +154,7 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 | R200-H04 | BASIC | Done (known differences in `status.md`) | P2 | XL | BASIC interpreter runs simple programs. `rom/c/` has a BBC BASIC V with its assembler. |
 | R200-H05 | Filer, TaskManager, Supervisor | Partial | P2 | L | Desktop file management and task control. `rom/c/filer.c` and `manager.c`: see `status.md`. Open: hard discs, RAM disc and network, dragging the memory bars. |
 | R200-H06 | ColourTrans, Draw, Hourglass | Open (documented stub) | P2 | L | Supporting desktop modules. Stub only in synthrom200. |
+| R200-H08 | Sound: SoundDMA, SoundChannels, SoundScheduler | Done (differences in `status.md`) | P2 | L | `*Sound`, `SOUND` and the bell are heard; voices of programs work. `rom/c/sound.c`; tested by `BSound`, which records what the channels put into the buffer. |
 | R200-H07 | `!Boot`/`!Run` and desktop startup | Partial | P2 | L | `*Desktop [<command>]` starts the task manager and the filer, tasks of other modules (service &49) and the command. `!Boot` or `!Sprites` of applications are used when their directory is opened, `!Run` when they are started. Open: starting in the desktop after a reset, desktop boot files. |
 
 ## I. Hardware, packaging and validation

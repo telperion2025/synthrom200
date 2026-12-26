@@ -36,12 +36,24 @@ static struct {
     u32 there;                                  /* the controller is */
     u32 ready;                                  /* bit n: drive 4 + n */
     u32 chosen;                                 /* unit specified last, + 1 */
+    u32 hurry;                                  /* no time for the sound */
 } H __attribute__((section(".kernel_bss")));
 
+static void sound_wait(void)
+{
+    u32 irqs;
+    if (H.hurry || !(BYTE(0x03200024) & 2)) return;
+    irqs = irqs_off();
+    if (BYTE(0x03200024) & 2) k_sound(1);
+    irqs_back(irqs);
+}
 /* Waits until the bits of mask of the status are clear -> 1, or 0. */
 static int wait(u32 mask, u32 loops)
 {
-    while (loops--) if (!(STATUS & mask)) return 1;
+    while (loops--) {
+        if (!(STATUS & mask)) return 1;
+        sound_wait();
+    }
     return 0;
 }
 static int recall(void)
@@ -135,6 +147,7 @@ static u32 access(u32 write, u32 n, u32 cylinder, u32 sector, u8 *p, u32 count)
     }
     if (!begin(write ? WRITE : READ, what, 8)) return 1;
     for (i = 0; ; i++, p += 256) {
+        if (!H.hurry) sound_wait();
         for (loops = SECONDS; loops && !(IOC_IRQB & 8); loops--) ;
         if (!loops || !(STATUS & BUSY)) break;
         if (i == count) break;                  /* it wants more? */
@@ -148,13 +161,16 @@ static u32 with_retries(u32 write, u32 n, u32 cylinder, u32 sector, u8 *p, u32 c
 {
     u32 i, e = 0, irqs;
     for (i = 0; i < 8; i++) {
-        irqs = i > 1 ? irqs_off() : 0;          /* it may have been too slow */
+        irqs = i ? irqs_off() : 0;              /* it may have been too slow */
+        H.hurry = i;
         e = access(write, n, cylinder, sector, p, count);
-        if (i > 1) irqs_back(irqs);
+        H.hurry = 0;
+        if (i) irqs_back(irqs);
         if (!e) return 0;
         if (e == CORRECTED && count == 1) return 0;     /* the data are right */
-        if (count > 1) {                        /* find the bad one */
-            for (i = 0; i < count; i++) {
+        if (count > 1) {
+            if (!i) continue;
+            for (i = 0;                         /* find the bad one */ i < count; i++) {
                 e = with_retries(write, n, cylinder, sector + i, p + 256 * i, 1);
                 if (e) return e;
             }

@@ -39,7 +39,12 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* Sets the two lines to the bits of r0 and waits 5 us or more.  Uses r0. */
     L("ck_lines");
-    I(A_ORR_IMM(0, 0, 0xFC));
+    I(A_ORR_IMM(0, 0, 0xDC));
+    PUSH(0x0002u);
+    IQ(1);
+    I(A_LDR(1, 1, IQ_SPEAKER));
+    I(A_ORR_REG(0, 0, 1));
+    POP(0x0002u);
     I(A_STRB(0, 12, 0));
     I(A_MOV_IMM(0, 12));
     L("ck_wait");
@@ -236,8 +241,7 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("ck_year_known");
     CALL("ck_compute");
     L("ck_read_end");
-    I(A_MOV_IMM(0, 0xFF));                      /* both lines high */
-    I(A_STRB(0, 12, 0));
+    LINES(3);                                   /* both lines high */
     POP(0x5FFFu);
     RET();
 
@@ -346,8 +350,7 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(5, 1));
     CALL("ck_program");
     CALL("ck_program_year");
-    I(A_MOV_IMM(0, 0xFF));
-    I(A_STRB(0, 12, 0));
+    LINES(3);
     POP(0x8000u);
 
     /* Number at r8 -> r0, r8 past it; r1 = how many digits.  Skips spaces.
@@ -575,11 +578,15 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(8, 1));
     static const struct { uint8_t n; const char *to; } word[] = {
         { 1, "ck_time" }, { 2, "ck_set_time" }, { 3, "ck_interval" },
-        { 4, "ck_set_interval" }, { 14, "ck_clock" }, { 15, "ck_set_clock" } };
+        { 4, "ck_set_interval" }, { 7, "ck_sound" }, { 14, "ck_clock" }, { 15, "ck_set_clock" } };
     for (unsigned i = 0; i < sizeof word / sizeof word[0]; i++) {
         I(A_CMP_IMM(0, word[i].n));
         BEQ(word[i].to);
     }
+    B("oc_ret");
+    L("ck_sound");
+    I(A_MOV_REG(0, 1));
+    CALL("kc_sound_word");
     B("oc_ret");
     /* 1, 2: a clock of 5 bytes that a program can set. */
     L("ck_time");

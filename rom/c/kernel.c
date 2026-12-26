@@ -77,8 +77,9 @@ static void read_pages(void)
     if (k.pages > PAGES) k.pages = PAGES;
     for (i = 0; i < k.pages; i++) {
         u32 p = i << k.page_shift, l;
-        if (p < 0x8000)                         /* the last one is the SVC stack */
-            l = p == 0x8000 - (1u << k.page_shift) ? 0x1C00000 : NOWHERE << 12;
+        if (p < 0x8000)                         /* SVC stack, then sound: sound.h */
+            l = k.page_shift != 13 ? 0x1C08000 - (1u << k.page_shift) - p
+              : p == 0x6000 ? 0x1C00000 : p == 0x4000 ? 0x1C02000 : 0x1C04000 + p;
         else if (p < 0x40000 - low) l = p - 0x8000;
         else if (p < 0x40000) l = p - 0x40000 + 0x1840000 + heap;
         else if (p < 0x68000) l = p - 0x40000 + 0x1FD8000;
@@ -94,6 +95,13 @@ void k_put_page(u32 page, u32 address)
 {
     if (address == ~0u) set_page(page, NOWHERE << 12, 3);
     else set_page(page, address, 0);
+}
+/* Of an address where a page starts, or in the first 32K of RAM. */
+u32 k_physical(u32 address)
+{
+    u32 i, page = (1u << k.page_shift) - 1;
+    for (i = 0; k.map[i] != (address & ~page) >> 12; i++) ;
+    return (i << k.page_shift) + (address & page);
 }
 u32 k_page_at(u32 address)
 {
@@ -446,6 +454,7 @@ void k_mode(void)
 }
 void k_start(void)
 {
+    u32 i;
     k.step_x = k.step_y = 2;
     k.hidden = 0;
     wimp_reset();
@@ -453,6 +462,11 @@ void k_start(void)
     disc_reset();
     hard_reset();
     read_pages();
+    /* What the MEMC's control register has held since the boot: OS mode, video
+     * DMA, refresh in the flyback and the page size.  OS_UpdateMEMC uses it. */
+    WORD(0x114) = 0x036E1500 | (k.page_shift - 12) << 2;
+    for (i = 0; i << k.page_shift < 0x8000; i++) set_page(i, k.map[i] << 12, 1);
+    sound_reset();
     k_mode();
     k.x = (k.right + 1) / 2;
     k.y = (k.top + 1) / 2;

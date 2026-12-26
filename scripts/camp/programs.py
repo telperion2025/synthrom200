@@ -12,7 +12,7 @@ and then checks that disc's directories and free space.
 Exit status 1 if any check fails.  Needs Arculator built by
 scripts/arculator-test.sh.
 """
-import os, re, sys, time, camp, mkadfs, progs
+import array, os, re, sys, time, camp, mkadfs, progs
 from PIL import Image
 
 DISC, WDISC, BDISC, CDISC, HDISC, *HARD = (
@@ -29,9 +29,9 @@ NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
 ROM_MODULES = ['No. Position Workspace Name'] + [
-    re.compile(rf'  {n} 038[2-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
-        ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager', 'FPEmulator',
-         'SharedCLibrary'), 1)]
+    re.compile(rf' {n:2} 038[2-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
+        ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager', 'SoundDMA',
+         'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary'), 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -70,7 +70,7 @@ CHECKS = [
     ('modules', ROM_MODULES),
     ('rmload TestMod', []),
     ('modules', ROM_MODULES + [
-                 re.compile(r'  8 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
+                 re.compile(r' 11 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -312,6 +312,7 @@ BASIC_CHECKS = [
     (['BASIC -quit BPat', 'show BPat$Result'], ['BPat$Result : Patterns passed 33'],
      'show BPat$Result'),
     ('BASIC -quit BPath', ['Paths passed 22']),
+    ('BASIC -quit BSound', ['Sound passed 42']),
     # The desktop ends when its program tells all tasks to quit.
     (['desktop BASIC -quit BWimp', 'show BWimp$Result'], ['BWimp$Result : Windows passed'],
      'show BWimp$Result'),
@@ -455,6 +456,31 @@ def pictures(cfg, disc):
         s.close()
     return res
 
+def heard(cfg, disc):
+    """Records what Arculator plays, as 16 bit stereo, and looks at its pitch."""
+    raw = f'{camp.OUT}/sound.raw'
+    s = camp.Session(cfg, disc=disc, tag='sound', extra_env=dict(
+        SDL_AUDIODRIVER='disk', SDL_DISKAUDIOFILE=raw))
+    try:
+        s.boot(wait=18)
+        type_line(s, 'Sound 1 -15 53 100')
+        time.sleep(6)
+    finally:
+        s.close()
+    if not os.path.exists(raw):
+        return False, 'nothing recorded'
+    data = open(raw, 'rb').read()
+    a = array.array('h', data[:len(data) // 4 * 4])
+    left = a[::2]
+    loud = max(map(abs, left), default=0)
+    on = [i for i, v in enumerate(left) if abs(v) > loud / 4]
+    if not loud:
+        return False, f'{len(left)} samples of silence'
+    part = left[on[0]:on[-1]]
+    ups = [i for i in range(1, len(part)) if part[i - 1] < 0 <= part[i]]
+    return True, dict(samples=len(left), loud=loud, length=len(part), waves=len(ups),
+                      samples_per_wave=round((ups[-1] - ups[0]) / max(1, len(ups) - 1), 2) if ups else 0)
+
 def main():
     mkadfs.build(DISC, progs.build())
     before = open(DISC, 'rb').read()
@@ -466,6 +492,8 @@ def main():
 
     mkadfs.build(BDISC, basic_disc())
     res += session('a3000_1m', BDISC, 'basic', BASIC_CHECKS)
+
+    print('INFO  heard:', heard('a3000_1m', BDISC), flush=True)
 
     mkadfs.build(CDISC, c_disc())
     res += session('a3000_1m', CDISC, 'clib', C_CHECKS)

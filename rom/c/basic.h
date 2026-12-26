@@ -69,6 +69,7 @@ void store(const lval *l, const val *v);
 int  at_end(void);                              /* of a statement */
 void *claim(u32 n);                             /* from the heap, word aligned */
 int  name_char(int c);
+int  sound_call(int number, int r0, int r1, int r2, int r3);   /* a SWI -> r0 */
 
 void put(int c);
 void put_text(const char *s);

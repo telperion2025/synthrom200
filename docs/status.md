@@ -44,7 +44,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Exceptions:** the ARM2 vector table is complete: undefined instruction,
   prefetch abort, data abort and address exception print a RISC OS-style
   message ("Abort on data transfer at &xxxxxxxx"), record error
-  &80000000+n and restart the prompt; FIQ returns at once.
+  &80000000+n and restart the prompt. FIQ moves the bytes of the floppy disc.
 - **Modes:** boot and the kernel self-tests run in SVC mode (they program
   MEMC/IOC and use the physical RAM window); the supervisor prompt runs in
   USR mode and reaches hardware only through SWIs.
@@ -133,6 +133,17 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   1024 cylinders; a disc must be formatted already, as there is no formatter
   (`scripts/camp/mkadfs.py` makes images); the defect list is not used;
   write precompensation is off. It has not been tried on a real machine.
+- **Sound** (`rom/c/sound.c`, `rom/c/voices.c`): the modules `SoundDMA`,
+  `SoundChannels` and `SoundScheduler` with their SWIs (&40140, &40180 and
+  &401C0) and commands (`*Audio`, `*Speaker`, `*Stereo`, `*Volume`, `*Voices`,
+  `*ChannelVoice`, `*Sound`, `*Tuning`, `*QSound`, `*Tempo`), up to 8 channels,
+  32 voices and 64 events in the queue. VDU 7 rings the bell, and `OS_Word` 7
+  works. Written from the Programmer's Reference Manual and the data sheets of
+  the VIDC and the MEMC. The nine voices have the names that the manual gives,
+  but their sounds are this project's own. Programs can add voices and
+  handlers. It goes on while discs are used. Differences: envelopes are not
+  emulated (as in RISC OS 2); no service call 54; `Sound_QRemove`,
+  `Sound_QSDispatch` and `Sound_QInterface` do nothing.
 - **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
   RAM module area at &1800000 with the built-in modules' list head at 0x564; module
   init routines run (silently) before ADFS is registered.
@@ -253,8 +264,6 @@ for the ARM2 and `SWP`. Known differences:
 - `EDIT`, `TWIN` and `TWINO` are missing, and `CRUNCH` does nothing.
 - `CALL` passes `A%` to `H%` in r0 to r7, but does not tell the code where its
   other parameters are or give it BASIC's own routines.
-- `SOUND`, `BEATS`, `TEMPO`, `VOICE` and `STEREO` are accepted, but there is no
-  sound yet.
 - It is about three times slower than real BASIC V would be; reals are the
   slowest. (An estimate: no original was measured.)
 

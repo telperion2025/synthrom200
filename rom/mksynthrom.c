@@ -3669,7 +3669,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_wc_v23", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 19);         pc += 4;
     ra_branch(&ra, "i_wc_v19", 0x0A000000u, rom, &c, &pc);
-    /* Other control characters print nothing (VDU 7: there is no sound). */
+    /* Other control characters print nothing (VDU 7: not before the prompt). */
     *c++ = A_CMP_IMM(0, 0x20);       pc += 4;
     ra_branch(&ra, "i_wc_nothing", 0x3A000000u, rom, &c, &pc);
     ra_branch(&ra, "i_wc_draw", 0xEA000000u, rom, &c, &pc);
@@ -6910,8 +6910,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_ar_seek_fail", 0xEA000000u, rom, &c, &pc);
     uint32_t ar_seek_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STRB(9, 4, 8);         pc += 4;
-    *c++ = A_MOV_IMM(0, 0x80);      pc += 4;
-    *c++ = A_STRB(0, 4, 0);         pc += 4;
+    *c++ = A_MOV_IMM(6, 0x80);      pc += 4;   /* read sector */
+    *c++ = A_MOV_IMM(0, 0);         pc += 4;
+    oc_to(&ra, 0xEB000000u, "fq_start", rom, &c, &pc);
     /* About 2 s, or 0.5 s if the drive was empty before: an empty drive never
      * finishes this either, and the disc turns already after a seek. */
     DRIVE_STATE(6);
@@ -6922,36 +6923,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t ar_wait = pc;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x02);      pc += 4;
-    ra_branch(&ra, "i_ar_drq", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    ra_branch(&ra, "i_ar_fail", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, ar_wait);      pc += 4;
-    ra_branch(&ra, "i_ar_to", 0xEA000000u, rom, &c, &pc);
-    uint32_t ar_drq_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(8, 256);       pc += 4;
-    uint32_t ar_read = pc;
-    *c++ = A_LDRB(0, 4, 12);        pc += 4;
-    *c++ = A_STRB_POST(0, 7, 1);    pc += 4;
-    *c++ = A_SUBS_IMM(8, 8, 1);     pc += 4;
-    ra_branch(&ra, "i_ar_bytes", 0x0A000000u, rom, &c, &pc);
-    uint32_t ar_next = pc;
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x02);      pc += 4;
-    *c++ = A_BNE(pc, ar_read);      pc += 4;
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    *c++ = A_BNE(pc, ar_next);      pc += 4;
-    ra_branch(&ra, "i_ar_short", 0xEA000000u, rom, &c, &pc);   /* it stopped early */
-    uint32_t ar_ok_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(6, 0x1000);    pc += 4;
-    uint32_t ar_check = pc;                    /* the check sum */
-    POLL_TICK();
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
     *c++ = A_TST_IMM(0, 0x01);      pc += 4;
     *c++ = A_BEQ(pc, pc + 12);      pc += 4;
     *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, ar_check);     pc += 4;
+    *c++ = A_BNE(pc, ar_wait);      pc += 4;
+    oc_to(&ra, 0xEB000000u, "fq_end", rom, &c, &pc);
+    *c++ = A_CMP_IMM(6, 0);         pc += 4;
+    ra_branch(&ra, "i_ar_to", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(8, 0);         pc += 4;
+    ra_branch(&ra, "i_ar_short", 0x1A000000u, rom, &c, &pc);   /* it stopped early */
     *c++ = A_TST_IMM(0, 0x1D);      pc += 4;   /* not found, wrong, lost */
     ra_branch(&ra, "i_ar_wrong", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
@@ -6998,13 +6978,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_ar_try", ar_again);
     ra_patch_val(&ra, "i_ar_skip", ar_skip_pc);
     ra_patch_val(&ra, "i_ar_note", ar_note_pc);
-    ra_patch_val(&ra, "i_ar_drq", ar_drq_pc);
-    ra_patch_val(&ra, "i_ar_fail", ar_retry_pc);
     ra_patch_val(&ra, "i_ar_to", ar_none_pc);
     ra_patch_val(&ra, "i_ar_short", ar_retry_pc);
     ra_patch_val(&ra, "i_ar_wrong", ar_retry_pc);
     ra_patch_val(&ra, "i_ar_empty", ar_fail_pc);
-    ra_patch_val(&ra, "i_ar_bytes", ar_ok_pc);
     (void)adfs_read_pc;
 
     /* Write one ADFS sector: R5 = logical sector, R7 = source, as
@@ -7070,37 +7047,22 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_aw_seek_fail", 0xEA000000u, rom, &c, &pc);
     uint32_t aw_seek_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STRB(9, 4, 8);         pc += 4;   /* sector */
-    *c++ = A_MOV_IMM(0, 0xA0);      pc += 4;
-    *c++ = A_STRB(0, 4, 0);         pc += 4;   /* write sector */
+    *c++ = A_MOV_IMM(6, 0xA0);      pc += 4;   /* write sector */
+    *c++ = A_MOV_IMM(0, 1);         pc += 4;
+    oc_to(&ra, 0xEB000000u, "fq_start", rom, &c, &pc);
     *c++ = A_MOV_IMM(6, 0x40000);   pc += 4;
-    *c++ = A_MOV_IMM(8, 256);       pc += 4;
     uint32_t aw_wait = pc;
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x02);      pc += 4;
-    ra_branch(&ra, "i_aw_drq", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_TST_IMM(8, 0x100);     pc += 4;   /* no time once it has started */
-    *c++ = A_BEQ(pc, pc + 32);      pc += 4;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
     *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    ra_branch(&ra, "i_aw_fail", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
     *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
     *c++ = A_BNE(pc, aw_wait);      pc += 4;
-    ra_branch(&ra, "i_aw_to", 0xEA000000u, rom, &c, &pc);
-    uint32_t aw_drq_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDRB_POST(0, 7, 1);    pc += 4;
-    *c++ = A_STRB(0, 4, 12);        pc += 4;
-    *c++ = A_SUBS_IMM(8, 8, 1);     pc += 4;
-    *c++ = A_BNE(pc, aw_wait);      pc += 4;
-    uint32_t aw_done_wait = pc;
-    POLL_TICK();
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    ra_branch(&ra, "i_aw_ok", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, aw_done_wait); pc += 4;
-    ra_branch(&ra, "i_aw_to2", 0xEA000000u, rom, &c, &pc);
-    uint32_t aw_ok_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    oc_to(&ra, 0xEB000000u, "fq_end", rom, &c, &pc);
+    *c++ = A_CMP_IMM(6, 0);         pc += 4;
+    ra_branch(&ra, "i_aw_to", 0x0A000000u, rom, &c, &pc);
+    *c++ = A_CMP_IMM(8, 0);         pc += 4;
+    ra_branch(&ra, "i_aw_fail", 0x1A000000u, rom, &c, &pc);
     *c++ = A_TST_IMM(0, 0x5C);      pc += 4;
     ra_branch(&ra, "i_aw_wrong", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
@@ -7124,12 +7086,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_aw_side", aw_side_pc);
     ra_patch_val(&ra, "i_aw_seek_done", aw_seek_done_pc);
     ra_patch_val(&ra, "i_aw_seek_fail", aw_fail_pc);
-    ra_patch_val(&ra, "i_aw_drq", aw_drq_pc);
     ra_patch_val(&ra, "i_aw_fail", aw_retry_pc);
     ra_patch_val(&ra, "i_aw_wrong", aw_retry_pc);
     ra_patch_val(&ra, "i_aw_to", aw_fail_pc);
-    ra_patch_val(&ra, "i_aw_ok", aw_ok_pc);
-    ra_patch_val(&ra, "i_aw_to2", aw_fail_pc);
 
     /* Read a 1280-byte old-ADFS directory: five contiguous 256-byte sectors
      * into R7.  R5 = first sector.  Returns R0 = 1 on success.
@@ -9861,14 +9820,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* Hardware vectors (ARM2): 0x00 reset, 0x04 undefined instruction,
      * 0x08 SWI, 0x0C prefetch abort, 0x10 data abort, 0x14 address
      * exception, 0x18 IRQ, 0x1C FIQ.  Stage 2 copies these eight words to
-     * logical 0.  FIQ is unused and returns at once. */
+     * logical 0. */
     rom[1] = A_B(0x00000004u, ra_sym_get(&ra, "flt_undef"));
     rom[2] = A_B(0x00000008u, swi_pc);
     rom[3] = A_B(0x0000000cu, ra_sym_get(&ra, "flt_pabt"));
     rom[4] = A_B(0x00000010u, ra_sym_get(&ra, "flt_dabt"));
     rom[5] = A_B(0x00000014u, ra_sym_get(&ra, "flt_addrex"));
     rom[6] = A_B(0x00000018u, ra_sym_get(&ra, "iq_irq"));
-    rom[7] = 0xE25EF004u;                       /* SUBS pc, r14, #4 (FIQ) */
+    rom[7] = A_B(0x0000001cu, ra_sym_get(&ra, "fq_fiq"));
     ra_patch_val(&ra, "flt_raise", raise_err_pc);
     ra_patch_val(&ra, "i_irq_call", irq_pc);
 

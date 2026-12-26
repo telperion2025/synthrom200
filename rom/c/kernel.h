@@ -45,6 +45,8 @@ void path_reset(void);                          /* path.c */
 void disc_reset(void);                          /* disc.c */
 u32 k_hard(u32 write, u32 sector, u8 *p, u32 n);  /* hard.c: n sectors */
 void hard_reset(void);
+void sound_reset(void);                         /* sound.c */
+void k_sound(u32 busy);
 void hdc_in(u8 *p);                             /* calls.S: a sector */
 void hdc_out(const u8 *p);
 u32  irqs_off(void);                            /* gives what they were */
