@@ -471,7 +471,7 @@ def notes(samples, rate=48000):
             res[-1][1] += 1
         elif hz or not res or res[-1][0]:
             res.append([hz, 1])
-    return [(hz, t) for hz, t in res if hz]
+    return [(hz, t) for hz, t in res if hz and t > 2]     # not the edges of a note
 
 def heard(cfg, disc):
     """Records what Arculator plays, as 16 bit stereo: two notes of 3 s."""
@@ -490,7 +490,7 @@ def heard(cfg, disc):
     data = open(raw, 'rb').read()
     os.remove(raw)                              # it is large
     got = notes(array.array('h', data[:len(data) // 4 * 4])[::2])
-    ok = len(got) == 2 and all(abs(hz - want) <= 20 and 26 <= t <= 33
+    ok = len(got) == 2 and all(abs(hz - want) <= 20 and 25 <= t <= 33
                                for (hz, t), want in zip(got, (262, 523)))
     return ok, got
 

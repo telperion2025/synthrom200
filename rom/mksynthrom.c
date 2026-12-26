@@ -6899,7 +6899,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* Longer for a longer seek; a drive with no disc never finishes one. */
     *c++ = A_ADD_REG(6, 6, 8);      pc += 4;
     *c++ = A_MOV_LSL(6, 6, 12);     pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x20000); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x17000); pc += 4;
     uint32_t ar_seek = pc;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
@@ -6918,8 +6918,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     DRIVE_STATE(6);
     *c++ = A_LDR(6, 6, OC_DRIVES);    pc += 4;
     *c++ = A_CMP_IMM(6, 1);         pc += 4;
-    *c++ = COND_EQ(A_MOV_IMM(6, 0x40000)); pc += 4;
-    *c++ = COND_NE(A_MOV_IMM(6, 0x10000)); pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(6, 0x2C000)); pc += 4;
+    *c++ = COND_NE(A_MOV_IMM(6, 0xB000)); pc += 4;
     uint32_t ar_wait = pc;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
@@ -7036,7 +7036,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* Longer for a longer seek; a drive with no disc never finishes one. */
     *c++ = A_ADD_REG(6, 6, 8);      pc += 4;
     *c++ = A_MOV_LSL(6, 6, 12);     pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x20000); pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x17000); pc += 4;
     uint32_t aw_seek = pc;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
@@ -7050,7 +7050,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(6, 0xA0);      pc += 4;   /* write sector */
     *c++ = A_MOV_IMM(0, 1);         pc += 4;
     oc_to(&ra, 0xEB000000u, "fq_start", rom, &c, &pc);
-    *c++ = A_MOV_IMM(6, 0x40000);   pc += 4;
+    *c++ = A_MOV_IMM(6, 0x2C000);   pc += 4;
     uint32_t aw_wait = pc;
     POLL_TICK();
     *c++ = A_LDRB(0, 4, 0);         pc += 4;
