@@ -15,15 +15,16 @@ scripts/arculator-test.sh.
 import os, re, sys, time, camp, mkadfs, progs
 from PIL import Image
 
-DISC, WDISC, BDISC, CDISC = (
-    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'basic', 'clib'))
+DISC, WDISC, BDISC, CDISC, HDISC, *HARD = (
+    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'basic', 'clib', 'drive0', 'drive1', 'drive4', 'drive5'))
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Stop>: do not press Return.
 KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Stop)>')
-def where(path, option='00 (Off)', csd='$'):
+def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None):
     """The first lines of *Cat and *Ex."""
-    d = 'ADFS::BootCamp.'
-    return [f'Dir. {d}{path}  Option {option}', f'CSD  {d}{csd}', f'Lib. {d}$', f'URD  {d}$']
+    d = f'ADFS::{disc}.'
+    return [f'Dir. {d}{path}  Option {option}', f'CSD  {d}{csd}',
+            f'Lib. ADFS::{lib or disc}.$', f'URD  ADFS::{urd or disc}.$']
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
@@ -167,7 +168,9 @@ WRITE_CHECKS = [
     ('OutTest', ['Output passed']),
     ('cdir NewDir.Sub', []),
     ('rename Docs.Note Docs.Memo', []),
-    ('rename Docs.Memo Memo', ['Bad rename']),          # another directory
+    ('rename Docs.Memo Memo', []),                      # to another directory
+    ('rename Memo Docs.Memo', []),
+    ('rename Docs Docs.In', ['Locked']),
     ('rename ReadMe Hello', ['Bad rename']),            # in use
     ('cdir Docs.Sub', []),
     ('cdir Docs.Sub.Deeper', []),
@@ -236,6 +239,70 @@ WRITE_CHECKS = [
     ('remove Data', []),
     ('Hello', HELLO),
 ]
+
+# On a machine with two floppy drives and two hard discs: the programs on :4,
+# "HardDisc4", and MANY files on :5, "Second".
+MANY = {f'F{i:02d}': bytes([i + 1]) * (i * 97) for i in range(70)}
+HARD_CHECKS = [
+    ('free :4', ['Bytes free &004AED00 =    4910336', 'Bytes used &00019300 =     103168']),
+    ('mount :4', []),
+    ('cat Docs', where('$.Docs', csd='$', disc='HardDisc4', lib='BootCamp') + ['Note       WR/']),
+    ('Hello', HELLO),
+    ('FileTest', ['Files passed']),
+    ('WriteTest', ['Writing passed']),
+    ('OutTest', ['Output passed']),
+    ('OutTest', ['Output passed']),
+    ('SpriteFile', ['Files passed']),
+    ('cdir Many', []),
+    ('dir Many', []),
+    ('copy ::Second.$.F* * ~c~v', []),                  # more than fit in an old directory
+    ('count *', ['70 files counted, total 234255 bytes']),
+    ('copy F69 ::BootCamp.$.F69 ~c~v', []),             # to a floppy, to the other
+    ('copy :0.F69 :1.Copied ~c~v', []),
+    ('copy ::Other.$.Copied :5.Copied ~c~v', []),
+    ('delete F3#', ['Bad name']),
+    ('wipe F3# ~c~v', []),
+    ('rename F01 ^.Docs.F01', []),
+    ('rename :4.Many.F02 :5.F02', ['Bad rename']),
+    ('compact', []),
+    ('drive 5', []),
+    ('cdir In', []),
+    ('rename F50 In.Fifty', []),
+    ('save Memory 8000 +25432', []),
+    ('cat In', where('$.In', csd='$', disc='Second', lib='BootCamp') + ['Fifty      WR/']),
+    ('dismount :4', []),
+    ('dir :6', ['Disc not found']),
+    ('dir ::Nowhere', ['Disc not found']),
+    ('mount :1', []),
+    ('cat', where('$', disc='Other', lib='BootCamp') + ['Copied     WR/      Data       WR/      Docs       DL/      Hello      WR/',
+                                       'ReadMe     WR/      Untyped    WR/']),
+    ('info :5.Copied', ['Copied      WR/     Absolut  00:00:00 01-Jan-1900      7 K']),
+    ('mount :0', []),
+    ('Hello', HELLO),
+]
+
+def hard_discs(names):
+    """The other discs of that session -> (drive, file, cylinders) of each."""
+    mkadfs.build(names[0], {}, 'Other')
+    mkadfs.build(names[1], progs.build(), 'HardDisc4', 153)
+    mkadfs.build(names[2], MANY, 'Second', 615)
+    return (1, names[0], 0), (4, names[1], 153), (5, names[2], 615)
+
+def hard_result(floppy, others):
+    """Is all right on the discs after the session?"""
+    one, four, five = (o[1] for o in others)
+    d = [mkadfs.check_disc(f) for f in (floppy, one, four, five)]
+    kept = [n for n in MANY if n[1] != '3' and n != 'F01']
+    ok = (not any(x['unsorted'] or x['broken'] or x['overlap'] for x in d)
+          and all(mkadfs.read_file(four, 'Many.' + n) == MANY[n] for n in kept)
+          and d[2]['names']['$.Many'] == kept
+          and mkadfs.read_file(four, 'Docs.F01') == MANY['F01']
+          and mkadfs.read_file(four, 'Docs.Out') == progs.out_contents()
+          and mkadfs.read_file(five, 'In.Fifty') == MANY['F50']
+          and all(mkadfs.read_file(f, n) == MANY['F69']
+                  for f, n in ((floppy, 'F69'), (one, 'Copied'), (five, 'Copied')))
+          and mkadfs.find_file(open(five, 'rb').read(), 'Memory')['len'] == 0x25432)
+    return ok, [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
 
 # On a disc with the programs in basic/, as text files.
 BASIC_CHECKS = [
@@ -322,9 +389,9 @@ def type_line(s, line):
     png, rows, ok = s.settle()
     return rows or [], ok, png
 
-def session(cfg, disc, tag, checks):
+def session(cfg, disc, tag, checks, others=()):
     """Runs the checks; returns the results."""
-    s, res = camp.Session(cfg, disc=disc, tag=tag), []
+    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others), []
     try:
         s.boot(wait=18)
         for cmd, want, *shown in checks:
@@ -419,6 +486,13 @@ def main():
           and d['names'].get('$.NewDir') == ['Sub', 'Two'] and d['names'].get('$.Docs.Sub') == ['Out']
           and 'About' in d['names']['$'] and not {'One', 'Data', 'ReadMe'} & set(d['names']['$']))
     res.append(dict(cmd='directories and free space after writing', ok=ok, out=d))
+    print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
+
+    mkadfs.build(HDISC, {})
+    others = hard_discs(HARD)
+    res += session('a4401_4m', HDISC, 'hard', HARD_CHECKS, others)
+    ok, d = hard_result(HDISC, others)
+    res.append(dict(cmd='four discs after writing', ok=ok, out=d))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
 
     failed = any(not r['ok'] for r in res)

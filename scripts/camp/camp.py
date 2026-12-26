@@ -7,7 +7,7 @@ types commands through the emulated keyboard and reads the screen back as
 text by matching 8x8 cells against the console font taken from the built ROM.
 Usage as a library: Session(cfg).boot(); .run(cmd).  See README.md.
 """
-import os, re, subprocess, time, shutil, json, sys
+import os, re, subprocess, time, shutil, json, sys, mkadfs
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -53,13 +53,20 @@ CFG = {
     'a5000_2m_arm3':     ('a5000',  3, 2, 2048,  'standard', 1, 0),
 }
 
-def write_cfg(name, disc=None):
+def write_cfg(name, disc=None, others=()):
+    """others: more discs, as (drive, file, cylinders); from drive 4, hard discs."""
     machine, cpu, memc, mem, mon, fdc, st = CFG[name]
     txt = (f'machine = {machine}\ncpu_type = {cpu}\nmemc_type = {memc}\nmem_size = {mem}\n'
            f'rom_set = riscos200\nmonitor_type = {mon}\nfdc_type = {fdc}\nst506_present = {st}\n'
            f'support_rom_enabled = 0\nrenderer_driver = software\n')
     if disc:
         txt += f'disc_name_0 = {disc}\n'
+    for drive, file, cylinders in others:
+        if drive < 4:
+            txt += f'disc_name_{drive} = {file}\n'
+        else:
+            txt += (f'hd{drive}_fn = {file}\nhd{drive}_cylinders = {cylinders}\n'
+                    f'hd{drive}_heads = {mkadfs.HEADS}\nhd{drive}_sectors = {mkadfs.SPT}\n')
     open(f'{ARC}/configs/camp_{name}.cfg', 'w').write(txt)
     return f'camp_{name}'
 
@@ -123,8 +130,9 @@ class Hang(Exception):
     pass
 
 class Session:
-    def __init__(self, cfg='a3000_1m', disc=None, tag=None, display=':97', extra_env=None, rom=None):
-        self.cfg, self.rom, self.disc = cfg, rom or ROM, disc
+    def __init__(self, cfg='a3000_1m', disc=None, tag=None, display=':97', extra_env=None, rom=None,
+                 others=()):
+        self.cfg, self.rom, self.disc, self.others = cfg, rom or ROM, disc, others
         self.tag = tag or cfg
         self.display = display
         self.env = dict(os.environ, DISPLAY=display, SDL_AUDIODRIVER='dummy', ARC_TRACE='1')
@@ -140,7 +148,7 @@ class Session:
             if f != 'roms.txt':
                 os.remove(f'{ARC}/roms/riscos200/{f}')
         shutil.copy(self.rom, f'{ARC}/roms/riscos200/rom')
-        cfgname = write_cfg(self.cfg, self.disc)
+        cfgname = write_cfg(self.cfg, self.disc, self.others)
         self.xvfb = subprocess.Popen(['Xvfb', self.display, '-screen', '0', '1280x1024x24'],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1)

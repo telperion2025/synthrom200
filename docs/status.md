@@ -15,7 +15,7 @@ make check      # generator unit tests + ROM hash + Arculator boot/keyboard test
 | `make rom-test` (`asm_test`) | all passed |
 | `make verify-rom` | OK |
 | `make arculator` (1, 2, 4 MB A3000) | PASS on all three |
-| `make programs` (programs from a floppy, 1 MB A3000) | PASS |
+| `make programs` (programs from floppies and hard discs, A3000 and A440/1) | PASS |
 | `make camp` (boot camp, `camp-out/report.md`) | last full run 2026-12-11, before programs could run: 17/18 machines booted and 26 of 27 failing-behaviour checks failed |
 
 `make arculator` (scripts/arculator-test.sh) builds Arculator at a pinned
@@ -71,7 +71,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   (`rom/c/path.c`). ADFS files can be opened for
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
   3 extend a file, moving it when the space after it is used. Up to
-  16 files can be open. `OS_FSControl` 25 renames. Only old-map discs (ADFS L and D) can be written.
+  16 files can be open. `OS_FSControl` 25 renames. Only old-map discs (ADFS L, D and the
+  hard discs of RISC OS 2) are understood, not E format.
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
@@ -120,7 +121,18 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*Set Sys$Time 12:34:56` set the clock and its chip. The chip only counts
   the year modulo 4; the year itself is in the CMOS RAM. Where that holds an
   old year, as in a new Arculator set-up, it has to be set once.
-- **Discs:** boot only reads the disc in drive 0; it does not write to it.
+- **Discs** (`rom/c/disc.c`): floppy drives 0 to 3 and hard discs 4 and 5, by
+  number (`:4.$.File`) or name (`::HardDisc4.$.File`), all in use at once.
+  Directories of 47 entries (L) and 77 (D and hard discs) can be read and
+  changed. Files and directories can be renamed into another directory. Boot
+  only reads the disc in drive 0; it does not write to it.
+- **Hard discs** (`rom/c/hard.c`): those on the ST506 controller of the A400
+  machines, an HD63463, written from its data sheet. The number of heads,
+  sectors and cylinders comes from the disc record in the boot block. A read
+  or write that fails is tried again. Limits: 256-byte sectors, 8 heads,
+  1024 cylinders; a disc must be formatted already, as there is no formatter
+  (`scripts/camp/mkadfs.py` makes images); the defect list is not used;
+  write precompensation is off. It has not been tried on a real machine.
 - **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
   RAM module area at &1800000 with the built-in modules' list head at 0x564; module
   init routines run (silently) before ADFS is registered.
@@ -165,8 +177,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   implemented.
 - **Filing commands** (`rom/commands.h`, for ADFS discs): `*Access`,
   `*Append`, `*Build`, `*Cat`, `*CDir`, `*Close`, `*Compact`, `*Copy`,
-  `*Count`, `*Create`, `*Delete`, `*Dir`, `*Dump`, `*EnumDir`, `*Ex`,
-  `*FileInfo`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Print`,
+  `*Count`, `*Create`, `*Delete`, `*Dir`, `*Dismount`, `*Drive`, `*Dump`, `*EnumDir`, `*Ex`,
+  `*FileInfo`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Mount`, `*Print`,
   `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*Stamp`, `*Type`,
   `*Up`, `*Wipe`, and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
   2 does, wildcards in the last name; mistakes print the syntax. New files
@@ -270,14 +282,14 @@ project's own.
   Commands `*WimpSlot`, `*WimpTask`, `*IconSprites`, `*Pointer`.
 - **Task manager** (`manager.c`): tasks with their memory, starting and ending
   them, changing the mode, and a command line with F12.
-- **Filer** (`filer.c`): windows with the files of directories as icons or
+- **Filer** (`filer.c`): an icon for the floppy drive and each hard disc; windows with the files of directories as icons or
   with full information, sorted by name, type, size or date; opening and
   running by a double click; copying by dragging (with Shift: moving); menus
   to copy, rename, delete, protect, set types and make directories. It passes
   files to applications and takes files saved by them. Commands
   `*Filer_OpenDir`, `*Filer_CloseDir`, `*Filer_Run`, `*Filer_Boot`.
 
-Missing: outline fonts, sprites for the tools of windows, hard discs, the RAM
+Missing: outline fonts, sprites for the tools of windows, the RAM
 disc and the network, the palette utility, and starting in the desktop after
 a reset.
 

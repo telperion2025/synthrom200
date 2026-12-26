@@ -47,7 +47,19 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_STATE   (RMA_BASE + 0x3880u)  /* +0 frame address for oc_abort,
                                           * +4 not 0: OC_BUF not yet on disc,
                                           * +8 not 0: in OS_ReadLine */
-#define OC_DIR     0x3800u      /* directory buffer: entries from +5 */
+#define OC_DIR     0x4400u      /* directory buffer: entries from +5 */
+#define OC_DINFO   0x4D00u      /* about it, words: c/disc.c */
+#define DI_VALID   0x00u        /* 0: the last one could not be read, */
+#define DI_SECTOR  0x04u
+#define DI_PARENT  0x08u        /* sector of its parent */
+#define DI_LIMIT   0x0Cu        /* most entries it can have */
+#define DI_REASON  0x10u        /* because no disc has that name */
+#define DI_NAME    0x18u        /* 12 bytes, ends with 0 */
+#define OC_DRIVES  0x40u        /* +: for each drive, 1: the last sector was
+                                 * read without an error, 0: not, others: the
+                                 * drive was empty, not before that time */
+#define DINFO(rd, off) do { I(A_MOV_IMM(rd, OC_DINFO)); \
+                            I(A_LDR(rd, rd, off)); } while (0)
 #define OC_VARS    (RMA_BASE + 0x1000u)  /* system variables */
 #define OC_NVARS   32
 #define OC_VARSIZE 0x140u       /* +0 type + 1, +4 length, +8 see clock.h, +16 name, +64 value */
@@ -72,6 +84,7 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_CHANGED,   0x0C8, "Disc changed") \
     X(E_WRITE,     0x0C7, "Disc error") \
     X(E_BADNAME,   0x0CC, "Bad name") \
+    X(E_NODISC,    0x0D4, "Disc not found") \
     X(E_NOTDIR,    0x0AF, "Not a directory") \
     X(E_RENAME,    0x0B0, "Bad rename") \
     X(E_EXISTS,    0x0C4, "Already exists") \
@@ -354,7 +367,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(9, OC_TEXT));
     I(A_LDR(5, 9, OC_TAG));
     I(A_SUBS_IMM(5, 5, 1));
-    BMI("oc_flush_end");
+    BLO("oc_flush_end");                        /* drives 4 to 7 have bit 31 */
     I(A_MOV_IMM(7, OC_BUF));
     CALL("x_write");
     I(A_CMP_IMM(0, 0));
@@ -450,11 +463,13 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     }
     L("oc_grow_move");
     I(A_LDR(0, 13, 4));
+    I(A_LDR(1, 9, OF_DIR));                     /* on the same disc */
     CALL("x_alloc");
     I(A_CMP_IMM(0, 0));
     BNE("oc_grow_got");
     I(A_STR(10, 13, 4));                        /* no room for spare ones */
     I(A_MOV_REG(0, 10));
+    I(A_LDR(1, 9, OF_DIR));
     CALL("x_alloc");
     I(A_CMP_IMM(0, 0));
     ABORT_IF(IF_EQ, E_FULL);
@@ -514,18 +529,15 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     PUSH(0x5FFFu);
     RECORD(9);
     I(A_MOV_IMM(0, 0));
-    I(A_MOV_IMM(1, OC_NAME));
-    I(A_STR(0, 1, 0xF8));                       /* really read the directory */
+    I(A_MOV_IMM(1, OC_DINFO));
+    I(A_STR(0, 1, DI_VALID));                   /* really read the directory */
     I(A_LDR(5, 9, OF_DIR));
-    I(A_MOV_IMM(7, OC_DIR));
-    PUSH(0x0210u);
     CALL("x_read_dir");
-    POP(0x0210u);
     I(A_CMP_IMM(0, 0));
     ABORT_IF(IF_EQ, E_DISC);
     I(A_MOV_IMM(8, OC_DIR));
     I(A_ADD_IMM(8, 8, 5));
-    I(A_MOV_IMM(3, 47));
+    DINFO(3, DI_LIMIT);
     L("oc_entry_next");
     I(A_MOV_REG(0, 9));
     CALL("oc_same_name");
@@ -568,10 +580,6 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     /* Writes OC_DIR to sector r5. */
     L("oc_write_dir");
     PUSH(0x4000u);
-    I(A_MOV_IMM(7, OC_DIR));
-    I(A_ADD_IMM(1, 7, 0x400));
-    I(A_MOV_IMM(0, 0));
-    I(A_STRB(0, 1, 0xFF));                      /* no directory check byte */
     CALL("x_write_dir");
     I(A_CMP_IMM(0, 0));
     ABORT_IF(IF_EQ, E_WRITE);
@@ -1020,8 +1028,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_TST_IMM(0, 0x80));                      /* D attribute */
     I(COND_EQ(A_MOV_IMM(9, 1)));
     L("oc_resolve_dir");
-    I(A_MOV_IMM(11, OC_NAME));                  /* sector of the buffered dir */
-    I(A_LDR(11, 11, 0xFC));
+    DINFO(11, DI_SECTOR);                       /* of the buffered dir */
     I(A_CMP_IMM(9, 0));                         /* never: clears Z */
     RET();
 
@@ -1032,60 +1039,23 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_resolve");
     POP(0x4000u);
     I(COND_NE(A_MOV_REG(15, 14)));
-    I(A_MOV_IMM(1, OC_NAME));
-    I(A_LDR(1, 1, 0xF8));                       /* a directory was read? */
+    I(A_MOV_IMM(1, OC_DINFO));
+    I(A_LDR(0, 1, DI_REASON));
+    I(A_CMP_IMM(0, 0));
+    ABORT_IF(IF_NE, E_NODISC);
+    I(A_LDR(1, 1, DI_VALID));                   /* a directory was read? */
     I(A_CMP_IMM(1, 0));
     ABORT_IF(IF_EQ, E_DISC);
     I(A_CMP_R(0, 0));
     RET();
 
-    /* Copies the name at r1 to OC_NAME, ended by 0.  A filing system name
-     * ("ADFS:") and a disc ("ADFS::name." or ":0.") are left out: there is
-     * one of each.  Uses r0, r1, r4, r12. */
+    /* Copies the name at r1 to OC_NAME, ended by 0, without a filing system
+     * and with a drive for a disc.  Uses r0. */
     L("oc_copy_name");
-    I(A_MOV_REG(4, 1));
-    I(A_MOV_IMM(12, 0));                        /* after the last colon */
-    L("oc_name_colon");
-    I(A_LDRB_POST(0, 4, 1));
-    I(A_CMP_IMM(0, ':'));
-    I(COND_EQ(A_MOV_REG(12, 4)));
-    I(A_CMP_IMM(0, 0x20));
-    BHI("oc_name_colon");
-    I(A_CMP_IMM(12, 0));
-    BEQ("oc_name_start");
-    I(A_SUB_IMM(4, 12, 1));
-    I(A_CMP_R(4, 1));                           /* a disc after ":" or "::" */
-    I(A_MOV_REG(1, 12));
-    BEQ("oc_name_disc");
-    I(A_SUB_IMM(4, 4, 1));
-    I(A_LDRB(0, 4, 0));
-    I(A_CMP_IMM(0, ':'));
-    BNE("oc_name_start");
-    L("oc_name_disc");
-    I(A_LDRB(0, 1, 0));
-    I(A_CMP_IMM(0, 0x21));
-    BLO("oc_name_root");
-    I(A_ADD_IMM(1, 1, 1));
-    I(A_CMP_IMM(0, '.'));
-    BNE("oc_name_disc");
-    B("oc_name_start");
-    L("oc_name_root");
-    I(A_MOV_IMM(4, OC_NAME));
-    I(A_MOV_IMM(0, '$'));
-    I(A_STR(0, 4, 0));
-    RET();
-    L("oc_name_start");
-    I(A_MOV_IMM(4, OC_NAME));
-    L("oc_resolve_name");
-    I(A_LDRB_POST(0, 1, 1));
-    I(A_CMP_IMM(0, 0x21));
-    I(COND_LO(A_MOV_IMM(0, 0)));
-    I(A_TST_IMM(4, 0x80));                      /* long enough */
-    I(COND_NE(A_MOV_IMM(0, 0)));
-    I(A_STRB_POST(0, 4, 1));
-    I(A_CMP_IMM(0, 0));
-    BNE("oc_resolve_name");
-    RET();
+    PUSH(0x4000u);
+    I(A_MOV_IMM(0, OC_NAME));
+    CALL("x_copy_name");
+    POP(0x8000u);
 
     /* Fails unless the last part of OC_NAME can be the name of a new object.
      * oc_check_name returns r0 = 0 if it can.  Uses r0-r3. */
@@ -1314,7 +1284,6 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(5, 0));
     I(COND_EQ(A_MOV_IMM(5, 2)));                /* root */
     L("oc_read_dir_go");
-    I(A_MOV_IMM(7, OC_DIR));
     CALL("x_read_dir");
     POP(0x4000u);
     I(A_CMP_IMM(0, 0));
@@ -1326,9 +1295,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(5, 0));
     CALL("oc_read_dir");
     I(A_LDR(2, 13, F_R2));
-    I(A_MOV_IMM(7, OC_DIR));
-    I(A_ADD_IMM(7, 7, 0x4C0));
-    I(A_ADD_IMM(7, 7, 0x0C));                   /* directory name at +1228 */
+    I(A_MOV_IMM(7, OC_DINFO));
+    I(A_ADD_IMM(7, 7, DI_NAME));
     I(A_ADD_IMM(3, 2, 2));
     I(A_MOV_IMM(4, 0));
     L("oc_csd_char");
@@ -1373,7 +1341,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(10, 13, F_R3));                     /* entries wanted */
     I(A_MOV_IMM(9, 0));                         /* entries read */
     L("oc_names_next");
-    I(A_CMP_IMM(4, 47));
+    DINFO(0, DI_LIMIT);
+    I(A_CMP_R(4, 0));
     BHS("oc_names_last");
     I(A_MOV_LSL(8, 4, 5));
     I(A_SUB_REG(8, 8, 4));

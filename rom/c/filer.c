@@ -24,7 +24,7 @@ typedef struct dir {
 typedef struct {
     u32 block[64];
     dir *dirs;
-    int drive_icon;
+    int drive_icons[8], drive;                  /* or -1; that of the menu */
     u32 menu[MENU_WORDS], display[MENU_WORDS], files[MENU_WORDS], copy[32], rename[32],
         info[MENU_WORDS], create[32], type[32], access[64];
     char new_name[16], dir_name[16], copy_name[PATH], type_name[12];
@@ -588,6 +588,32 @@ static void open_menu(dir *d, int i, int x, int y)
     menu_item(&m, 0, 0, "Read again");
     wimp(0x14, 0, F->menu, x, y);
 }
+static void open_disc(int drive)
+{
+    char path[] = "adfs::0.$";
+    path[6] += drive;
+    new_dir(path);
+}
+/* The drive of an icon on the icon bar, or -1. */
+static int drive_of(u32 icon)
+{
+    int i;
+    for (i = 7; i >= 0 && F->drive_icons[i] != (int)icon; i--) ;
+    return i;
+}
+/* Is the directory on the disc in that drive? */
+static int is_on(const dir *d, int drive)
+{
+    char path[] = "adfs::0", name[PATH];
+    path[6] += drive;
+    mem_copy(name, d->path, sizeof name);
+    name[7] = name[7] == '.' ? 0 : name[7];
+    if (same(name, path)) return 1;
+    add(add(name, "adfs::"), disc_called(drive));
+    mem_copy(F->line, d->path, PATH);
+    F->line[str_len(name)] = 0;
+    return same(name, F->line);
+}
 static void disc_menu(int x)
 {
     maker m;
@@ -651,13 +677,20 @@ static void menu_choice(const u32 *b)
 {
     dir *d = F->of;
     if (!d) {
-        if (b[0] == 0) new_dir("adfs::0.$");
-        if (b[0] == 1) task_command("Free", "");
-        if (b[0] == 2) task_command("Compact", "");
+        char name[] = " :0";
+        name[2] += F->drive;
+        if (b[0] == 0) open_disc(F->drive);
+        if (b[0] == 1) task_command("Free", name);
+        if (b[0] == 2) task_command("Compact", name);
         if (b[0] == 3) {
-            while (F->dirs) close_dir(F->dirs);
+            dir *next;
+            for (d = F->dirs; d; d = next) {
+                next = d->next;
+                if (is_on(d, F->drive)) close_dir(d);
+            }
             F->booted_end = 0;
-            run_command("Close");
+            add(add(F->line, "Dismount"), name);
+            complain(run_command(F->line));
         }
         return;
     }
@@ -697,8 +730,11 @@ static void clicked(const u32 *b)
     u32 what = b[2];
     window *w;
     if (b[3] == ~1u) {
+        i = drive_of(b[4]);
+        if (i < 0) return;
+        F->drive = i;
         if (what == MENU) disc_menu(x - 64);
-        else new_dir("adfs::0.$");
+        else open_disc(i);
         return;
     }
     if (!d || !(w = find_window(d->window))) return;
@@ -805,15 +841,25 @@ static void message(u32 *b)
 
 void filer_task(void)
 {
-    static const u32 on_bar[9] = { ~1u, 0, 0, 80, 100, I_SPRITE | I_TEXT | I_HCENTRE | I_INDIRECT
-        | 3 << 12 | 7 << 24 | 1u << 28, (u32)":0", (u32)"Sfloppydisc", 3 };
+    static const char names[8][3] = { ":0", ":1", ":2", ":3", ":4", ":5", ":6", ":7" };
+    int i;
     u32 q[11] = { 200, 0x4B534154, (u32)"Filer" }, *b;
     F = get_room(sizeof *F);
     if (!F) return;
     mem_set(F, 0, sizeof *F);
     swi(0x400C0, q);
     filer_handle = q[1];
-    F->drive_icon = wimp(2, 0, (void *)on_bar, 0, 0);
+    for (i = 0; i < 8; i++) {
+        u32 icon[9] = { ~1u, 0, 0, 80, 100, I_SPRITE | I_TEXT | I_HCENTRE | I_INDIRECT
+            | 3 << 12 | 7 << 24 | 1u << 28, (u32)names[i], (u32)"Sfloppydisc", 3 };
+        F->drive_icons[i] = -1;
+        if (i >= 4) {
+            u32 look[6] = { 5, (u32)names[i] };         /* a disc that was */
+            icon[7] = (u32)"Sharddisc";
+            if (!hard_present(i)) swi(OS_File, look);   /* not ready then? */
+        }
+        if (!i || (i >= 4 && hard_present(i))) F->drive_icons[i] = wimp(2, 0, icon, 0, 0);
+    }
     b = F->block;
     for (;;) {
         switch (wait_event(1, b, 0)) {

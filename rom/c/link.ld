@@ -4,7 +4,7 @@
  * fixed addresses are those of BASIC, in its application space, and those of
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
-CODE = 0x03825000;
+CODE = 0x03826000;
 ENTRY(basic_module)
 SECTIONS
 {

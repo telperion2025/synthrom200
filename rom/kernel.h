@@ -3,7 +3,8 @@
  *
  * Included by oscalls.h after modules.h.  The address of each function is in
  * the C code's image, in the order of kernel_calls here.  They are entered in
- * SVC mode with their arguments in r0-r3 and use r0-r3 and r12.
+ * SVC mode with their arguments in r0-r3 and use r0-r3 and r12.  C code
+ * calls x_read and x_write here through their addresses at DISC_CALLS.
  */
 #ifndef ROM_KERNEL_H
 #define ROM_KERNEL_H
@@ -11,13 +12,18 @@
 #define K_BASE     (RMA_BASE + 0x6300u) /* workspace, as in c/link.ld */
 #define K_SIZE     0x0F00u
 #define K_TABLE    (CI_BASE + 0x40u)
+#define DISC_CALLS 0x759F4u     /* ROM offset, as in c/calls.S */
 
 static const char *const kernel_calls[] = {
     "kc_start", "kc_mode", "kc_vsync", "kc_hide_cursor",
     "kc_mouse_move", "kc_mouse_button", "kc_mouse", "kc_word21",
     "kc_byte106", "kc_vdu23", "kc_cursors", "kc_flush_mouse",
     "kc_read_map", "kc_set_map", "kc_program_end",
-    "kc_ecf_origin", "kc_path", "kc_fpe", "kc_fault", "kc_fscontrol" };
+    "kc_ecf_origin", "kc_path", "kc_fpe", "kc_fault", "kc_fscontrol",
+    "kc_name", "kc_drive", "kc_disc_name", "kc_resolve", "kc_read_dir",
+    "kc_write_dir", "kc_allocate", "kc_extend", "kc_release", "kc_save",
+    "kc_delete", "kc_mkdir", "kc_rename", "kc_compact",
+    "kc_hard" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -71,6 +77,72 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     PUSH(0x500Eu);
     CALL("kc_mouse_button");
     POP(0x900Eu);
+
+    /* ---- discs: c/disc.c ----
+     * All keep r1-r12 but for what they return; r0 = the result, 0 if it
+     * failed.  A sector has its drive in the top three bits. */
+    /* r1 = name -> r5 = sector, r6 = length, r8 = entry, or 0 */
+    L("x_resolve");
+    PUSH(0x5FFEu);
+    I(A_MOV_REG(0, 1));
+    I(A_SUB_IMM(13, 13, 12));
+    I(A_MOV_REG(1, 13));
+    CALL("kc_resolve");
+    I(A_LDMIA(13, 0x000Eu));
+    I(A_CMP_IMM(0, 0));
+    for (unsigned i = 0; i < 3; i++)            /* r5, r6 and r8 */
+        I(COND_NE(A_STR(1 + (int)i, 13, i < 2 ? 16 + 4 * i : 28)));
+    POP(0x9FFEu);
+    /* r1 = name, r2 = load, r3 = exec, [sp] = start, end of the data */
+    L("x_save");
+    PUSH(0x5FFEu);
+    I(A_MOV_REG(0, 1));
+    I(A_MOV_REG(1, 2));
+    I(A_MOV_REG(2, 3));
+    I(A_ADD_IMM(3, 13, 4 * 13));
+    CALL("kc_save");
+    POP(0x9FFEu);
+    /* As x_read and x_write, for hard discs: sector r5 at r7 -> r0, r7. */
+    static const char *const hard[] = { "hd_read", "hd_write" };
+    for (unsigned i = 0; i < 2; i++) {
+        L(hard[i]);
+        PUSH(0x5FFEu);
+        I(A_ADD_IMM(0, 7, 0x100));
+        I(A_STR(0, 13, 24));
+        I(A_MOV_IMM(0, i));
+        I(A_MOV_REG(1, 5));
+        I(A_MOV_REG(2, 7));
+        I(A_MOV_IMM(3, 1));
+        CALL("kc_hard");
+        POP(0x9FFEu);
+    }
+    static const struct { const char *name, *to; int r0, r1; } discs[] = {
+        { "x_read_dir", "kc_read_dir", 5, 1 },  /* r5 = sector */
+        { "x_write_dir", "kc_write_dir", 5, 1 },
+        { "x_alloc", "kc_allocate", 0, 1 },     /* r0 sectors, r1 = directory */
+        { "x_extend", "kc_extend", 0, 1 },      /* r0 sectors at r1 */
+        { "x_free", "kc_release", 0, 1 },       /* r0 = sector, r1 = count */
+        { "x_delete", "kc_delete", 1, 1 },      /* r1 = name */
+        { "x_mkdir", "kc_mkdir", 1, 1 },
+        { "x_rename", "kc_rename", 1, 2 },      /* r1 = old, r2 = new name */
+        { "x_compact", "kc_compact", 5, 1 },    /* r5 = drive */
+        { "x_copy_name", "kc_name", 1, 0 },     /* r1 = name, r0 = to */
+        { "x_drive", "kc_drive", 1, 1 },        /* r1 = name of a drive */
+        { "x_disc_name", "kc_disc_name", 5, 1 } }; /* r5 = drive, r1 = to */
+    for (unsigned i = 0; i < sizeof discs / sizeof discs[0]; i++) {
+        L(discs[i].name);
+        PUSH(0x5FFEu);
+        if (discs[i].r1 == 0) {
+            I(A_MOV_REG(2, 0));
+            I(A_MOV_REG(0, 1));
+            I(A_MOV_REG(1, 2));
+        } else {
+            if (discs[i].r0) I(A_MOV_REG(0, discs[i].r0));
+            if (discs[i].r1 != 1) I(A_MOV_REG(1, discs[i].r1));
+        }
+        CALL(discs[i].to);
+        POP(0x9FFEu);
+    }
 
     *cp = c;
     *pcp = pc;
