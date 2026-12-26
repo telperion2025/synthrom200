@@ -9,7 +9,8 @@ the top-level [NOTICE](../NOTICE)).
   build on non-encodable immediates, out-of-range offsets or branches,
   overlapping fixed ROM/RAM ranges and ARM2-illegal `MUL` forms.
 - `c/` holds the parts written in C: BBC BASIC, the mouse, pointer, memory
-  map and patterns of the kernel (`kernel.c`), paths (`path.c`), the window manager (`wimp*.c`), the
+  map and patterns of the kernel (`kernel.c`), paths (`path.c`), discs and
+  directories (`disc.c`), hard discs (`hard.c`), the window manager (`wimp*.c`), the
   desktop (`manager.c`, `filer.c`), the Shared C Library (`clib*`) and the
   floating point instructions (`fpe*`, `real*`). `c/build.sh` compiles them for the ARM2
   into `c/image.inc`, which is in the repository, so that building the ROM

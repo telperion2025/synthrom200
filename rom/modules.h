@@ -37,7 +37,7 @@
 #define MH_NAMES   0x24u
 
 /* The modules written in C (c/): their addresses, 0, and their code. */
-#define CI_BASE    0x25000u     /* ROM offset, as in c/link.ld */
+#define CI_BASE    0x26000u     /* ROM offset, as in c/link.ld */
 #define CI_END     0x70000u
 static const uint32_t c_image[] = {
 #include "c/image.inc"

@@ -10,13 +10,18 @@ Layout from the RISC OS PRMs (old-map ADFS):
   26-byte entries, tail with name/parent/title, sequence, "Hugo".
 Image offset = logical sector * 256 (ADL images are side-interleaved).
 
+A hard disc has new directories instead: 2048 bytes, "Nick", 77 entries with
+an attribute byte, the root at sector 4, and a boot block at sector 12.
+
 Also reads images back (list_dir, check_disc) so tests can inspect what the
 ROM wrote.  Usage: mkadfs.py [out.adl]
 """
 import struct, sys
 
 SECT, TOTAL = 256, 2 * 80 * 16
+HEADS, SPT = 4, 32                              # of the hard discs made here
 img = bytearray(SECT * TOTAL)
+new_dirs = False
 
 def checksum(b):
     s = 255
@@ -42,10 +47,31 @@ def typed(filetype, stamp=0x0000000000):
     load = 0xFFF00000 | (filetype << 8) | ((stamp >> 32) & 0xFF)
     return load, stamp & 0xFFFFFFFF
 
+def dir_check(d):
+    """The check byte of a new directory."""
+    s, i, end = 0, 0, 5
+    while d[end]:
+        end += 26
+    def add(v):
+        nonlocal s
+        s = v ^ (s >> 13 | s << 19 & 0xFFFFFFFF)
+    while i + 4 <= end:
+        add(int.from_bytes(d[i:i + 4], 'little'))
+        i += 4
+    for v in d[i:end]:
+        add(v)
+    add(d[2007])
+    for i in range(2008, 2044, 4):
+        add(int.from_bytes(d[i:i + 4], 'little'))
+    return (s ^ s >> 8 ^ s >> 16 ^ s >> 24) & 255
+
+def dir_size():
+    return 2048 if new_dirs else 1280
+
 def make_dir(sector, parent, name, title, entries):
-    d = bytearray(1280)
+    d = bytearray(dir_size())
     d[0] = 1
-    d[1:5] = b'Hugo'
+    d[1:5] = b'Nick' if new_dirs else b'Hugo'
     off = 5
     for e in sorted(entries, key=lambda e: e['name'].lower()):
         nm = e['name'].encode()[:10]
@@ -54,13 +80,24 @@ def make_dir(sector, parent, name, title, entries):
         # attribute bits in the top bit of name bytes: 0 R, 1 W, 2 L, 3 D
         attrs = e.get('attrs', 'RW' if not e.get('dir') else 'DL')
         for i, a in enumerate('RWLD'):
-            if a in attrs:
+            if a in attrs and new_dirs:
+                d[off + 25] |= 1 << i
+            elif a in attrs:
                 nm[i] |= 0x80
         d[off:off + 10] = nm
         struct.pack_into('<III', d, off + 10, e['load'], e['exec'], e['len'])
         put3(d, off + 22, e['sector'])
-        d[off + 25] = 1
+        if not new_dirs:
+            d[off + 25] = 1
         off += 26
+    if new_dirs:
+        put3(d, 2010, parent)
+        d[2013:2032] = (title.encode() + b'\r' + b'\0' * 19)[:19]
+        d[2032:2042] = (name.encode() + b'\r' + b'\0' * 10)[:10]
+        d[2042:2047] = d[:5]
+        d[2047] = dir_check(d)
+        img[sector * SECT:sector * SECT + 2048] = d
+        return
     d[off] = 0  # end of entries
     tail = 1280 - 53
     d[tail] = 0
@@ -79,13 +116,33 @@ def file_entry(name, data, filetype=None, load=None, exe=None):
         load, exe = typed(filetype)
     return dict(name=name, load=load, exec=exe, len=len(data), sector=s)
 
-def build(path, programs=None):
-    """programs: extra Absolute files for the root directory, {name: bytes}."""
-    global next_free
-    img[:] = bytes(len(img))
-    next_free = 2
-    root = alloc(1280)
-    assert root == 2
+def boot_block(cylinders):
+    """No defects, and how the disc is divided."""
+    b = bytearray(512)
+    struct.pack_into('<I', b, 0, 0x20000000)
+    b[0x1C0:0x1C4] = bytes([8, SPT, HEADS, 0])  # log2 sector size, sectors, heads
+    struct.pack_into('<I', b, 0x1C0 + 16, cylinders * HEADS * SPT * SECT)
+    s = 0
+    for v in b[:511]:
+        s = (s & 255) + (s >> 8) + v
+    b[511] = (s & 255) + (s >> 8) & 255
+    return b
+
+def build(path, programs=None, disc='BootCamp', cylinders=0):
+    """programs: extra Absolute files for the root directory, {name: bytes}.
+    cylinders: of a hard disc."""
+    global next_free, new_dirs
+    new_dirs = cylinders > 0
+    total = cylinders * HEADS * SPT if new_dirs else TOTAL
+    img[:] = bytes(total * SECT)
+    if new_dirs:
+        img[12 * SECT:14 * SECT] = boot_block(cylinders)
+        next_free = 14
+        root = 4
+    else:
+        next_free = 2
+        root = alloc(1280)
+        assert root == 2
     # Hello: an Absolute program (load/run at &8000), hand-encoded:
     #   ADR r0,msg; SWI OS_Write0; SWI OS_NewLine; MOV r0,#'*'; SWI OS_WriteC;
     #   SWI OS_NewLine; SWI OS_Exit; msg: "Hello from a program",0
@@ -93,7 +150,7 @@ def build(path, programs=None):
                         0xEF000000, 0xEF000003, 0xEF000011) + b'Hello from a program\0'
     hello += bytes(-len(hello) % 4)
     readme = b'This disc was made for the synthrom200 boot camp.\nSecond line.\n'
-    docs = alloc(1280)
+    docs = alloc(dir_size())
     note = file_entry('Note', b'A note inside Docs.\n', filetype=0xFFF)
     make_dir(docs, root, 'Docs', 'Docs', [note])
     entries = [
@@ -101,20 +158,20 @@ def build(path, programs=None):
         file_entry('Data', bytes(range(256)) * 4, filetype=0xFFD),
         file_entry('Hello', hello, filetype=0xFF8),             # Absolute: load/run at &8000
         file_entry('Untyped', b'load and exec addresses\n', load=0x00009000, exe=0x00009000),
-        dict(name='Docs', load=0, exec=0, len=1280, sector=docs, dir=True, attrs='DL'),
+        dict(name='Docs', load=0, exec=0, len=dir_size(), sector=docs, dir=True, attrs='DL'),
     ]
     for n, d in (programs or {}).items():                       # or (type, bytes)
         t, d = d if isinstance(d, tuple) else (0xFF8, d)
         entries.append(file_entry(n, d, filetype=t))
-    make_dir(root, root, '$', 'BootCamp', entries)
+    make_dir(root, root, '$', disc, entries)
 
     # old free-space map: one free run from next_free to the end of the disc
     s0, s1 = bytearray(SECT), bytearray(SECT)
     put3(s0, 0, next_free)
-    put3(s1, 0, TOTAL - next_free)
-    disc = b'BootCamp'.ljust(10, b'\0')        # its letters alternate
+    put3(s1, 0, total - next_free)
+    disc = disc.encode().ljust(10, b'\0')      # its letters alternate
     s0[0xF7:0xFC], s1[0xF6:0xFB] = disc[::2], disc[1::2]
-    put3(s0, 0xFC, TOTAL)
+    put3(s0, 0xFC, total)
     s1[0xFB:0xFD] = b'\x34\x12'
     s1[0xFD] = 0
     s1[0xFE] = 3
@@ -130,14 +187,23 @@ def build(path, programs=None):
 def get3(b, off):
     return int.from_bytes(b[off:off + 3], 'little')
 
+def dir_bytes(data, sector):
+    """The directory at `sector`; 2 is any root."""
+    if sector == 2 and data[0x201:0x205] not in (b'Hugo', b'Nick'):
+        sector = 4
+    d = data[sector * SECT:sector * SECT + 2048]
+    return d[:1280] if d[:5] == d[1274:1279] else d
+
 def list_dir(data, sector):
-    """Entries of the Hugo directory at `sector`, in on-disc order."""
-    d = data[sector * SECT:sector * SECT + 1280]
+    """Entries of the directory at `sector`, in on-disc order."""
+    d = dir_bytes(data, sector)
+    new = len(d) == 2048
     out, off = [], 5
-    while off + 26 <= 1280 - 53 and d[off]:
+    while off < 5 + 26 * (77 if new else 47) and d[off]:
         raw = d[off:off + 10]
+        bits = d[off + 25] if new else sum((c >> 7) << i for i, c in enumerate(raw))
         name = bytes(c & 0x7F for c in raw).split(b'\r')[0].split(b'\0')[0].decode('latin-1')
-        attrs = ''.join(a for i, a in enumerate('RWLD') if raw[i] & 0x80)
+        attrs = ''.join(a for i, a in enumerate('RWLD') if bits >> i & 1)
         load, exe, ln = struct.unpack_from('<III', d, off + 10)
         out.append(dict(name=name, attrs=attrs, load=load, exec=exe, len=ln, sector=get3(d, off + 22)))
         off += 26
@@ -167,12 +233,25 @@ def check_disc(path):
     total = get3(s0, 0xFC)
     nfree = s1[0xFE] // 3
     free = sum(get3(s1, i * 3) for i in range(nfree))
-    owned, shared, unsorted, names, seen = set(range(2)), [], [], {}, set()
-    def walk(sector, path):
+    hard = data[0x201:0x205] not in (b'Hugo', b'Nick')
+    owned, shared, unsorted, names, seen = set(range(14 if hard else 2)), [], [], {}, set()
+    broken = [] if s0[255] == checksum(s0) and s1[255] == checksum(s1) else ['map']
+    def walk(sector, path, parent):
         if sector in seen:
             return
         seen.add(sector)
-        owned.update(range(sector, sector + 5))
+        d = dir_bytes(data, sector)
+        up, name = (get3(d, 2010), d[2032:2042]) if hard else (get3(d, 1238), d[1228:1238])
+        name = name.split(b'\r')[0].split(b'\0')[0].decode('latin-1')
+        if (d[:5] != d[-6:-1] or d[1:5] not in (b'Hugo', b'Nick') or up != parent
+                or name.lower() != path.split('.')[-1].lower()
+                or d[-1] != (dir_check(d) if hard else 0)):
+            broken.append(path)
+        if sector > 2:
+            owned.update(range(sector, sector + len(d) // SECT))
+        elif not hard:
+            owned.update(range(2, 7))
+        sector = 4 if hard and sector == 2 else sector
         ents = list_dir(data, sector)
         names[path] = [e['name'] for e in ents]
         keys = [e['name'].lower() for e in ents]
@@ -180,16 +259,16 @@ def check_disc(path):
             unsorted.append(path)
         for e in ents:
             if 'D' in e['attrs']:
-                walk(e['sector'], path + '.' + e['name'])
+                walk(e['sector'], path + '.' + e['name'], sector)
             else:
                 for n in range(e['sector'], e['sector'] + (e['len'] + SECT - 1) // SECT):
                     shared.append(n) if n in owned else owned.add(n)
-    walk(2, '$')
+    walk(2, '$', 4 if hard else 2)
     freeset = set()
     for i in range(nfree):
         st = get3(s0, i * 3)
         freeset.update(range(st, st + get3(s1, i * 3)))
-    return dict(names=names, unsorted=unsorted, total=total, free=len(freeset), used=len(owned),
+    return dict(names=names, unsorted=unsorted, broken=broken, total=total, free=len(freeset), used=len(owned),
                 overlap=len(owned & freeset) + len(shared), lost=total - len(owned | freeset))
 
 if __name__ == '__main__':

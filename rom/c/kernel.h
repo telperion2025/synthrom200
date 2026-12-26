@@ -42,4 +42,15 @@ typedef struct { u32 r4, r5, r6, r7, r8, r9, r10, lr, r11, number, r0, r1, r2, r
 
 void wimp_reset(void);                          /* wimp.c: no desktop */
 void path_reset(void);                          /* path.c */
+void disc_reset(void);                          /* disc.c */
+u32 k_hard(u32 write, u32 sector, u8 *p, u32 n);  /* hard.c: n sectors */
+void hard_reset(void);
+void hdc_in(u8 *p);                             /* calls.S: a sector */
+void hdc_out(const u8 *p);
+u32  irqs_off(void);                            /* gives what they were */
+void irqs_back(u32 were);
+int hard_ready(u32 drive);                      /* asks the controller */
+int hard_present(u32 drive);                    /* is there such a drive? */
+const char *disc_called(u32 drive);             /* the name last read there */
+int disc_sector(u32 write, u32 sector, u8 *p);  /* calls.S: 1, or 0 */
 #endif

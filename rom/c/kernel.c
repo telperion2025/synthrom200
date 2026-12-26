@@ -450,6 +450,8 @@ void k_start(void)
     k.hidden = 0;
     wimp_reset();
     path_reset();
+    disc_reset();
+    hard_reset();
     read_pages();
     k_mode();
     k.x = (k.right + 1) / 2;

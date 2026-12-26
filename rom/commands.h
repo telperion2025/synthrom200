@@ -22,9 +22,9 @@
 #define W_VARS     0x240u
 #define W_DIR      0x300u       /* what comes before the matched names */
 #define W_DST      0x400u       /* destination of *Copy */
-#define W_LIST     0x500u       /* matched names, 47 entries of 32 bytes */
-#define W_COPY     0xB00u       /* file data */
-#define W_COPYSIZE 0x1F00u
+#define W_LIST     0x500u       /* matched names, 77 entries of 32 bytes */
+#define W_COPY     0xF00u       /* file data */
+#define W_COPYSIZE 0x1B00u
 #define CM_SIZE    (W_COPY + W_COPYSIZE)
 
 #define V_SP       0x00u        /* stack pointer to leave with */
@@ -76,13 +76,16 @@
     X(stamp,    "Stamp",    "<file>") \
     X(count,    "Count",    "<objects>") \
     X(enumdir,  "EnumDir",  "<directory> <file> [<pattern>]") \
-    X(free,     "Free",     "") \
-    X(map,      "Map",      "") \
-    X(compact,  "Compact",  "") \
+    X(free,     "Free",     "[<disc>]") \
+    X(map,      "Map",      "[<disc>]") \
+    X(compact,  "Compact",  "[<disc>]") \
     X(build,    "Build",    "<file>") \
     X(append,   "Append",   "<file>") \
     X(close,    "Close",    "") \
     X(shut,     "Shut",     "") \
+    X(drive,    "Drive",    "<drive>") \
+    X(mount,    "Mount",    "[<disc>]") \
+    X(dismount, "Dismount", "[<disc>]") \
     X(exec,     "Exec",     "[<file>]") \
     X(obey,     "Obey",     "[-v] [-c] <file> [<parameters>]") \
     X(spool,    "Spool",    "[<file>]") \
@@ -709,8 +712,9 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_STRB(0, 10, 0));
     I(A_MOV_IMM(11, 20));                       /* a broken disc may loop */
     L("cm_dirpath_up");
-    I(A_CMP_IMM(5, 0));
-    I(COND_NE(A_CMP_IMM(5, 2)));
+    I(A_BIC_IMM(0, 5, 0xE0000000u));            /* 0 or 2 on any drive */
+    I(A_BIC_IMM(0, 0, 2));
+    I(A_CMP_IMM(0, 0));
     I(COND_NE(A_CMP_IMM(11, 0)));
     BEQ("cm_dirpath_root");
     I(A_SUB_IMM(11, 11, 1));
@@ -721,7 +725,8 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("cm_readdir");
     POP(0x0020u);
     I(A_ADD_IMM(8, 7, 5));
-    I(A_MOV_IMM(6, 47));
+    I(A_BIC_IMM(9, 9, 0xE0000000u));
+    DINFO(6, DI_LIMIT);
     L("cm_dirpath_entry");
     I(A_LDRB(1, 8, 22));
     I(A_LDRB(0, 8, 23));
@@ -752,27 +757,21 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     B("cm_dirpath_up");
     L("cm_dirpath_root");
     POP(0x8000u);
-    /* Directory at r7 -> r5 = sector of its parent.  Uses r0, r8. */
+    /* r5 = sector of the parent of the directory at OC_DIR */
     L("cm_parent");
-    I(A_ADD_IMM(8, 7, 0x400));
-    I(A_LDRB(5, 8, 0xD6));                      /* sector of its parent */
-    I(A_LDRB(0, 8, 0xD7));
-    I(A_ORR_REG_LSL(5, 5, 0, 8));
-    I(A_LDRB(0, 8, 0xD8));
-    I(A_ORR_REG_LSL(5, 5, 0, 16));
+    DINFO(5, DI_PARENT);
     RET();
     /* Directory at sector r5 -> r7 = OC_DIR.  Uses r0-r4, r6, r8. */
     L("cm_readdir");
     PUSH(0x4E00u);
-    I(A_MOV_IMM(7, OC_DIR));
     CALL("x_read_dir");
     I(A_CMP_IMM(0, 0));
     STOP_IF(IF_EQ, E_DISC);
     I(A_MOV_IMM(7, OC_DIR));
     POP(0x4E00u);
     RET();
-    /* Reads the free space map and prints the name of the disc, or writes it
-     * to OW_DISC: 10 letters, in turn from map sectors 0 and 1. */
+    /* Prints the name of the disc that sector r5 is on, or writes it to
+     * OW_DISC. */
     L("cm_discname");
     PUSH(0x4000u);
     CALL("cm_disctext");
@@ -780,47 +779,42 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     SWI_(OS_Write0);
     POP(0x8000u);
     L("cm_disctext");
-    PUSH(0x4070u);
-    CALL("cm_readmap");
-    OW(6, OW_DISC);
-    I(A_MOV_IMM(4, 0x3D00));
-    I(A_ADD_IMM(4, 4, 0xF7));
-    I(A_MOV_IMM(5, 5));
-    I(A_LDRB(0, 4, 0));
-    I(A_AND_IMM(0, 0, 0x7F));
-    I(A_CMP_IMM(0, 0x20));
-    BHI("cm_disc_char");
-    I(A_MOV_IMM(0, '0'));                       /* no name: the drive */
-    I(A_STRB_POST(0, 6, 1));
-    B("cm_disc_end");
-    L("cm_disc_char");
-    for (uint32_t i = 0; i < 2; i++) {
-        I(A_LDRB(0, 4, i ? 0xFF : 0));
-        I(A_AND_IMM(0, 0, 0x7F));
-        I(A_CMP_IMM(0, 0x20));
-        BLS("cm_disc_end");
-        I(A_STRB_POST(0, 6, 1));
-    }
-    I(A_ADD_IMM(4, 4, 1));
-    I(A_SUBS_IMM(5, 5, 1));
-    BNE("cm_disc_char");
-    L("cm_disc_end");
-    I(A_MOV_IMM(0, 0));
-    I(A_STRB(0, 6, 0));
-    POP(0x4070u);
-    RET();
-    /* Free space map -> 0x3D00 and 0x3E00. */
+    PUSH(0x4000u);
+    OW(1, OW_DISC);
+    CALL("x_disc_name");
+    I(A_CMP_IMM(0, 0));
+    STOP_IF(IF_EQ, E_DISC);
+    POP(0x8000u);
+    /* Free space map of the disc that sector r5 is on -> 0x3D00 and 0x3E00. */
     L("cm_readmap");
     PUSH(0x4FF0u);
+    I(A_LSR_IMM(5, 5, 29));
+    I(A_MOV_LSL(5, 5, 29));
+    I(A_MOV_IMM(7, 0x3D00));
     for (uint32_t i = 0; i < 2; i++) {
-        I(A_MOV_IMM(5, i));
-        I(A_MOV_IMM(7, 0x3D00 + i * 0x100));
+        PUSH(0x0020u);
         CALL("x_read");
+        POP(0x0020u);
         I(A_CMP_IMM(0, 0));
         STOP_IF(IF_EQ, E_DISC);
+        I(A_ADD_IMM(5, 5, 1));
     }
     POP(0x4FF0u);
     RET();
+    /* The argument at r4, a drive or the name of a disc, or that of the current
+     * directory -> r5 = its sector 0 and the map as above.  Nothing may follow. */
+    L("cm_on_drive");
+    PUSH(0x4000u);
+    WORK(1, W_A);
+    CALL("cm_arg");
+    CALL("cm_last");
+    WORK(1, W_A);
+    CALL("x_drive");
+    I(A_MOV_REG(5, 0));
+    I(A_CMP_IMM(5, 1));
+    STOP_IF(IF_EQ, E_NODISC);
+    CALL("cm_readmap");
+    POP(0x8000u);
 
     /* Fills W_LIST with the objects that match W_A, whose last part may have
      * wildcards; W_DIR = what comes before their names.  r11 = how many, not
@@ -891,7 +885,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_ADD_REG(11, 11, 3));
     I(A_ADD_REG_LSL(10, 10, 3, 5));
     I(A_CMN_IMM(4, 1));
-    I(COND_NE(A_CMP_IMM(11, 47)));
+    I(COND_NE(A_CMP_IMM(11, 77)));
     BNE("cm_match_next");
     I(A_CMP_IMM(11, 0));
     STOP_IF(IF_EQ, E_NOTFOUND);
@@ -991,7 +985,11 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
         if (i == 2) PRINT("URD  ");
         I(A_MOV_IMM(5, 0x1F00));
         if (i < 2) I(A_LDR(5, 5, i ? 0xB0 : 0x90));
-        else I(A_MOV_IMM(5, 2));
+        else {                                  /* $ of the same disc */
+            I(A_LDR(5, 5, 0x90));
+            I(A_LSR_IMM(5, 5, 29));
+            I(A_MOV_LSL(5, 5, 29));
+        }
         CALL("cm_dirpath");
     }
     SWI_(OS_NewLine);
@@ -1088,7 +1086,8 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(6, 0x1F00));
     I(A_STR(5, 6, 0x90));
     I(A_SUB_IMM(7, 7, 1));
-    I(A_CMP_IMM(5, 2));                         /* no further than $ */
+    I(A_BIC_IMM(0, 5, 0xE0000000u));
+    I(A_CMP_IMM(0, 2));                         /* no further than $ */
     BNE("cm_up_next");
     B("cm_exit");
     L("cm_cdir");
@@ -1488,7 +1487,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("cm_plain");
     WORK(1, W_A);
     WORK(2, W_DST);
-    CALL("adfs_rename");
+    CALL("x_rename");
     I(A_CMP_IMM(0, 0));
     BNE("cm_exit");
     STOP(E_RENAME);
@@ -1685,8 +1684,9 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(0, 13, 0));
     I(A_CMP_R(0, 5));
     STOP_IF(IF_EQ, E_SELFCOPY);
-    I(A_CMP_IMM(5, 0));
-    I(COND_NE(A_CMP_IMM(5, 2)));
+    I(A_BIC_IMM(0, 5, 0xE0000000u));
+    I(A_BIC_IMM(0, 0, 2));
+    I(A_CMP_IMM(0, 0));
     BEQ("cm_inside_end");
     CALL("cm_readdir");
     CALL("cm_parent");
@@ -2069,9 +2069,61 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(1, 0));
     TRY(OS_Find);
     B("cm_exit");
-    L("cm_free");
+    /* *Drive, *Mount: the root of a disc becomes the current directory. */
+    L("cm_drive");
+    CALL("cm_first");
     CALL("cm_last");
-    CALL("cm_readmap");
+    WORK(1, W_A);
+    CALL("x_drive");
+    I(A_CMP_IMM(0, 1));
+    STOP_IF(IF_EQ, E_NODISC);
+    B("cm_mount_set");
+    L("cm_mount");
+    CALL("cm_on_drive");
+    I(A_MOV_REG(0, 5));
+    L("cm_mount_set");
+    I(A_ADD_IMM(0, 0, 2));
+    I(A_MOV_IMM(1, 0x1F00));
+    I(A_STR(0, 1, 0x90));
+    B("cm_exit");
+    /* *Dismount closes the files on a disc and leaves its directories. */
+    L("cm_dismount");
+    CALL("cm_on_drive");
+    I(A_LSR_IMM(5, 5, 29));
+    I(A_MOV_IMM(6, OC_HANDLES));
+    L("cm_dismount_file");
+    I(A_SUB_IMM(1, 6, 1));
+    I(A_MOV_LSL(0, 1, 4));
+    I(A_ADD_IMM(0, 0, OC_SLOTS));
+    I(A_LDR(2, 0, 0));
+    I(A_LDR(3, 0, 4));
+    I(A_CMP_IMM(2, 0));
+    BEQ("cm_dismount_next");
+    I(A_CMP_IMM(3, OC_ADFS));
+    BNE("cm_dismount_next");
+    I(A_MOV_LSL(0, 1, 5));
+    I(A_ADD_IMM(0, 0, OC_FILES));
+    I(A_LDR(0, 0, OF_DIR));
+    I(A_LSR_IMM(0, 0, 29));
+    I(A_CMP_R(0, 5));
+    BNE("cm_dismount_next");
+    I(A_MOV_IMM(0, 0));
+    I(A_MOV_REG(1, 6));
+    TRY(OS_Find);
+    L("cm_dismount_next");
+    I(A_SUBS_IMM(6, 6, 1));
+    BNE("cm_dismount_file");
+    I(A_MOV_IMM(1, 0x1F00));
+    for (unsigned i = 0; i < 2; i++) {          /* *Dir and *Lib directories */
+        I(A_LDR(0, 1, i ? 0xB0 : 0x90));
+        I(A_LSR_IMM(0, 0, 29));
+        I(A_CMP_R(0, 5));
+        I(COND_EQ(A_MOV_IMM(0, 0)));
+        I(COND_EQ(A_STR(0, 1, i ? 0xB0 : 0x90)));
+    }
+    B("cm_exit");
+    L("cm_free");
+    CALL("cm_on_drive");
     CALL("cm_total");
     I(A_MOV_LSL(4, 0, 8));                      /* bytes free */
     I(A_MOV_IMM(1, 0x3D00));
@@ -2116,8 +2168,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_ADD_IMM(2, 2, 3));
     B("cm_total_next");
     L("cm_map");
-    CALL("cm_last");
-    CALL("cm_readmap");
+    CALL("cm_on_drive");
     PRINT("Address  : Length");
     SWI_(OS_NewLine);
     I(A_MOV_IMM(6, 0));
@@ -2143,12 +2194,14 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_ADD_IMM(6, 6, 3));
     B("cm_map_next");
     L("cm_compact");
-    CALL("cm_last");
+    CALL("cm_on_drive");
     I(A_MOV_IMM(0, 0x314));                     /* open files would move */
     I(A_LDR(0, 0, 0));
     I(A_CMP_IMM(0, 0));
     STOP_IF(IF_NE, E_OPEN);
     CALL("x_compact");
+    I(A_CMP_IMM(0, 0));
+    STOP_IF(IF_EQ, E_DISC);
     B("cm_exit");
 
     *cp = c;

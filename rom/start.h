@@ -362,8 +362,7 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("st_run_next");
     /* Without a readable disc the other places are not there either, and
      * waiting for the drive again would only take longer. */
-    I(A_MOV_IMM(0, OC_NAME));
-    I(A_LDR(0, 0, 0xF8));
+    DINFO(0, DI_VALID);
     I(A_CMP_IMM(0, 0));
     I(COND_NE(A_CMP_IMM(10, 0)));
     BNE("st_run_try");
@@ -496,6 +495,7 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(0, 2, 0));
     COPYTEXT(4, "ADFS::");
     PUSH(0x0810u);
+    I(A_MOV_REG(5, 11));
     CALL("cm_disctext");
     POP(0x0810u);
     OW(1, OW_DISC);
