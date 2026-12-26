@@ -22,7 +22,9 @@ const u32 task_sp = __builtin_offsetof(task, sp);
 void *get_room(u32 n)
 {
     u32 r[11] = { 6, 0, 0, n };
-    return swi(OS_Module, r) ? 0 : (void *)r[2];
+    if (swi(OS_Module, r)) return 0;
+    ((u32 *)r[2])[-2] = 2;                      /* KERNEL_BLOCK of ../irq.h */
+    return (void *)r[2];
 }
 void give_back(void *p)
 {

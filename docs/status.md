@@ -56,8 +56,13 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `Caps`, `NoCaps`, `Delay`, `Drive`, `Language` and `Repeat`; other options are
   missing. If the memory is blank it gets the defaults.
 - **Break:** Break is the same as Escape; with Shift or Ctrl it starts the ROM
-  again. `OS_Byte` 247 changes that. Every reset clears the memory: there is no
-  soft reset, and `OS_Byte` 253 does not tell the kinds apart.
+  again. `OS_Byte` 247 changes that.
+- **Resets** (`rom/reset.h`): Shift-Break and the reset switch give a soft
+  reset. Loaded modules and system variables stay as they are, modules hear of
+  it by service call &27, and everything else starts again: claimed vectors, open
+  files, the screen and the desktop. With Ctrl it is a hard reset, which clears
+  the memory; so is one that finds the module area damaged. `OS_Byte` 200 can
+  ask for that too, and `OS_Byte` 253 gives the kind.
 - **Modes:** boot and the kernel self-tests run in SVC mode (they program
   MEMC/IOC and use the physical RAM window); the supervisor prompt runs in
   USR mode and reaches hardware only through SWIs.

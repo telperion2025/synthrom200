@@ -11,6 +11,7 @@
 #define CMOS    ((u8 *)0xD00)                   /* CMOS_RAM of ../bytes.h */
 #define CSD     WORD(0x1F90)                    /* the current directory */
 #define HELD    BYTE(0x16E2)                    /* key that repeats: ../irq.h */
+#define RESET   BYTE(0x018007E7)                 /* 0: it was a soft one */
 #define KEYS    BYTE(0x168C)                    /* bit 1: Caps Lock is on */
 
 enum { SIZE = 240, YEAR = 128 };                /* bytes; two for the year */
@@ -188,6 +189,8 @@ u32 k_boot(char *line)
         step = START;
         for (i = 0; i < 15; i++) os(OS_Byte, 19, 0, 0, 0);      /* the keyboard starts */
         os(OS_Byte, 247, 1, 0, 0);              /* Break, if down, has been seen */
+        if (!RESET && down(-2)) return 3;       /* the switch, with Ctrl */
+        os(0x30, 0, 0x27, 0, 0);                /* to the modules: a reset */
         if (down(-92)) {
             step = PROMPT;
             HELD = 0;

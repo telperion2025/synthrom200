@@ -42,8 +42,7 @@ static err not_found(const char *name)
 
 static void *claim(u32 n)
 {
-    u32 r[11] = { 6, 0, 0, n };
-    return swi(OS_Module, r) ? 0 : (void *)r[2];
+    return get_room(n);
 }
 void font_give_back(void *p)
 {

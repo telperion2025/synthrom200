@@ -1355,6 +1355,7 @@ static void check_layout(void)
         { "VDU",             VD_BASE, VD_SIZE },
         { "C kernel",        K_BASE, K_SIZE },
         { "sprites",         SP_BASE, SP_SIZE },
+        { "reset",           RS_BASE + RS_MARK, RS_SIZE - RS_MARK },
         { "application",     APP_BASE, R2_SCREEN_OFF - 0x8000u - APP_BASE },
         
         
@@ -1611,15 +1612,19 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LSR_IMM(9, 5, 1); pc += 4;             /* r9 = candidate / 2 */
     *c++ = A_SUB_IMM(9, 9, 4); pc += 4;
     *c++ = A_ADD_REG(9, 9, 0); pc += 4;             /* guard = base + size/2 - 4 */
+    *c++ = A_LDR(10, 9, 0); pc += 4;                /* a soft reset keeps them */
     *c++ = A_STR(8, 9, 0); pc += 4;                 /* write guard */
     *c++ = A_SUB_IMM(1, 0, 4); pc += 4;             /* addr = base + size - 4 */
     *c++ = A_ADD_REG(1, 1, 5); pc += 4;
+    *c++ = A_LDR(11, 1, 0); pc += 4;
     *c++ = A_STR(2, 1, 0); pc += 4;                 /* write marker */
     *c++ = A_LDR(3, 1, 0); pc += 4;                 /* read marker back */
+    *c++ = A_LDR(12, 9, 0); pc += 4;                /* and guard */
+    *c++ = A_STR(11, 1, 0); pc += 4;
+    *c++ = A_STR(10, 9, 0); pc += 4;
     *c++ = A_CMP_R(3, 2); pc += 4;
     ra_branch(&ra, "probe_fail_br", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_LDR(3, 9, 0); pc += 4;                 /* read guard back */
-    *c++ = A_CMP_R(3, 8); pc += 4;
+    *c++ = A_CMP_R(12, 8); pc += 4;
     ra_branch(&ra, "guard_fail_br", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_REG(4, 5); pc += 4;                /* success: r4 = candidate size */
     uint32_t probe_fail = ra_label(&ra, "probe_fail", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
@@ -1676,6 +1681,24 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ORR_REG(0, 0, 7); pc += 4;
     *c++ = A_STR(0, 0, 0); pc += 4;
 
+    /* Was the machine running?  Then this is a soft reset, irq.h, or a hard
+     * one.  r8 = what OS_Byte 253 will return. */
+    *c++ = A_MOV_IMM(0, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(0, 0, RS_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDR(1, 0, RS_MARK); pc += 4;
+    *c++ = A_LDR(3, 0, RS_MARK + 4); pc += 4;
+    *c++ = A_LDR(5, 0, RS_RAM); pc += 4;
+    *c++ = A_CMP_R(5, 4); pc += 4;
+    *c++ = COND_EQ(A_CMP_R(1, 8)); pc += 4;
+    *c++ = COND_EQ(A_CMP_R(3, 2)); pc += 4;
+    oc_to(&ra, 0x0A000000u, "rs_soft", rom, &c, &pc);
+    *c++ = A_CMP_R(5, 4); pc += 4;
+    *c++ = COND_EQ(A_CMP_R(1, 2)); pc += 4;
+    *c++ = COND_EQ(A_CMP_R(3, 8)); pc += 4;
+    *c++ = A_MOV_IMM(8, RS_POWER); pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(8, RS_HARD)); pc += 4;
+    ra_label(&ra, "rs_hard", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+
     /* Zero all CAM-mapped RAM, through the physical window. */
     *c++ = A_MOV_IMM(0, 0); pc += 4;
     *c++ = A_MOV_IMM(1, 0); pc += 4;
@@ -1693,6 +1716,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     /* Publish detected size in low RAM (zero-page word at 0x20). */
     *c++ = A_MOV_IMM(7, 0x20); pc += 4;
     *c++ = A_STR(4, 7, 0); pc += 4;
+    *c++ = A_MOV_IMM(7, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(7, 7, RS_BASE - RMA_BASE); pc += 4;
+    *c++ = A_STR(8, 7, RS_KIND); pc += 4;
 
     /* Stage 1 complete: continue to Stage 2 (branch patched below). */
     ra_branch(&ra, "stage2_br", 0xEA000000u, rom, &c, &pc);
@@ -9787,6 +9813,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_commands(&ra, rom, &c, &pc);
     emit_oscommands(&ra, rom, &c, &pc);
     emit_start(&ra, rom, &c, &pc);
+    emit_reset(&ra, rom, &c, &pc);
     emit_modules(&ra, rom, &c, &pc);
     emit_kernel(&ra, rom, &c, &pc);
     emit_gstrans(&ra, rom, &c, &pc);
