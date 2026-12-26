@@ -417,6 +417,11 @@ def session(cfg, disc, tag, checks, others=()):
                 rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
                     _, rows, _ = s.settle()
+                # What is typed while a program reads the disc could be lost, as
+                # interrupts are off then.
+                while line.startswith('BASIC -quit ') and line is not lines[-1] \
+                        and [r for r in rows or [] if r.strip()][-1:] != ['*'] and time.time() < end:
+                    _, rows, _ = s.settle()
                 # The desktop has ended when there is only a prompt again.
                 while line.startswith('desktop ') and [r for r in rows or [] if r.strip()] != ['*'] \
                         and time.time() < end:

@@ -375,7 +375,8 @@ behaviour no real Archimedes has:
 ## Known gaps
 
 - Most of RISC OS 2.00 is missing or stubbed: see the backlog.
-- Interrupts are off during a SWI, so routines called by the timer run at
+- Interrupts are off during a SWI, so keys pressed while a disc is read can be
+  lost, and routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
 - There are no characters above 127 unless a program defines them.
 - The boot path still runs the self-test probes that write the marker
