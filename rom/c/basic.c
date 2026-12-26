@@ -2108,10 +2108,20 @@ static void extended(int c)
         vdu(10, b);
         return;
     }
-    case S_STEREO: case S_VOICE: case S_VOICES: case S_TEMPO: case S_BEATS:
-        if (spaces() == T_ON || *pc == T_OFF) { pc++; return; }
-        if (spaces() == '=') pc++;
-        do { val v; expr(&v); } while (comma());
+    case S_VOICES: sound_call(Sound_Configure, expr_int(), 0, 0, 0); return;
+    case S_VOICE:
+        x = expr_int();
+        need(',');
+        sound_call(Sound_AttachNamedVoice, x, (int)expr_name(), 0, 0);
+        return;
+    case S_STEREO:
+        two(&x, &y);
+        sound_call(Sound_Stereo, x, y, 0, 0);
+        return;
+    case S_TEMPO: sound_call(Sound_QTempo, expr_int(), 0, 0, 0); return;
+    case S_BEATS:
+        x = expr_int();
+        sound_call(Sound_QBeat, x > 0 ? x : -2, 0, 0, 0);
         return;
     default:
         error(0, "This statement is not available");
@@ -2334,17 +2344,24 @@ static void statement(void)
         break;
     }
     case T_SOUND: case T_ENVELOPE:
-        if (spaces() == T_ON || *pc == T_OFF) { pc++; break; }
+        if (c == T_SOUND && (spaces() == T_ON || *pc == T_OFF)) {
+            sound_call(Sound_Enable, *pc++ == T_ON ? 2 : 1, 0, 0, 0);
+            break;
+        }
         {
-            u8 b[16];
-            int i = 0;
-            do {
-                k = expr_int();
-                if (c == T_SOUND) {
-                    if (i < 8) { b[i++] = (u8)k; b[i++] = (u8)(k >> 8); }
-                } else if (i < 14) b[i++] = (u8)k;
-            } while (comma());
-            os(OS_Word, c == T_SOUND ? 7 : 8, (u32)b, 0, 0);
+            int b[14], i = 0, most = c == T_SOUND ? 5 : 14;
+            do b[i++] = expr_int(); while (i < most && comma());
+            if (i < (c == T_SOUND ? 4 : 14)) syntax();
+            if (c == T_SOUND) {                 /* now, or after b[4] beats */
+                x = (b[0] & 0xFFFF) | b[1] << 16;
+                y = (b[2] & 0xFFFF) | b[3] << 16;
+                if (i == 4) sound_call(Sound_ControlPacked, x, y, 0, 0);
+                else sound_call(Sound_QSchedule, b[4], 0, x, y);
+            } else {
+                u8 e[14];
+                for (i = 0; i < 14; i++) e[i] = (u8)b[i];
+                os(OS_Word, 8, (u32)e, 0, 0);
+            }
         }
         break;
     case T_LINE: {                      /* LINE INPUT, LINE x, y, x, y */

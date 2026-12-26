@@ -925,7 +925,7 @@ static void factor(val *v)
     case T_ESCFN:
         c = *pc++;
         if (c == F_SUM) { sum(v); return; }
-        set_int(v, 0);                  /* BEAT */
+        set_int(v, sound_call(Sound_QBeat, 0, 0, 0, 0));        /* BEAT */
         return;
     case T_ESCST:
         c = *pc++;
@@ -937,11 +937,19 @@ static void factor(val *v)
             set_int(v, r[4] ? -1 : (int)r[3]);
             return;
         }
-        set_int(v, 0);                  /* BEATS, TEMPO */
+        set_int(v, c == S_BEATS ? sound_call(Sound_QBeat, -1, 0, 0, 0)
+                                : sound_call(Sound_QTempo, 0, 0, 0, 0));
         return;
     }
     pc--;
     syntax();
+}
+
+int sound_call(int number, int r0, int r1, int r2, int r3)
+{
+    u32 r[11] = { (u32)r0, (u32)r1, (u32)r2, (u32)r3 };
+    fail(swi((u32)number, r));
+    return (int)r[0];
 }
 
 /* ---- operators ---- */

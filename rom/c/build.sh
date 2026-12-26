@@ -30,6 +30,7 @@ objects= jobs=
 for name in basicmod calls crt basic expr tokens assembler fp kernel path disc hard \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
             desktopmod manager filer \
+            soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath; do
     if [ -f "$name.S" ]; then
         ${TOOLS}as -mcpu=arm2 -o "$tmp/$name.o" "$name.S"

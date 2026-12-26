@@ -238,7 +238,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_REG_LSL(15, 15, 0, 2));
     B("vd_left_code");
     static const char *const codes[32] = {
-        "vd_ret", "vd_ret", "vd_ret", "vd_ret", "vd_4", "vd_5", "vd_6", "vd_ret",
+        "vd_ret", "vd_ret", "vd_ret", "vd_ret", "vd_4", "vd_5", "vd_6", "vd_7",
         "vd_8", "vd_9", "vd_10", "vd_11", "vd_12", "vd_13", "vd_ret", "vd_ret",
         "vd_16", "vd_17", "vd_18", "vd_19", "vd_20", "vd_21", "vd_22", "vd_23",
         "vd_24", "vd_25", "vd_26", "vd_ret", "vd_28", "vd_29", "vd_30", "vd_31" };
@@ -276,6 +276,11 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     B("x_done");
 
     /* OS_NewLine. */
+    L("vd_7");
+    PUSH(0x4000u);
+    CALL("kc_bell");
+    POP(0x4000u);
+    B("vd_ret");
     L("vd_newline");
     I(A_MOV_IMM(0, 10));
     SWI_(OS_WriteC);
@@ -1127,6 +1132,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 0));
     SV(0, VD_NEED);
     static const uint8_t first[][2] = { { 194, 25 }, { 195, 25 }, { 196, 32 }, { 197, 8 },
+        { 211, 1 }, { 212, 144 }, { 213, 100 }, { 214, 6 },
         { 220, 27 }, { 225, 1 }, { 226, 0x80 }, { 227, 0x90 }, { 245, 1 }, { 246, 10 } };
     for (unsigned i = 0; i < sizeof first / sizeof first[0]; i++) {
         I(A_MOV_IMM(0, first[i][1]));
