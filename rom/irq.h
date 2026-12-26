@@ -9,7 +9,8 @@
  * at a bad moment; OS_ReadC lets them in while it waits for a key.  A tick
  * that comes during a longer SWI is not lost: iq_poll counts it, from the
  * end of every SWI and from the waits in the disc driver, and the routines
- * that want it are called when the SWI ends.
+ * that want it are called when the SWI ends.  Those waits read the keyboard
+ * too: it keeps a key until its last one is read, and loses more.
  *
  * The IRQ handler does its work in SVC mode, because routines called on a
  * tick or an event may themselves call SWIs.
@@ -50,6 +51,9 @@
 #define EV_VSYNC   4u
 #define EV_TIMER   5u
 #define EV_KEY     11u
+#define KEY_STATE  0x16E0u  /* of key_scan in mksynthrom.c, and: */
+#define KEY_HELD   2u       /* the key that repeats, or 0 */
+#define KEY_DUE    4u       /* when it does */
 #define PSR_I      0x08000000u
 #define PSR_F      0x04000000u
 #define USR_ON     0x00000000u              /* USR mode, IRQs enabled */
@@ -57,8 +61,9 @@
 #define IQ(rd)     do { I(A_MOV_IMM(rd, RMA_BASE)); \
                         I(A_ADD_IMM(rd, rd, IQ_BASE - RMA_BASE)); } while (0)
 
-/* In a wait that keeps IRQs off for long: counts a tick if there is one, and
- * fills a buffer for the sound if it needs one.  Uses r0 and r10. */
+/* In a wait that keeps IRQs off for long: counts a tick if there is one, fills
+ * a buffer for the sound if it needs one, and reads the keyboard.  Uses r0
+ * and r10. */
 #define POLL_TICK() do { \
         *c++ = A_MOV_IMM(10, R2_IOC_BASE); pc += 4; \
         *c++ = A_LDRB(0, 10, 0x10); pc += 4; \
@@ -68,10 +73,10 @@
         oc_to(&ra, 0xEB000000u, "iq_poll", rom, &c, &pc); \
         *c++ = A_LDMIA(13, 0x4000u); pc += 4; \
         *c++ = A_LDRB(0, 10, 0x24); pc += 4; \
-        *c++ = A_TST_IMM(0, 2); pc += 4; \
+        *c++ = A_TST_IMM(0, 0x82); pc += 4; \
         *c++ = A_BEQ(pc, pc + 16); pc += 4; \
         *c++ = A_STMDB(13, 0x4000u); pc += 4; \
-        oc_to(&ra, 0xEB000000u, "iq_sound", rom, &c, &pc); \
+        oc_to(&ra, 0xEB000000u, "iq_poll_b", rom, &c, &pc); \
         *c++ = A_LDMIA(13, 0x4000u); pc += 4; \
     } while (0)
 
@@ -204,13 +209,84 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     POP(0x1003u);
     RET();
 
-    /* The sound asks for a buffer while a SWI is busy. */
-    L("iq_sound");
-    PUSH(0x500Eu);
-    I(A_MOV_IMM(0, 1));
-    CALL("kc_sound");
-    POP(0x500Eu);
+    /* The sound asks for a buffer while a SWI is busy, or the keyboard has a
+     * byte.  Escape only makes a note here: iq_keys calls its handler. */
+    L("iq_poll_b");
+    PUSH(0x5FFFu);
+    I(A_MOV_IMM(4, R2_IOC_BASE));
+    I(A_LDRB(0, 4, 0x24));
+    I(A_TST_IMM(0, 2));
+    I(COND_NE(A_MOV_IMM(0, 1)));
+    TO(0x1B000000u, "kc_sound");
+    I(A_LDRB(0, 4, 0x24));
+    I(A_TST_IMM(0, 0x80));
+    TO(0x1B000000u, "x_key_scan");
+    POP(0x5FFFu);
     RET();
+
+    /* Key r0 has gone down, or up with bit 7: is it one to repeat?  The last
+     * one is.  r3 = KEY_STATE.  Uses r0 and r1. */
+    L("ks_held");
+    I(A_TST_IMM(0, 0x80));
+    BNE("ks_let_go");
+    static const uint8_t once[] = { 0x00, 0x0F, 0x4C, 0x58, 0x3B, 0x61, 0x5E, 0x60, 0x5D };
+    for (unsigned i = 0; i < sizeof once; i++) {    /* Escape, Break, Shift ... */
+        I(A_CMP_IMM(0, once[i]));
+        I(COND_EQ(A_MOV_REG(15, 14)));
+    }
+    I(A_CMP_IMM(0, 0x6F));                      /* buttons of the mouse */
+    I(COND_HI(A_MOV_REG(15, 14)));
+    I(A_STRB(0, 3, KEY_HELD));
+    I(A_MOV_IMM(0, RMA_BASE));
+    I(A_ADD_IMM(0, 0, VD_BASE - RMA_BASE));
+    I(A_LDRB(0, 0, BY(196)));
+    I(A_MOV_IMM(1, TICKS));
+    I(A_LDR(1, 1, 0));
+    I(A_ADD_REG(1, 1, 0));
+    I(A_STR(1, 3, KEY_DUE));
+    RET();
+    L("ks_let_go");
+    I(A_LDRB(1, 3, KEY_HELD));
+    I(A_EOR_IMM(0, 0, 0x80));
+    I(A_CMP_R(0, 1));
+    I(COND_EQ(A_MOV_IMM(0, 0)));
+    I(COND_EQ(A_STRB(0, 3, KEY_HELD)));
+    RET();
+    /* Each tick: enters the key held down again when it is time, but not if
+     * the keyboard has more to say, as that may be that it has been let go.
+     * Uses r0-r3. */
+    L("ks_repeat");
+    I(A_MOV_IMM(3, 0x1600));
+    I(A_ADD_IMM(3, 3, KEY_STATE - 0x1600u));
+    I(A_LDRB(0, 3, KEY_HELD));
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    I(A_LDRB(1, 3, 0));                         /* half of a message */
+    I(A_CMP_IMM(1, 0));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(1, R2_IOC_BASE));
+    I(A_LDRB(1, 1, 0x20));
+    I(A_TST_IMM(1, 0x80));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(1, TICKS));
+    I(A_LDR(1, 1, 0));
+    I(A_LDR(2, 3, KEY_DUE));
+    I(A_SUB_REG(2, 1, 2));
+    I(A_CMP_IMM(2, 0));
+    I(COND_MI(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(2, RMA_BASE));
+    I(A_ADD_IMM(2, 2, VD_BASE - RMA_BASE));
+    I(A_LDRB(2, 2, BY(196)));                   /* no delay: no repeat */
+    I(A_CMP_IMM(2, 0));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(2, RMA_BASE));
+    I(A_ADD_IMM(2, 2, VD_BASE - RMA_BASE));
+    I(A_LDRB(2, 2, BY(197)));
+    I(A_CMP_IMM(2, 0));
+    I(COND_EQ(A_MOV_IMM(2, 1)));
+    I(A_ADD_REG(1, 1, 2));
+    I(A_STR(1, 3, KEY_DUE));
+    TO(0xEA000000u, "x_key_feed");
 
     /* The bytes of a floppy disc's sector come and go by FIQ: 256 of them,
      * between the controller's data register and r9.  In FIQ mode, r8 =
@@ -578,6 +654,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * Keeps r4. */
     L("iq_tick");
     PUSH(0x4010u);
+    CALL("ks_repeat");
     OW(5, OW_INTERVAL);
     I(A_LDM_NOWB(5, 0x0006u));
     I(A_ADD_IMM(1, 1, 1));

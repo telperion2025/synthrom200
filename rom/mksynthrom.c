@@ -1303,7 +1303,7 @@ static void check_layout(void)
         { "mount RAM",       0x1600u, 0x80u },
         { "key state",       0x1680u, 0x40u },
         { "escape state",    0x16C0u, 0x04u },
-        { "KART state",      0x16E0u, 0x03u },
+        { "KART state",      KEY_STATE, 0x08u },
         { "input probe",     0x1700u, 0x40u },
         { "error block",     0x1A00u, 0x40u },
         { "mouse state",     0x1A80u, 0x20u },
@@ -6293,7 +6293,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      *   and up, in 7 bits each -> BACK, then SMAK.  Its buttons are the keys
      *   &70 to &72.
      * State (0x16E0): +0 phase (0 = expect first byte, 1 = second byte of a
-     * key, 2 = of the mouse), +1 first byte.
+     * key, 2 = of the mouse), +1 first byte; the rest is in irq.h.
      * Preserves r1-r3 and r12; r0 is scratch. */
     uint32_t key_scan_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_STMDB(13, 0x500Eu); pc += 4;           /* r1-r3, r12, lr */
@@ -6367,6 +6367,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_CMP_IMM(0, 3); pc += 4;
     *c++ = A_MOV_REG(0, 2); pc += 4;
     oc_to(&ra, 0x3B000000u, "ks_mouse_button", rom, &c, &pc);
+    *c++ = A_MOV_REG(0, 2); pc += 4;
+    oc_to(&ra, 0xEB000000u, "ks_held", rom, &c, &pc);
     *c++ = A_MOV_REG(0, 2); pc += 4;
     *c++ = A_BL(pc, key_feed_pc); pc += 4;
     *c++ = A_MOV_IMM(1, 0x33); pc += 4;             /* SMAK */
@@ -9771,6 +9773,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_label(&ra, "x_done", done_pc);
     ra_label(&ra, "x_raise", raise_err_pc);
     ra_label(&ra, "x_key_scan", key_scan_pc);
+    ra_label(&ra, "x_key_feed", key_feed_pc);
     ra_label(&ra, "x_fs_dispatch", fs_dispatch_pc);
     ra_label(&ra, "x_bput", bput_pc);
     ra_label(&ra, "x_read", adfs_read_pc);

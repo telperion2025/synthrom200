@@ -18,8 +18,9 @@ from PIL import Image
 DISC, WDISC, SDISC, BDISC, CDISC, HDISC, *HARD = (
     f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'drive0', 'drive1', 'drive4', 'drive5'))
 HELLO = ['Hello from a program', '*']
-# Keys in a line to type, such as <Left>; <Stop>: do not press Return.
-KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Stop)>')
+# Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
+# <Stop>: do not press Return.
+KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Hold-h|Stop)>')
 def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None):
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
@@ -318,6 +319,8 @@ BASIC_CHECKS = [
      'show BPat$Result'),
     ('BASIC -quit BPath', ['Paths passed 22']),
     ('BASIC -quit BSound', ['Sound passed 42']),
+    (['BASIC -quit BKeys', 'typed while a disc is read', '<Hold-h><Stop>'],
+     ['Type:', 'typed while a disc is read', 'Repeats passed']),
     (['BASIC -quit BFont', 'show BFont$Result'], ['BFont$Result : Fonts passed 71'],
      'show BFont$Result'),
     ('fontcat', ['Pixel.Medium', 'Plain.Medium', 'Plain.Slanted']),
@@ -398,6 +401,8 @@ def type_line(s, line):
             s.type(part)
         elif part == 'Ctrl-U':
             s.combo('Control_L', 'u')
+        elif part == 'Hold-h':
+            s.tap('h', hold=1.2)
         elif part != 'Stop':
             s.tap(part)
     if not line.endswith('<Stop>'):
@@ -416,11 +421,6 @@ def session(cfg, disc, tag, checks, others=()):
             for line in lines:
                 rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
-                    _, rows, _ = s.settle()
-                # What is typed while a program reads the disc could be lost, as
-                # interrupts are off then.
-                while line.startswith('BASIC -quit ') and line is not lines[-1] \
-                        and [r for r in rows or [] if r.strip()][-1:] != ['*'] and time.time() < end:
                     _, rows, _ = s.settle()
                 # The desktop has ended when there is only a prompt again.
                 while line.startswith('desktop ') and [r for r in rows or [] if r.strip()] != ['*'] \

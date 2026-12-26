@@ -99,6 +99,15 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     }
     I(A_CMP_IMM(0, 166));
     BHS("by_variable");
+    /* 12 with 0: auto-repeat as it is configured */
+    I(A_CMP_IMM(0, 12));
+    I(COND_EQ(A_CMP_IMM(1, 0)));
+    BNE("by_sets");
+    I(A_MOV_IMM(4, CMOS_RAM));
+    I(A_LDRB(5, 4, 12));
+    I(A_STRB(5, 11, BY(196)));
+    I(A_LDRB(1, 4, 13));
+    L("by_sets");
     /* These set a variable and return what it was. */
     static const uint8_t sets[][2] = { { 2, 177 }, { 3, 236 }, { 4, 237 }, { 5, 245 },
         { 6, 246 }, { 9, 195 }, { 10, 194 }, { 11, 196 }, { 12, 197 } };

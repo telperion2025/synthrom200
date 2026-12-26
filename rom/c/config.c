@@ -10,6 +10,7 @@
 
 #define CMOS    ((u8 *)0xD00)                   /* CMOS_RAM of ../bytes.h */
 #define CSD     WORD(0x1F90)                    /* the current directory */
+#define HELD    BYTE(0x16E2)                    /* key that repeats: ../irq.h */
 #define KEYS    BYTE(0x168C)                    /* bit 1: Caps Lock is on */
 
 enum { SIZE = 240, YEAR = 128 };                /* bytes; two for the year */
@@ -189,6 +190,7 @@ u32 k_boot(char *line)
         os(OS_Byte, 247, 1, 0, 0);              /* Break, if down, has been seen */
         if (down(-92)) {
             step = PROMPT;
+            HELD = 0;
             os(OS_Byte, 21, 0, 0, 0);           /* it is not part of a command */
         }
         CSD = value(DRIVE) << 29 | 2;
