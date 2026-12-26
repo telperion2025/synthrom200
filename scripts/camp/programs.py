@@ -416,6 +416,8 @@ def type_line(s, line):
     png, rows, ok = s.settle()
     return rows or [], ok, png
 
+CLEARS = ('desktop ', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat')
+
 def session(cfg, disc, tag, checks, others=()):
     """Runs the checks; returns the results."""
     s, res = camp.Session(cfg, disc=disc, tag=tag, others=others), []
@@ -428,8 +430,10 @@ def session(cfg, disc, tag, checks, others=()):
                 rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
                     _, rows, _ = s.settle()
-                # The desktop has ended when there is only a prompt again.
-                while line.startswith('desktop ') and [r for r in rows or [] if r.strip()] != ['*'] \
+                # These change the mode, and have ended when there is only a prompt
+                # again.  A key typed ahead was once lost here, probably while
+                # Arculator changed the size of its window.
+                while line.startswith(CLEARS) and [r for r in rows or [] if r.strip()] != ['*'] \
                         and time.time() < end:
                     _, rows, _ = s.settle()
             while (not rows or rows[-1] != '*') and time.time() < end:
