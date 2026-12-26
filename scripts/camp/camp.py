@@ -70,6 +70,16 @@ def write_cfg(name, disc=None, others=()):
     open(f'{ARC}/configs/camp_{name}.cfg', 'w').write(txt)
     return f'camp_{name}'
 
+PROMPT = {185: 0, 11: 0x10}     # *Configure Language 0, NoCaps and Drive 0
+
+def write_cmos(name, changes=PROMPT):
+    """The battery-backed memory of a configuration: Arculator's own for RISC OS
+    2, which starts the desktop, with some bytes (OS_Byte 161) changed."""
+    cmos = bytearray(open(f'{ARC}/cmos/riscos2/cmos.bin', 'rb').read())
+    for at, v in changes.items():
+        cmos[at + 64 if at < 192 else at - 176] = v
+    open(f'{ARC}/cmos/{name}.riscos2.cmos.bin', 'wb').write(cmos)
+
 def save(name, obj):
     json.dump(obj, open(f'{OUT}/{name}.json', 'w'), indent=1)
 
@@ -131,8 +141,9 @@ class Hang(Exception):
 
 class Session:
     def __init__(self, cfg='a3000_1m', disc=None, tag=None, display=':97', extra_env=None, rom=None,
-                 others=()):
+                 others=(), cmos=PROMPT):
         self.cfg, self.rom, self.disc, self.others = cfg, rom or ROM, disc, others
+        self.cmos = cmos
         self.tag = tag or cfg
         self.display = display
         self.env = dict(os.environ, DISPLAY=display, SDL_AUDIODRIVER='dummy', ARC_TRACE='1')
@@ -149,6 +160,7 @@ class Session:
                 os.remove(f'{ARC}/roms/riscos200/{f}')
         shutil.copy(self.rom, f'{ARC}/roms/riscos200/rom')
         cfgname = write_cfg(self.cfg, self.disc, self.others)
+        write_cmos(cfgname, self.cmos)
         self.xvfb = subprocess.Popen(['Xvfb', self.display, '-screen', '0', '1280x1024x24'],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1)

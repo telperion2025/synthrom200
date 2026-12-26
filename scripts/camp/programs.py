@@ -15,8 +15,8 @@ scripts/arculator-test.sh.
 import array, math, os, re, sys, time, camp, mkadfs, progs
 from PIL import Image
 
-DISC, WDISC, BDISC, CDISC, HDISC, *HARD = (
-    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'basic', 'clib', 'drive0', 'drive1', 'drive4', 'drive5'))
+DISC, WDISC, SDISC, BDISC, CDISC, HDISC, *HARD = (
+    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'drive0', 'drive1', 'drive4', 'drive5'))
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Stop>: do not press Return.
 KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Stop)>')
@@ -40,6 +40,10 @@ CHECKS = [
     ('SwiTest one two', ['==', '== SWI tests passed SwiTest one two']),
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
+    ('status', ['Delay      32', 'Drive      0', 'Language   0', 'NoBoot', 'NoCaps', 'Repeat     8']),
+    (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
+    ('configure drive 8', ['The number is too large']),
+    ('configure nothing', ['Unknown configuration option']),
     ('Returns', ['returning']),
     ('run Data', ['No run action for this file type']),
     ('ReadMe', ['This disc was made for the synthrom200 boot camp.', 'Second line.']),     # text
@@ -456,6 +460,60 @@ def pictures(cfg, disc):
         s.close()
     return res
 
+def in_desktop(png):
+    """Is there the background and the icon bar, but nothing between them?"""
+    im = Image.open(png).convert('L')
+    w, h = im.size
+    at = [im.getpixel((int(w * x), int(h * y))) for x, y in ((.3, .4), (.7, .6), (.5, .93))]
+    return all(60 < v < 150 for v in at[:2]) and at[2] > at[0] + 30
+
+def starts(cfg, disc):
+    """What is started after a reset, with a disc that has *Opt 4,2."""
+    s, res = camp.Session(cfg, disc=disc, tag='starts', cmos={11: 0x10}), []
+    BOOT = ['from the boot file']
+    def check(what, want):
+        end = time.time() + 40
+        while True:
+            png, rows, _ = s.settle()
+            rows = [r for r in rows or [] if r.strip()]
+            got = 'desktop' if in_desktop(png) else rows[1:-1] if rows and rows[-1] == '*' else None
+            if got == want or time.time() > end:
+                break
+        res.append(dict(cmd=what, ok=got == want, out=got if got is not None else rows))
+        print(f'{"PASS" if got == want else "FAIL"}  {what}: {res[-1]["out"]}', flush=True)
+    def reset(key, also=None):
+        for k in filter(None, (key, also)):
+            s._x('keydown', k); time.sleep(0.1)
+        s._x('keydown', 'Pause'); time.sleep(0.3); s._x('keyup', 'Pause')
+        time.sleep(18)
+        for k in filter(None, (key, also)):
+            s._x('keyup', k); time.sleep(0.1)
+    def command(line):
+        s.type(line); s.tap('Return'); time.sleep(1)
+    try:
+        s.boot(wait=18)
+        check('the desktop after switching on', 'desktop')
+        s.tap('F12'); time.sleep(2)
+        command('configure language 0')
+        reset('Control_L')
+        check('the prompt after *Configure Language 0', [])
+        command('configure boot')
+        reset('Control_L')
+        check('the boot file after *Configure Boot', BOOT)
+        reset('Shift_L')
+        check('no boot file with Shift', [])
+        command('configure noboot')
+        reset('Shift_L')
+        check('the boot file after *Configure NoBoot with Shift', BOOT)
+        command('configure language 3')
+        reset('Control_L', 'KP_Multiply')
+        check('the prompt with * of the keypad', [])
+        reset('Control_L')
+        check('the desktop after *Configure Language 3', 'desktop')
+    finally:
+        s.close()
+    return res
+
 def strength(part, hz, rate=48000):
     """How loud one frequency is in some samples (Goertzel)."""
     k, a, b = 2 * math.cos(2 * math.pi * hz / rate), 0.0, 0.0
@@ -513,6 +571,9 @@ def main():
     print(f'{"PASS" if res[-1]["ok"] else "FAIL"}  {res[-1]["cmd"]}')
 
     res += pictures('a3000_1m', DISC)
+
+    mkadfs.build(SDISC, {'!Boot': (0xFEB, b'Echo from the boot file\n')}, option=2)
+    res += starts('a3000_1m', SDISC)
 
     mkadfs.build(BDISC, basic_disc())
     res += session('a3000_1m', BDISC, 'basic', BASIC_CHECKS)

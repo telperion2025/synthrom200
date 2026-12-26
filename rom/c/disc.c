@@ -361,6 +361,12 @@ u32 k_drive(const char *s)
     d = find_drive(from, p - from);
     return d < 0 ? 1 : ON(d, 0);
 }
+/* What the disc in a drive says to do with !Boot: 0 = nothing, also if there
+ * is no disc, 1 = load it, 2 = run it, 3 = take commands from it. */
+u32 disc_option(u32 drive)
+{
+    return identify(drive) && read_map(ON(drive, 0)) ? MAP[0x1FD] & 3 : 0;
+}
 /* The name of the disc that sector is on. */
 u32 k_disc_name(u32 sector, char *to)
 {

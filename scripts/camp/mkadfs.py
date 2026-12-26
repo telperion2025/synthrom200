@@ -128,9 +128,9 @@ def boot_block(cylinders):
     b[511] = (s & 255) + (s >> 8) & 255
     return b
 
-def build(path, programs=None, disc='BootCamp', cylinders=0):
+def build(path, programs=None, disc='BootCamp', cylinders=0, option=0):
     """programs: extra Absolute files for the root directory, {name: bytes}.
-    cylinders: of a hard disc."""
+    cylinders: of a hard disc.  option: what to do with !Boot, as *Opt 4."""
     global next_free, new_dirs
     new_dirs = cylinders > 0
     total = cylinders * HEADS * SPT if new_dirs else TOTAL
@@ -173,7 +173,7 @@ def build(path, programs=None, disc='BootCamp', cylinders=0):
     s0[0xF7:0xFC], s1[0xF6:0xFB] = disc[::2], disc[1::2]
     put3(s0, 0xFC, total)
     s1[0xFB:0xFD] = b'\x34\x12'
-    s1[0xFD] = 0
+    s1[0xFD] = option
     s1[0xFE] = 3
     s0[0xFF] = checksum(s0)
     s1[0xFF] = checksum(s1)

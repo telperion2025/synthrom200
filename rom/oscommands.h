@@ -117,6 +117,22 @@ static void emit_oscommands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
     SWI_(OS_NewLine);
     B("cm_exit");
 
+    /* *Configure, *Status: c/config.c */
+    L("cm_configure");
+    I(A_MOV_IMM(1, 0));
+    B("cm_config_go");
+    L("cm_status");
+    I(A_MOV_IMM(1, 1));
+    L("cm_config_go");
+    I(A_MOV_REG(0, 4));
+    CALL("kc_configure");
+    I(A_CMP_IMM(0, 0));
+    BEQ("cm_exit");
+    I(A_ADD_IMM(1, 0, 4));
+    I(A_LDR(0, 0, 0));
+    CALL("x_raise");
+    B("cm_exit");
+
     /* ---- system variables ---- */
 
     /* *Key <n> [<text>] is *Set Key$<n> <text>. */

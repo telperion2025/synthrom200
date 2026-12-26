@@ -22,8 +22,10 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
 - sizes RAM and programs MEMC with the matching page size;
 - boots in SVC mode and runs its kernel self-tests;
 - initialises the module chain, FileSwitch, ResourceFS and ADFS;
-- prints its banner and a `*` prompt that runs in USR mode;
-- speaks the Archimedes keyboard protocol, so you can type at the prompt;
+- does what the battery-backed memory says (`*Configure`, `*Status`): runs the
+  boot file of the disc and starts the desktop, or shows a `*` prompt;
+- speaks the Archimedes keyboard protocol, so you can type at the prompt,
+  and resets with Ctrl-Break;
 - loads and runs Absolute programs from an ADFS floppy (`Hello`, `*Run Hello`,
   `/Hello`), with SWIs decoded from the instruction, RISC OS 2 numbers and the
   X bit;

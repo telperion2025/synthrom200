@@ -152,6 +152,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(0, 12, 0x18));                     /* timer 0, vertical sync */
     I(A_MOV_IMM(0, 0x82));
     I(A_STRB(0, 12, 0x28));                     /* keyboard receive, sound */
+    CALL("ck_memory");
     CALL("ck_read");
     CALL("ck_var_make");
     CALL("md_rom");
@@ -496,6 +497,25 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     TO(0x1B000000u, "iq_escape");
     POP(0x5FFFu);
     RET();
+
+    /* Starts the ROM again, as the reset switch does, but the devices have to be
+     * quiet first. */
+    L("iq_reset");
+    TEQP(PSR_I | PSR_F | 3);
+    I(A_MOV_IMM(12, R2_IOC_BASE));
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 12, 0x18));
+    I(A_STRB(0, 12, 0x28));
+    I(A_STRB(0, 12, 0x38));
+    I(A_MOV_IMM(0, 0x100));                     /* control register of the MEMC */
+    I(A_LDR(0, 0, 0x14));
+    I(A_BIC_IMM(0, 0, 0x800));                  /* sound DMA off */
+    I(A_STR(0, 0, 0));
+    I(A_MOV_IMM(0, ROM_BASE_ADDR));             /* a branch, as seen from 0 */
+    I(A_LDR(0, 0, 0));
+    I(A_MOV_LSL(0, 0, 8));
+    I(A_LSR_IMM(0, 0, 6));
+    I(A_ADD_IMM(15, 0, 8));
 
     /* Calls the escape handler: r11 bit 6 set, r12 = its workspace.  It
      * returns 1 in r12 to ask for a callback.  Keeps r13 only. */
