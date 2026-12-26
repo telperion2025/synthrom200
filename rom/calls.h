@@ -82,13 +82,13 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x12, 0x12, "cs_setenv" },    { 0x18, 0x19, "cs_none" },      { 0x1A, 0x1A, "cs_memc" },
         { 0x1C, 0x1C, "ks_mouse" },     { 0x1D, 0x1D, "cs_heap" },
         { 0x25, 0x25, "cs_gsinit" },    { 0x26, 0x26, "cs_gsread" },
-        { 0x28, 0x28, "cs_convert" },   { 0x2A, 0x2A, "cs_area" },
+        { 0x28, 0x28, "cs_convert" },   { 0x2A, 0x2A, "ks_ram_area" },
         { 0x2E, 0x2E, "sp_swi" },       { 0x32, 0x32, "vd_swi_read" },  { 0x45, 0x45, "vd_swi_plot" },
         { 0x34, 0x34, "iq_call_vector" }, { 0x2F, 0x2F, "cs_palette" },   { 0x35, 0x35, "cs_modevar" },
         { 0x36, 0x37, "ks_cursors" },      { 0x3A, 0x3A, "cs_address" },
         { 0x3E, 0x3E, "cs_keys" },      { 0x3F, 0x3F, "cs_mode" },
         { 0x41, 0x41, "cs_screen" },    { 0x44, 0x44, "cs_pretty" },
-        { 0x49, 0x49, "cs_args" },      { 0x4A, 0x4A, "cs_ramfs" },
+        { 0x49, 0x49, "cs_args" },      { 0x4A, 0x4A, "ks_ram_area" },
         { 0x48, 0x48, "cs_writeenv" }, { 0x4B, 0x4B, "iq_claim_device" }, { 0x4C, 0x4C, "iq_release_device" },
         { 0x4D, 0x4D, "cs_delink" },    { 0x4E, 0x4E, "oc_ret" },
         { 0x50, 0x50, "cs_die" },       { 0x51, 0x52, "ks_read_map" }, { 0x53, 0x53, "ks_set_map" },
@@ -136,11 +136,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(6, 6, 0));                          /* the address is the value */
     I(A_MOV_REG(0, 5));
     B("cs_ret_r0");
-    /* OS_ChangeDynamicArea: no area can change its size. */
-    L("cs_area");
-    I(A_CMP_IMM(1, 0));
-    BEQ("oc_ret");
-    FAIL(E_NOMOVE);
     /* OS_ReadPalette: r0 = colour, r1 = type -> r2, r3 = &BBGGRR00 + type. */
     L("cs_palette");
     CALL("cs_colour");
@@ -357,7 +352,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_MOV_IMM(4, 0x1400000)));        /* 3: sprites */
     I(A_CMP_IMM(0, 4));
     I(COND_EQ(A_MOV_IMM(4, 0x1E00000)));        /* fonts */
-    I(COND_HI(A_MOV_IMM(4, 0x1000000)));        /* RAM disc */
+    BHI("ks_ram_area");
     B("cs_dynamic_set");
     L("cs_dynamic_rma");
     BOOT_LIMIT(4, 1);                           /* r1 = its size */
@@ -387,11 +382,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 0));
     I(A_STR(0, 13, F_R1));
     B("oc_ret");
-    /* OS_ReadRAMFsLimits: no RAM disc. */
-    L("cs_ramfs");
-    I(A_MOV_IMM(0, RMA_BASE));
-    I(A_STR(0, 13, F_R1));
-    B("cs_ret_r0");
 
     /* ---- screen modes ---- */
 

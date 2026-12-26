@@ -55,6 +55,15 @@ u32  irqs_off(void);                            /* gives what they were */
 void irqs_back(u32 were);
 int hard_ready(u32 drive);                      /* asks the controller */
 int hard_present(u32 drive);                    /* is there such a drive? */
+void ram_disc_reset(u32 soft, u32 pages);       /* ramdisc.c */
+u32 ram_disc_size(void);                        /* bytes */
+u32 ram_disc_sectors(u32 write, u32 sector, u8 *p, u32 n);
+u32 other_directory(u32 ram);
+void disc_in_memory(u32 sectors, int make);     /* disc.c */
+u32 disc_least(u32 drive);
+u32 k_page_shift(void);                         /* kernel.c */
+u32 k_pages(void);
+void filer_discs(void);                         /* filer.c */
 const char *disc_called(u32 drive);             /* the name last read there */
 u32 disc_option(u32 drive);                     /* disc.c: *Opt 4 of its disc */
 void boot_done(void);                           /* config.c */

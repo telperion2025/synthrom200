@@ -493,7 +493,14 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("st_path_leaf");
     I(A_MOV_IMM(0, 0));
     I(A_STRB(0, 2, 0));
+    I(A_LSR_IMM(0, 11, 29));
+    I(A_CMP_IMM(0, 7));
+    BEQ("st_path_ram");
     COPYTEXT(4, "ADFS::");
+    B("st_path_disc");
+    L("st_path_ram");
+    COPYTEXT(4, "RAM::");
+    L("st_path_disc");
     PUSH(0x0810u);
     I(A_MOV_REG(5, 11));
     CALL("cm_disctext");

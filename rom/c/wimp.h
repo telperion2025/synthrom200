@@ -156,6 +156,7 @@ typedef struct {
     u32 template_size;
 } wimp_state;
 extern wimp_state *W;
+#define ENV       ((u32 *)0x17A0)
 
 /* Offsets of the parts of a window from its work area */
 #define BAR 40

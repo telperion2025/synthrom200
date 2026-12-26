@@ -119,6 +119,7 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_NOHEAP,    0x182, "Not a heap") \
     X(E_VERSION,   0x0F7, "ROM200 2.00") \
     X(E_AREA,      0x1C3, "Unknown dynamic area") \
+    X(E_NORAM,     0x1C4, "There is no RAM disc") \
     X(E_MODE,      0x019, "Bad mode") \
     X(E_NOSPRITES, 0x082, "No sprite memory") \
     X(E_SPRITEROOM, 0x083, "Not enough room for sprites") \
@@ -705,7 +706,14 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(4, 0x324));                     /* current filing system */
     I(A_LDR(0, 4, 0));
     I(A_CMP_IMM(0, 3));
-    I(COND_EQ(A_MOV_IMM(0, 8)));                /* ADFS is 8 to programs */
+    BNE("oc_args_system");
+    I(A_MOV_IMM(0, 8));                         /* ADFS is 8 to programs, */
+    I(A_MOV_IMM(4, 0x1F00));
+    I(A_LDR(4, 4, 0x90));
+    I(A_LSR_IMM(4, 4, 29));
+    I(A_CMP_IMM(4, 7));
+    I(COND_EQ(A_MOV_IMM(0, 23)));               /* the RAM disc is 23 */
+    L("oc_args_system");
     I(A_STR(0, 13, F_R0));
     B("oc_ret");
     L("oc_args_file");

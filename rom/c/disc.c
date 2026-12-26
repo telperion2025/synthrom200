@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0
  * disc.c - files and directories on ADFS discs with the old free space map,
- * in drives 0 to 3 (floppy discs) and 4 to 7 (hard discs).  Written from the
+ * in drives 0 to 3 (floppy discs), 4 to 6 (hard discs) and 7 (the RAM disc).  Written from the
  * public descriptions of the disc format only.
  *
  * A sector number, everywhere in the kernel, is that of 256 bytes on a disc,
@@ -280,6 +280,65 @@ static int release(u32 sector, u32 n)
     return write_map(drive);
 }
 
+/* The RAM disc has that many sectors now; make: it is a new disc.  A map that
+ * is damaged makes it one, too. */
+void disc_in_memory(u32 sectors, int make)
+{
+    static const char name[] = "RamDisc0";
+    const u32 drive = ON(7, 0);
+    u32 old, last, i;
+    INFO->valid = 0;
+    if (!make) {
+        read_map(drive);
+        old = get3(MAP + 0xFC);
+        make = !map_good() || old < 12;
+    }
+    if (make) {
+        mem_set(MAP, 0, 512);
+        for (i = 0; i < 8; i++) MAP[(i & 1 ? 0x1F6 : 0xF7) + i / 2] = name[i];
+        put3(START(0), 12);                     /* after the map and $ */
+        put3(LENGTH(0), sectors - 12);
+        MAP[0x1FE] = 3;
+        put3(MAP + 0xFC, sectors);
+        write_map(drive);
+        mem_set(DIR, 0, NEW_SIZE);
+        mem_copy(DIR + 1, "Nick", 4);
+        mem_copy(DIR + NEW_SIZE - 5, DIR + 1, 4);
+        INFO->is_new = 1;
+        INFO->limit = 77;
+        put3(DIR + FIRST + 77 * ENTRY + 3, 4);  /* its parent, */
+        DIR[FIRST + 77 * ENTRY + 6] = '$';      /* title */
+        DIR[FIRST + 77 * ENTRY + 25] = '$';     /* and name */
+        write_dir(drive | 2);
+        INFO->valid = 0;
+        return;
+    }
+    if (sectors == old) return;
+    put3(MAP + 0xFC, sectors);
+    last = MAP[0x1FE] - 3;
+    if (MAP[0x1FE] && get3(START(last)) + get3(LENGTH(last)) == old) {
+        i = sectors - get3(START(last));
+        put3(LENGTH(last), i);
+        if (!i) MAP[0x1FE] -= 3;
+    } else if (MAP[0x1FE] < 246) {
+        put3(START(last + 3), old);
+        put3(LENGTH(last + 3), sectors - old);
+        MAP[0x1FE] += 3;
+    }
+    write_map(drive);
+}
+/* How many sectors a disc needs if all after the last file is left out, 0 if
+ * it has no files. */
+u32 disc_least(u32 drive)
+{
+    u32 total, last;
+    if (!read_map(ON(drive, 0)) || !map_good()) return ~0u >> 8;
+    total = get3(MAP + 0xFC);
+    last = MAP[0x1FE] - 3;
+    if (!MAP[0x1FE] || get3(START(last)) + get3(LENGTH(last)) != total) return total;
+    return get3(START(last)) == 12 ? 0 : get3(START(last));
+}
+
 /* ---- names of discs ---- */
 
 /* Looks at the disc in a drive -> 1, or 0 if there is none. */
@@ -312,40 +371,60 @@ static int is_called(u32 d, const char *s, u32 n, int trust)
     for (i = 0; i < n; i++) if (fold((u8)k->name[i]) != fold((u8)s[i])) return 0;
     return 1;
 }
-/* The drive called s, of n characters: a number or the name of its disc. */
-static int find_drive(const char *s, u32 n)
+/* The drive called s, of n characters: a number or the name of its disc.  ram:
+ * of the RAM disc, which is drive 0 of its filing system. */
+static int find_drive(const char *s, u32 n, u32 ram)
 {
     static const u8 order[] = { 4, 5, 0, 1 };
     u32 i, here = CSD >> 29;
+    if (ram) return hard_ready(7) && ((n == 1 && *s == '0') || is_called(7, s, n, 0)) ? 7 : -1;
     i = *s - '0';
-    if (n == 1 && i < 8) return i < 4 || hard_ready(i) ? (int)i : -1;
+    if (n == 1 && i < 7) return i < 4 || hard_ready(i) ? (int)i : -1;
     if (!n || n > NAME) return -1;
-    for (i = 0; i < 8; i++) if (is_called(i, s, n, 1)) return i;
-    if (is_called(here, s, n, 0)) return here;
+    for (i = 0; i < 7; i++) if (is_called(i, s, n, 1)) return i;
+    if (here != 7 && is_called(here, s, n, 0)) return here;
     for (i = 0; i < sizeof order; i++)
         if (order[i] != here && is_called(order[i], s, n, 0)) return order[i];
     return -1;
 }
+/* Is a name, which has a colon after its filing system, one on the RAM disc?
+ * Without a filing system it is on the current one. */
+static u32 on_ram(const char *s)
+{
+    u32 i;
+    for (i = 0; i < 4; i++) if (fold((u8)s[i]) != (u8)"RAM:"[i]) break;
+    if (i == 4) return 1;
+    for (i = 0; i < 5; i++) if (fold((u8)s[i]) != (u8)"ADFS:"[i]) break;
+    return i == 5 ? 0 : CSD >> 29 == 7;
+}
 
 /* Copies the name of an object at s to to, without that of the filing system
- * and with the number of a drive for a disc: ":4.$.Dir.File". */
+ * and with the number of a drive for a disc: ":4.$.Dir.File".  ":>" stands for
+ * the current directory of the other filing system. */
 void k_name(const char *s, char *to)
 {
     const char *p, *colon = 0, *end = to + 0x7F;
+    u32 ram;
     int d;
     for (p = s; (u8)*p > ' '; p++) if (*p == ':') colon = p;
     if (colon) {
         p = colon + 1;
+        ram = on_ram(s);
         if (colon == s || colon[-1] == ':') {
             for (s = p; (u8)*p > ' ' && *p != '.'; p++) ;
-            d = find_drive(s, p - s);
+            d = find_drive(s, p - s, ram);
             *to++ = ':';
             *to++ = d < 0 ? '?' : '0' + d;
             if (*p != '.') {
                 mem_copy(to, ".$", 3);
                 return;
             }
-        }
+        } else if (ram != (CSD >> 29 == 7)) {
+            mem_copy(to, ram && !hard_ready(7) ? ":?." : ":>.", 4);
+            to += 2;
+            if ((u8)*p > ' ') *to++ = '.';
+        } else if ((u8)*p <= ' ')
+            *to++ = '@';
         s = p;
     }
     while ((u8)*s > ' ' && to < end) *to++ = *s++;
@@ -357,8 +436,12 @@ u32 k_drive(const char *s)
     const char *p, *from = s;
     int d;
     for (p = s; (u8)*p > ' '; p++) if (*p == ':') from = p + 1;
-    if (p == from) return DRIVE(CSD);
-    d = find_drive(from, p - from);
+    if (p == from) {
+        u32 ram = from == s ? CSD >> 29 == 7 : on_ram(s);
+        if (ram == (CSD >> 29 == 7)) return DRIVE(CSD);
+        return ram && !hard_ready(7) ? 1 : DRIVE(other_directory(ram));
+    }
+    d = find_drive(from, p - from, on_ram(s));
     return d < 0 ? 1 : ON(d, 0);
 }
 /* What the disc in a drive says to do with !Boot: 0 = nothing, also if there
@@ -407,10 +490,15 @@ u32 k_resolve(const char *s, u32 *r)
             INFO->reason = NO_DISC;
             return 0;
         }
-        at = ON(s[1] - '0', 2);
+        at = s[1] == '>' ? other_directory(CSD >> 29 != 7) : ON(s[1] - '0', 2);
         s += 2;
         if (*s == '.') s++;
-        if (!*s) s = "$";
+        if (!*s) {                              /* the directory itself */
+            r[0] = at;
+            r[1] = OLD_SIZE;
+            r[2] = 0;
+            return 1;
+        }
     }
     for (;; s = p + 1) {
         for (p = s; *p && *p != '.'; p++) ;

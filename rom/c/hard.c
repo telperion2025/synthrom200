@@ -12,6 +12,8 @@
  * Arculator.  There its status bit for the end of a command is not always set,
  * so only the busy bit is waited for.
  *
+ * Drive 7, the RAM disc, comes through here too.
+ *
  * How a disc is divided is in the disc record in its boot block, at &C00.
  */
 #include "kernel.h"
@@ -222,6 +224,7 @@ static int look(u32 n)
 int hard_ready(u32 drive)
 {
     u32 d = drive - 4;
+    if (drive == 7) return ram_disc_size() != 0;
     if (d >= UNITS || !H.there) return 0;
     if (!(H.ready >> d & 1) && drive_status(d) & READY) H.ready |= 1 << d;
     return H.ready >> d & 1;
@@ -231,6 +234,7 @@ u32 k_hard(u32 write, u32 sector, u8 *p, u32 n)
 {
     u32 d = (sector >> 29) - 4, s = sector & 0x1FFFFFFF, per, cylinder, first, count;
     unit *u = &H.unit[d];
+    if (d == 3) return ram_disc_sectors(write, s, p, n);
     if (!hard_ready(d + 4)) return 0;           /* it may have started late */
     if (!u->known && !look(d)) return 0;
     per = u->sectors * u->heads;
@@ -243,7 +247,11 @@ u32 k_hard(u32 write, u32 sector, u8 *p, u32 n)
     }
     return 1;
 }
-int hard_present(u32 drive) { return drive >= 4 && H.ready >> (drive - 4) & 1; }
+int hard_present(u32 drive)
+{
+    if (drive == 7) return ram_disc_size() != 0;
+    return drive >= 4 && H.ready >> (drive - 4) & 1;
+}
 
 /* At a reset.  Without a controller its status is no register. */
 void hard_reset(void)

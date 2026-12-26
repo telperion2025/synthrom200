@@ -53,14 +53,14 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   number the desktop, which is the default (3). `*` of the keypad held down
   during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
   menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `FontSize`,
-  `Caps`, `NoCaps`, `Delay`, `Drive`, `Language` and `Repeat`; other options are
-  missing. If the memory is blank it gets the defaults.
+  `Caps`, `NoCaps`, `Delay`, `Drive`, `Language`, `RamFsSize` and `Repeat`;
+  other options are missing. If the memory is blank it gets the defaults.
 - **Break:** Break is the same as Escape; with Shift or Ctrl it starts the ROM
   again. `OS_Byte` 247 changes that.
 - **Resets** (`rom/reset.h`): Shift-Break and the reset switch give a soft
-  reset. Loaded modules and system variables stay as they are, modules hear of
-  it by service call &27, and everything else starts again: claimed vectors, open
-  files, the screen and the desktop. With Ctrl it is a hard reset, which clears
+  reset. Loaded modules, system variables and the RAM disc stay as they are,
+  modules hear of it by service call &27, and everything else starts again:
+  claimed vectors, open files, the screen and the desktop. With Ctrl it is a hard reset, which clears
   the memory; so is one that finds the module area damaged. `OS_Byte` 200 can
   ask for that too, and `OS_Byte` 253 gives the kind.
 - **Modes:** boot and the kernel self-tests run in SVC mode (they program
@@ -146,6 +146,13 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   Directories of 47 entries (L) and 77 (D and hard discs) can be read and
   changed. Files and directories can be renamed into another directory. Boot
   only reads the disc in drive 0; it does not write to it.
+- **RAM disc** (`rom/c/ramdisc.c`): `RAM::RamDisc0.$`, or `RAM:` for its current
+  directory. `*Configure RamFsSize <size>K` gives its size from the next hard
+  reset on; without K the number is that of memory pages. At first there is
+  none. `OS_ChangeDynamicArea`, area 5, changes the size at once and never takes
+  away a file; not while a program outside the desktop runs. It keeps its files
+  over a soft reset, but not over a hard one. `*RAM` and `*ADFS` select the
+  filing system of names that give none.
 - **Hard discs** (`rom/c/hard.c`): those on the ST506 controller of the A400
   machines, an HD63463, written from its data sheet. The number of heads,
   sectors and cylinders comes from the disc record in the boot block. A read
@@ -309,15 +316,16 @@ project's own.
   boxes; a window for the text of programs that do not know the desktop.
   Commands `*WimpSlot`, `*WimpTask`, `*IconSprites`, `*Pointer`.
 - **Task manager** (`manager.c`): tasks with their memory, starting and ending
-  them, changing the mode, and a command line with F12.
-- **Filer** (`filer.c`): an icon for the floppy drive and each hard disc; windows with the files of directories as icons or
-  with full information, sorted by name, type, size or date; opening and
-  running by a double click; copying by dragging (with Shift: moving); menus
+  them, changing the mode, and a command line with F12. The bars of the memory
+  for the next task and of the RAM disc can be dragged.
+- **Filer** (`filer.c`): an icon for the floppy drive, each hard disc and the
+  RAM disc; windows with the files of directories as icons or with full
+  information, sorted by name, type, size or date; opening and running by a double click; copying by dragging (with Shift: moving); menus
   to copy, rename, delete, protect, set types and make directories. It passes
   files to applications and takes files saved by them. Commands
   `*Filer_OpenDir`, `*Filer_CloseDir`, `*Filer_Run`, `*Filer_Boot`.
 
-Missing: sprites for the tools of windows, the RAM disc and the network, and
+Missing: sprites for the tools of windows, the network and
 the palette utility.
 
 ## Fonts

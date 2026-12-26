@@ -8,6 +8,7 @@
 enum { LARGE, SMALL, FULL };
 enum { BY_NAME, BY_TYPE, BY_SIZE, BY_DATE };
 enum { MOST = 77, PATH = 256, MENU_WORDS = 256, CELLS = 4 };
+enum { RAM_DRIVE = 7, A_DISCS = 0x5A440 };     /* our own message */
 typedef struct {
     u32 load, exec, length, attributes, type;   /* 1 file, 2 directory */
     char name[12];
@@ -48,11 +49,6 @@ static u32 type_of(const entry *e)
     if (e->type == 2) return e->name[0] == '!' ? 0x2000 : 0x1000;
     if (e->load >> 20 != 0xFFF) return 0x3000;  /* it has addresses instead */
     return e->load >> 8 & 0xFFF;
-}
-static void complain(err e)
-{
-    u32 r[11] = { (u32)e, 1, (u32)"Filer" };
-    if (e) swi(0x400C0 + 0x1F, r);
 }
 static err run_command(const char *line)
 {
@@ -588,10 +584,16 @@ static void open_menu(dir *d, int i, int x, int y)
     menu_item(&m, 0, 0, "Read again");
     wimp(0x14, 0, F->menu, x, y);
 }
+static char *disc_path(char *to, int drive)
+{
+    to = add(to, drive == RAM_DRIVE ? "ram::0" : "adfs::0");
+    if (drive != RAM_DRIVE) to[-1] += drive;
+    return to;
+}
 static void open_disc(int drive)
 {
-    char path[] = "adfs::0.$";
-    path[6] += drive;
+    char path[12];
+    add(disc_path(path, drive), ".$");
     new_dir(path);
 }
 /* The drive of an icon on the icon bar, or -1. */
@@ -604,12 +606,12 @@ static int drive_of(u32 icon)
 /* Is the directory on the disc in that drive? */
 static int is_on(const dir *d, int drive)
 {
-    char path[] = "adfs::0", name[PATH];
-    path[6] += drive;
+    char path[12], name[PATH];
+    int n = disc_path(path, drive) - path;
     mem_copy(name, d->path, sizeof name);
-    name[7] = name[7] == '.' ? 0 : name[7];
+    if (name[n] == '.') name[n] = 0;
     if (same(name, path)) return 1;
-    add(add(name, "adfs::"), disc_called(drive));
+    add(add(name, drive == RAM_DRIVE ? "ram::" : "adfs::"), disc_called(drive));
     mem_copy(F->line, d->path, PATH);
     F->line[str_len(name)] = 0;
     return same(name, F->line);
@@ -618,12 +620,12 @@ static void disc_menu(int x)
 {
     maker m;
     F->of = 0;
-    menu_start(&m, F->menu, MENU_WORDS, "ADFS");
+    menu_start(&m, F->menu, MENU_WORDS, F->drive == RAM_DRIVE ? "RAM" : "ADFS");
     menu_item(&m, 0, 0, "Open $");
     menu_item(&m, 0, 0, "Free space");
     menu_item(&m, 0, 0, "Compact");
-    menu_item(&m, 0, 0, "Dismount");
-    wimp(0x14, 0, F->menu, x, 96 + 4 * 44);
+    if (F->drive != RAM_DRIVE) menu_item(&m, 0, 0, "Dismount");
+    wimp(0x14, 0, F->menu, x, 96 + m.n * 44);
 }
 static void open_parent(const dir *d)
 {
@@ -677,8 +679,8 @@ static void menu_choice(const u32 *b)
 {
     dir *d = F->of;
     if (!d) {
-        char name[] = " :0";
-        name[2] += F->drive;
+        char name[12];
+        disc_path(add(name, " "), F->drive);
         if (b[0] == 0) open_disc(F->drive);
         if (b[0] == 1) task_command("Free", name);
         if (b[0] == 2) task_command("Compact", name);
@@ -806,6 +808,26 @@ static void dropped(const u32 *b)
     if (to) copy_files(d, to->path, shift());
     else offer(d, p[3], p[4], p[0], p[1]);
 }
+/* The RAM disc has an icon while there is one. */
+static void show_ram_disc(void)
+{
+    static const u32 icon[9] = { ~1u, 0, 0, 80, 100, I_SPRITE | I_TEXT | I_HCENTRE | I_INDIRECT
+        | 3 << 12 | 7 << 24 | 1u << 28, (u32)"RAM", (u32)"Sramdisc", 4 };
+    int *i = &F->drive_icons[RAM_DRIVE];
+    if (hard_present(RAM_DRIVE) == (*i >= 0)) return;
+    if (*i < 0) *i = wimp(2, 0, (void *)icon, 0, 0);
+    else {
+        dir *d, *next;
+        u32 which[2] = { ~1u, *i };
+        wimp(4, 0, which, 0, 0);
+        *i = -1;
+        for (d = F->dirs; d; d = next) {
+            next = d->next;
+            if (is_on(d, RAM_DRIVE)) close_dir(d);
+        }
+    }
+}
+
 static void message(u32 *b)
 {
     dir *d;
@@ -836,12 +858,13 @@ static void message(u32 *b)
     case 0x400: new_dir((char *)(b + 7)); break;
     case 0x401: if ((d = dir_called((char *)(b + 5)))) close_dir(d); break;
     case 0x402: boot((char *)(b + 5)); break;
+    case A_DISCS: show_ram_disc(); break;
     }
 }
 
 void filer_task(void)
 {
-    static const char names[8][3] = { ":0", ":1", ":2", ":3", ":4", ":5", ":6", ":7" };
+    static const char names[7][3] = { ":0", ":1", ":2", ":3", ":4", ":5", ":6" };
     int i;
     u32 q[11] = { 200, 0x4B534154, (u32)"Filer" }, *b;
     F = get_room(sizeof *F);
@@ -849,7 +872,8 @@ void filer_task(void)
     mem_set(F, 0, sizeof *F);
     swi(0x400C0, q);
     filer_handle = q[1];
-    for (i = 0; i < 8; i++) {
+    F->drive_icons[RAM_DRIVE] = -1;
+    for (i = 0; i < RAM_DRIVE; i++) {
         u32 icon[9] = { ~1u, 0, 0, 80, 100, I_SPRITE | I_TEXT | I_HCENTRE | I_INDIRECT
             | 3 << 12 | 7 << 24 | 1u << 28, (u32)names[i], (u32)"Sfloppydisc", 3 };
         F->drive_icons[i] = -1;
@@ -860,6 +884,7 @@ void filer_task(void)
         }
         if (!i || (i >= 4 && hard_present(i))) F->drive_icons[i] = wimp(2, 0, icon, 0, 0);
     }
+    show_ram_disc();
     b = F->block;
     for (;;) {
         switch (wait_event(1, b, 0)) {
@@ -908,6 +933,8 @@ static err tell_filer(u32 action, const char *name, int at)
     m[0] = (at * 4 + n + 4) & ~3;
     return send_message(E_MESSAGE, m, filer_handle, 0, 0);
 }
+/* The RAM disc has come or gone. */
+void filer_discs(void) { if (W && F) tell_filer(A_DISCS, "", 5); }
 err filer_open_command(const char *name) { return tell_filer(0x400, name, 7); }
 err filer_close_command(const char *name) { return tell_filer(0x401, name, 5); }
 err filer_boot_command(const char *name) { return tell_filer(0x402, name, 5); }
