@@ -886,6 +886,7 @@ def testmodule():
     a.w(0xE92D4000); a.swi(X | WriteS); a.text('TestMod ends')
     a.swi(X | NewLine); a.w(0xE8FD8000)
     a.label('service')
+    a.cmp(1, 0x27); a.b_('reset', EQ)
     a.cmp(1, 0x99); a.w(0x11B0F00E)         # MOVNES pc,r14
     a.mov(1, 0); a.add(2, 2, 1); a.w(0xE1B0F00E)
     a.label('swi')
@@ -906,6 +907,9 @@ def testmodule():
     a.label('modfail'); a.adr(0, 'error'); a.w(0xE39EF201)
     a.label('error'); a.w(0x1234); a.text('Error from TestMod')
     a.label('error2'); a.w(0x1235); a.text('TestMod will not start')
+    a.label('reset')
+    a.w(0xE92D4001); a.swi(X | WriteS); a.text('TestMod hears of a reset')
+    a.swi(X | NewLine); a.w(0xE8FD8001)     # LDMFD r13!,{r0,pc}^
     return a.done()
 
 ROMMODULES = 11            # as listed by *Modules

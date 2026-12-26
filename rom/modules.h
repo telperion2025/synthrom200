@@ -131,7 +131,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     L("md_limit_end");
     POP(0x8002u);
 
-    /* ---- the module area: a list of blocks {size, used, next} ---- */
+    /* ---- the module area: a list of blocks {size, used, next} ----
+     * used is 1, or KERNEL_BLOCK if a soft reset frees it. */
 
     /* r3 = size -> r2 = address, or 0.  Uses r0, r1. */
     L("md_claim");
@@ -198,6 +199,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     L("md_block_used");
     I(A_LDR(0, 4, 4));
     I(A_CMP_IMM(0, 1));
+    I(COND_HI(A_CMP_R(0, 0)));                  /* KERNEL_BLOCK */
     RET();
 
     /* Frees the block at r2, if it is one: Z set.  Uses r0. */

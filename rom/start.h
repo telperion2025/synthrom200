@@ -568,6 +568,9 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 6));
     TRY(OS_Module);
     I(A_MOV_REG(6, 2));
+    I(A_MOV_IMM(0, KERNEL_BLOCK));
+    I(A_SUB_IMM(1, 6, 8));
+    I(A_STR(0, 1, 0));
     I(A_STR(10, 6, OB_VERBOSE));
     I(A_ADD_IMM(1, 6, OB_ARGS));
     L("cm_obey_args");
@@ -680,6 +683,9 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("ob_none");                               /* the first after a reset */
     I(A_LDR(0, 13, F_R1));
     CALL("kc_boot");
+    I(A_CMP_IMM(0, 3));                         /* a hard reset, with Ctrl */
+    I(COND_EQ(A_MOV_IMM(3, 4)));
+    BEQ("iq_reset");
     I(A_STR(0, 13, F_R2));
     B("oc_ret");
     L("ob_forget");

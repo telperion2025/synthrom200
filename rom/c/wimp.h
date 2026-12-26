@@ -161,7 +161,7 @@ extern wimp_state *W;
 #define BAR 40
 
 /* wimp.c */
-void *get_room(u32 n);
+void *get_room(u32 n);                          /* freed by any reset */
 void  give_back(void *p);
 err   problem(u32 number, const char *text);
 u32   now(void);

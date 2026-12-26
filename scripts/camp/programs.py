@@ -483,6 +483,8 @@ def in_desktop(png):
     at = [im.getpixel((int(w * x), int(h * y))) for x, y in ((.3, .4), (.7, .6), (.5, .93))]
     return all(60 < v < 150 for v in at[:2]) and at[2] > at[0] + 30
 
+# A BASIC program: which reset it was, as OS_Byte 253 has it.
+KIND = b'SYS "OS_Byte",253,0,255 TO ,k%:PRINT "Reset ";k%'
 def starts(cfg, disc):
     """What is started after a reset, with a disc that has *Opt 4,2."""
     s, res = camp.Session(cfg, disc=disc, tag='starts', cmos={11: 0x10}), []
@@ -518,6 +520,20 @@ def starts(cfg, disc):
         check('the boot file after *Configure Boot', BOOT)
         reset('Shift_L')
         check('no boot file with Shift', [])
+        command('rmload TestMod')
+        command('set Kept is kept')
+        reset('Shift_L')
+        HEARD = ['TestMod hears of a reset']
+        check('the module hears of a soft reset', HEARD)
+        for line, out in (('echo A variable <Kept>', 'A variable is kept'),
+                          ('params and a module', '3 and a module'), ('BASIC -quit Kind', 'Reset 0')):
+            command(line)
+            HEARD += ['* ' + line, out]
+        check('a module and a variable after a soft reset', HEARD)
+        reset('Control_L')
+        command('params'); command('BASIC -quit Kind')
+        check('no module after a hard reset', BOOT + [
+            '* params', 'Unknown command', '* BASIC -quit Kind', 'Reset 2'])
         command('configure noboot')
         reset('Shift_L')
         check('the boot file after *Configure NoBoot with Shift', BOOT)
@@ -588,7 +604,8 @@ def main():
 
     res += pictures('a3000_1m', DISC)
 
-    mkadfs.build(SDISC, {'!Boot': (0xFEB, b'Echo from the boot file\n')}, option=2)
+    mkadfs.build(SDISC, {'!Boot': (0xFEB, b'Echo from the boot file\n'),
+                         'TestMod': (0xFFA, progs.testmodule()), 'Kind': (0xFFF, KIND)}, option=2)
     res += starts('a3000_1m', SDISC)
 
     mkadfs.build(BDISC, basic_disc())
