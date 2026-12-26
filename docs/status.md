@@ -52,10 +52,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   Then the configured language starts: 0 is the prompt, 1 BASIC, and any other
   number the desktop, which is the default (3). `*` of the keypad held down
   during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
-  menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `FontSize`, `Caps`,
-  `NoCaps`, `Delay`, `Drive`, `Language` and `Repeat`; other options are missing,
-  and since keys do not repeat, the values of `Delay` and `Repeat` are only
-  there for programs to read. If the memory is blank it gets the defaults.
+  menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `FontSize`,
+  `Caps`, `NoCaps`, `Delay`, `Drive`, `Language` and `Repeat`; other options are
+  missing. If the memory is blank it gets the defaults.
 - **Break:** Break is the same as Escape; with Shift or Ctrl it starts the ROM
   again. `OS_Byte` 247 changes that. Every reset clears the memory: there is no
   soft reset, and `OS_Byte` 253 does not tell the kinds apart.
@@ -109,7 +108,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Interrupts** (`rom/irq.h`): programs and the prompt run with interrupts
   on; SWIs run with them off, except while `OS_ReadC` waits for a key. The
   100 Hz timer, vertical sync and the keyboard interrupt. The clock ticks and
-  Escape works while a program calls no SWI. `OS_CallAfter`, `OS_CallEvery`,
+  Escape works while a program calls no SWI. While a floppy disc is read or
+  written, the keyboard is read all the same, and a key that is held down
+  repeats (`OS_Byte` 11 and 12). `OS_CallAfter`, `OS_CallEvery`,
   `OS_Claim`, `OS_Release`, `OS_AddToVector`, `OS_GenerateEvent` and
   `OS_SetCallBack` work. Only IrqV, EventV and TickerV are called. The events are
   vertical sync (4), interval timer (5) and key transition (11).
@@ -375,8 +376,7 @@ behaviour no real Archimedes has:
 ## Known gaps
 
 - Most of RISC OS 2.00 is missing or stubbed: see the backlog.
-- Interrupts are off during a SWI, so keys pressed while a disc is read can be
-  lost, and routines called by the timer run at
+- Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
 - There are no characters above 127 unless a program defines them.
 - The boot path still runs the self-test probes that write the marker
