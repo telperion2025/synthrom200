@@ -77,6 +77,7 @@ PROCn("copied",FNcolour(310,360),10)
 SYS "Wimp_ReadSysInfo",0 TO n%:PROCn("tasks",n%,3)
 !b%=w3%:SYS "Wimp_DeleteWindow",,b%
 PROCtemplates
+PROCfonts
 PROCsave
 PROCend("")
 END
@@ -112,6 +113,37 @@ SYS "Wimp_LoadTemplate",,b%,p%+20,p%+100,-1,p%,n% TO ,,,,,,n%:PROCn("no second o
 SYS "Wimp_CloseTemplate":*Delete Templ
 SYS "Wimp_CreateWindow",,b% TO w%:PROCn("made from it",w%<>0,TRUE)
 !b%=w%:SYS "Wimp_DeleteWindow",,b%
+ENDPROC
+REM an icon with a font, also from a template
+DEFPROCfonts:LOCAL h%,w%,p%,n%,f%,x%,x0%,x1%
+*Set Font$Prefix ADFS::0.$.!Fonts
+DIM h% 300,p% 270:!h%=44+140:h%!4=0:h%!8=0:h%!12=0
+h%!16=44:h%!20=88+32+20:h%!24=1:$(h%+28)="fonts":h%!40=0
+w%=h%+44:!w%=200:w%!4=300:w%!8=600:w%!12=700:w%!16=0:w%!20=0:w%!24=-1:w%!28=&84000012
+w%!32=&01070207:w%!36=&000C0103:w%!40=0:w%!44=-1000:w%!48=1000:w%!52=0
+w%!56=&119:w%!60=0:w%!64=1:w%!68=0:w%!72=120:w%!76=-1:w%!80=10:w%!84=1
+w%!88=20:w%!92=-100:w%!96=300:w%!100=-20:w%!104=&0100F17D:w%!108=130:w%!112=-1:w%!116=10
+$(w%+120)="Titled":$(w%+130)="Ill"
+w%!140=24*16:w%!144=24*16:$(w%+148)="Plain.Medium"
+SYS "OS_File",10,"Templ",&FEC,,h%,h%+44+140+48
+SYS "Wimp_OpenTemplate",,"Templ":FORI%=0 TO 255:p%?I%=0:NEXT
+$q%="f*":SYS "Wimp_LoadTemplate",,b%,q%+20,q%+100,p%,q%,0 TO ,,,,,,n%
+PROCn("template with a font",n%<>0,TRUE):f%=b%?107:PROCn("counted",p%?f%,1)
+SYS "Wimp_CloseTemplate":*Delete Templ
+SYS "Font_ReadDefn",f%,b%+200 TO ,,x%:PROCn("its font",x%,384)
+SYS "Wimp_CreateWindow",,b% TO w%
+!b%=w%:b%!4=200:b%!8=300:b%!12=600:b%!16=700:b%!20=0:b%!24=0:b%!28=-1
+SYS "Wimp_OpenWindow",,b%:PROCidle
+REM three letters in the middle: black on the colour of the icon
+FOR x%=230 TO 490 STEP 2
+IF FNcolour(x%,644)=7 THEN x1%=x%:IF x0%=0 THEN x0%=x%
+NEXT
+PROCn("text in a font",x1%-x0%>30 AND x1%-x0%<42,TRUE):PROCn("in the middle",ABS(x0%+x1%-720)<8,TRUE)
+SYS "Wimp_SetCaretPosition",w%,0,0,0,-1,1:SYS "Wimp_GetCaretPosition",,q%
+PROCn("caret in it",q%!8>130 AND q%!8<160,TRUE):PROCn("caret height",q%!16>50 AND q%!16<90,TRUE)
+SYS "Wimp_SetFontColours",,0,7:SYS "Font_CurrentFont" TO ,x%,x0%,x1%
+PROCn("shades",x%*10000+x0%*100+x1%,106)
+!b%=w%:SYS "Wimp_DeleteWindow",,b%:SYS "Font_LoseFont",f%
 ENDPROC
 REM saves a file by handing it to the filer
 DEFPROCsave:LOCAL w%,f%,T%

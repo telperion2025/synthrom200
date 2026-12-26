@@ -40,6 +40,8 @@ enum {
     OS_ReadModeVariable = 0x35, OS_SWINumberFromString = 0x39,
     OS_ChangeEnvironment = 0x40, OS_ReadMonotonicTime = 0x42, OS_Plot = 0x45,
     OS_WriteN = 0x46,
+    Font_FindFont = 0x40081, Font_ReadInfo = 0x40084, Font_StringWidth, Font_Paint,
+    Font_SetFont = 0x4008A, Font_SetFontColours = 0x40092, Font_SetPalette,
     Sound_Configure = 0x40140, Sound_Enable, Sound_Stereo,
     Sound_ControlPacked = 0x40186, Sound_AttachNamedVoice = 0x4018A,
     Sound_QSchedule = 0x401C1, Sound_QTempo = 0x401C5, Sound_QBeat

@@ -669,6 +669,22 @@ static err place(u32 *data, const u8 *from, u32 n, u32 *space, u32 end)
     }
     return 0;
 }
+/* The number of a font in the file becomes its handle, counted in used[]. */
+static err place_font(u32 *flags, u8 *used)
+{
+    u32 at = *(const u32 *)W->template, r[11];
+    const u32 *f;
+    err e;
+    if (!(*flags & I_FONT)) return 0;
+    at += ((*flags >> 24) - 1) * 48;            /* size, 40 letters */
+    if (at + 48 > W->template_size) return problem(0x286, "Bad template");
+    f = (const u32 *)(W->template + at);
+    r[1] = (u32)(f + 2); r[2] = f[0]; r[3] = f[1]; r[4] = r[5] = 0;
+    if ((e = swi(Font_FindFont, r))) return e;
+    *flags = (*flags & 0xFFFFFF) | r[0] << 24;
+    if ((int)used > 0) used[r[0]]++;
+    return 0;
+}
 static err load_template(u32 *r)
 {
     const u32 *entry;
@@ -700,9 +716,11 @@ static err load_template(u32 *r)
         u32 *b = (u32 *)r[1];
         mem_copy(b, from, size);
         if ((b[14] & I_INDIRECT) && (e = place(b + 18, from, n, &r[2], r[3]))) return e;
+        if ((e = place_font(&b[14], (u8 *)r[4]))) return e;
         for (i = 0; i < icons; i++) {
             u32 *ic = b + 22 + 8 * i;
             if ((ic[4] & I_INDIRECT) && (e = place(ic + 5, from, n, &r[2], r[3]))) return e;
+            if ((e = place_font(&ic[4], (u8 *)r[4]))) return e;
         }
         for (i = 0; i < 12 && full[i] >= ' '; i++) ((char *)wanted)[i] = full[i];
         if (i < 12) ((char *)wanted)[i] = 13;
@@ -1128,7 +1146,7 @@ static err swis(u32 *r, u32 number)
         r[0] = r[0] == 0 ? n : r[0] == 1 ? (u32)W->mode : r[0] == 3 ? (u32)W->desktop : 0;
         return 0;
     }
-    case 0x33: return 0;
+    case 0x33: font_colours(r[1], r[2]); return 0;
     }
     return problem(0x1E6, "Unknown window manager call");
 }

@@ -908,7 +908,7 @@ def testmodule():
     a.label('error2'); a.w(0x1235); a.text('TestMod will not start')
     return a.done()
 
-ROMMODULES = 10            # as listed by *Modules
+ROMMODULES = 11            # as listed by *Modules
 
 def modtest():
     """The SWIs, service calls and workspace of the loaded TestMod."""

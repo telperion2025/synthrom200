@@ -129,7 +129,8 @@ def boot_block(cylinders):
     return b
 
 def build(path, programs=None, disc='BootCamp', cylinders=0, option=0):
-    """programs: extra Absolute files for the root directory, {name: bytes}.
+    """programs: extra Absolute files for the root directory, {name: bytes}, or
+    (type, bytes), or a directory of such things.
     cylinders: of a hard disc.  option: what to do with !Boot, as *Opt 4."""
     global next_free, new_dirs
     new_dirs = cylinders > 0
@@ -160,9 +161,17 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0):
         file_entry('Untyped', b'load and exec addresses\n', load=0x00009000, exe=0x00009000),
         dict(name='Docs', load=0, exec=0, len=dir_size(), sector=docs, dir=True, attrs='DL'),
     ]
-    for n, d in (programs or {}).items():                       # or (type, bytes)
-        t, d = d if isinstance(d, tuple) else (0xFF8, d)
-        entries.append(file_entry(n, d, filetype=t))
+    def add(entries, parent, contents):
+        for n, d in contents.items():
+            if isinstance(d, dict):
+                at, inside = alloc(dir_size()), []
+                add(inside, at, d)
+                make_dir(at, parent, n, n, inside)
+                entries.append(dict(name=n, load=0, exec=0, len=dir_size(), sector=at, dir=True, attrs='DL'))
+            else:
+                t, d = d if isinstance(d, tuple) else (0xFF8, d)
+                entries.append(file_entry(n, d, filetype=t))
+    add(entries, root, programs or {})
     make_dir(root, root, '$', disc, entries)
 
     # old free-space map: one free run from next_free to the end of the disc

@@ -12,7 +12,7 @@ and then checks that disc's directories and free space.
 Exit status 1 if any check fails.  Needs Arculator built by
 scripts/arculator-test.sh.
 """
-import array, math, os, re, sys, time, camp, mkadfs, progs
+import array, math, os, re, sys, time, camp, mkadfs, mkfont, progs
 from PIL import Image
 
 DISC, WDISC, SDISC, BDISC, CDISC, HDISC, *HARD = (
@@ -31,7 +31,7 @@ ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20
 ROM_MODULES = ['No. Position Workspace Name'] + [
     re.compile(rf' {n:2} 038[2-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
         ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager', 'SoundDMA',
-         'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary'), 1)]
+         'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary', 'FontManager'), 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -40,8 +40,9 @@ CHECKS = [
     ('SwiTest one two', ['==', '== SWI tests passed SwiTest one two']),
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
-    ('status', ['Delay      32', 'Drive      0', 'Language   0', 'NoBoot', 'NoCaps', 'Repeat     8']),
+    ('status', ['Delay      32', 'Drive      0', re.compile(r'FontSize   \d+K'), 'Language   0', 'NoBoot', 'NoCaps', 'Repeat     8']),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
+    (['configure fontsize 62k', 'status fontsize'], ['* status fontsize', 'FontSize   64K']),
     ('configure drive 8', ['The number is too large']),
     ('configure nothing', ['Unknown configuration option']),
     ('Returns', ['returning']),
@@ -74,7 +75,7 @@ CHECKS = [
     ('modules', ROM_MODULES),
     ('rmload TestMod', []),
     ('modules', ROM_MODULES + [
-                 re.compile(r' 11 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
+                 re.compile(r' 12 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -317,6 +318,15 @@ BASIC_CHECKS = [
      'show BPat$Result'),
     ('BASIC -quit BPath', ['Paths passed 22']),
     ('BASIC -quit BSound', ['Sound passed 42']),
+    (['BASIC -quit BFont', 'show BFont$Result'], ['BFont$Result : Fonts passed 71'],
+     'show BFont$Result'),
+    ('fontcat', ['Pixel.Medium', 'Plain.Medium', 'Plain.Slanted']),
+    ('fontcat Nowhere', ['No fonts found']),
+    ('fontlist', ['No. Name                                    Used by  Dots/inch  Size'] + [
+        f' {n}  {name:40}0        {x} x 45    {size} point' for n, name, x, size in (
+            (1, 'Plain.Medium', 45, 24), (2, 'Plain.Medium', 90, 20), (3, 'Plain.Medium', 90, 40),
+            (4, 'Plain.Medium', 90, 9), (5, 'Plain.Slanted', 90, 16), (6, 'Pixel.Medium', 90, 12),
+            (7, 'Pixel.Medium', 90, 17))] + [re.compile(r'Font cache: \d+ Kbytes used of 32 Kbytes')]),
     # The desktop ends when its program tells all tasks to quit.
     (['desktop BASIC -quit BWimp', 'show BWimp$Result'], ['BWimp$Result : Windows passed'],
      'show BWimp$Result'),
@@ -363,7 +373,8 @@ def c_disc():
 
 def basic_disc():
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'basic')
-    return {n[:-4]: (0xFFF, open(os.path.join(d, n), 'rb').read()) for n in sorted(os.listdir(d))}
+    return {'!Fonts': mkfont.build(),
+            **{n[:-4]: (0xFFF, open(os.path.join(d, n), 'rb').read()) for n in sorted(os.listdir(d))}}
 
 def output(rows, cmd):
     """Everything between '* cmd' and the final prompt line.  (camp.output_after

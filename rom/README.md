@@ -12,7 +12,7 @@ the top-level [NOTICE](../NOTICE)).
   map and patterns of the kernel (`kernel.c`), `*Configure` and what is
   started after a reset (`config.c`), paths (`path.c`), discs and
   directories (`disc.c`), hard discs (`hard.c`), the sound
-  system (`sound.c`, `voices.c`), the window manager (`wimp*.c`), the
+  system (`sound.c`, `voices.c`), the font manager (`font*.c`), the window manager (`wimp*.c`), the
   desktop (`manager.c`, `filer.c`), the Shared C Library (`clib*`) and the
   floating point instructions (`fpe*`, `real*`). `c/build.sh` compiles them for the ARM2
   into `c/image.inc`, which is in the repository, so that building the ROM

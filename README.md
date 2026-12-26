@@ -39,6 +39,7 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
   `*Spool`, `*Time`, ...) and 36 filing commands on ADFS floppies (`*Cat`,
   `*Copy`, `*Type`, `*Build`, `*Wipe`, ...), and reports errors such as
   `Unknown command`;
+- draws text with outline fonts from a disc, smoothed, also in the desktop;
 - plays sounds: the bell, `*Sound`, BASIC's `SOUND`, voices and the queue;
 - reports faults ("Abort on data transfer at &xxxxxxxx", ...) and returns to
   the prompt.
