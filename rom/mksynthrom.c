@@ -1286,7 +1286,7 @@ static void check_layout(void)
         { "FS op table",     R2_FS_TABLE_OFF, R2_FS_TABLE_ENTRIES * 12u },
         { "pow10 table",     0x7F000u, 0x28u },
         { "SWI errors",      OC_ERRORS, E_COUNT * 36u },
-        { "default handler", OC_DEFAULT, 12u },     /* and DISC_CALLS */
+        { "default handler", OC_DEFAULT, 20u },     /* and DISC_CALLS */
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
         { "SWI names",       MD_NAMES, 0x800u },
         { "names, dates",    CS_ROM, CS_ROMSIZE },
@@ -10277,6 +10277,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[fsm + 7] = 0;
 
     md_c_image(rom, pc);
+    rom[DISC_CALLS / 4 + 2] = ra_sym_get(&ra, "gp_set");
+    rom[DISC_CALLS / 4 + 3] = ra_sym_get(&ra, "gp_span");
 
     /* Single resolution pass for every symbolic fixup in the image. */
     ra_resolve(&ra, rom);

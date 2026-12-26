@@ -358,6 +358,34 @@ RISC OS 2. The break of lines in icons counts letters. It has not been tried
 with Acorn's fonts, which are not free: the fonts on the test disc are drawn by
 `scripts/camp/mkfont.py`.
 
+## Colours, drawing and the hourglass
+
+Three modules that many desktop programs use, written from the published
+descriptions of their calls:
+
+- **ColourTrans** (`rom/c/colour.c`, SWIs &40740 to &40750): the colour of a
+  screen mode that is nearest to one wanted, or furthest from it, as a number
+  or for `GCOL`; tables to change the pixels of one mode, or of a sprite, into
+  those of another; the colours for smooth text. Distances are weighed as in
+  RISC OS 2: 2 for red, 3 for green, 1 for blue.
+- **Draw** (`rom/c/draw.c`, SWIs &40700 to &4070A): paths of lines and curves,
+  filled by any of the four rules, with or without their boundary; lines of
+  any width with mitred, round and bevelled joins, butt, round, square and
+  triangular ends, and dashes; matrices; and paths as output, counted, or as
+  the box around them.
+- **Hourglass** (`rom/c/hourglass.c`, SWIs &406C0 to &406C5): the pointer that
+  turns while a program is busy, with its percentage and two lights. Its look is
+  this project's own.
+
+Not done, or a guess: the calls of `Draw` for floating point give an error, as
+those of RISC OS 2 do; the vector `DrawV` is not used; the numbers of the errors
+of `Draw`, and which colours are chosen for text when several would do, are
+not known to be those of RISC OS 2. `POINT` and `TINT` in BASIC added the
+graphics origin twice until `BDraw` found it.
+
+The code of these three is in the space before the older code of the ROM, at
+&3800100, because the space for the other C code is almost full.
+
 ## Fixed in the Arculator bring-up (December 2026)
 
 These were all invisible to the previous test set-up, which assumed

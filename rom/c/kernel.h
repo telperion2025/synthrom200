@@ -45,6 +45,8 @@ void path_reset(void);                          /* path.c */
 void disc_reset(void);                          /* disc.c */
 u32 k_hard(u32 write, u32 sector, u8 *p, u32 n);  /* hard.c: n sectors */
 void hard_reset(void);
+void hourglass_reset(void);                     /* hourglass.c */
+int hourglass_tick(u32 *images);
 void font_reset(void);                          /* font.c */
 void k_hide_cursor(void);                       /* kernel.c: the text cursor */
 void sound_reset(void);                         /* sound.c */

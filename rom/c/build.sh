@@ -32,7 +32,8 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config path
             desktopmod manager filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
-            fontmod font fontdraw; do
+            fontmod font fontdraw \
+            graphmod colour draw hourglass; do
     if [ -f "$name.S" ]; then
         ${TOOLS}as -mcpu=arm2 -o "$tmp/$name.o" "$name.S"
     elif [ "${name#clib}" != "$name" ]; then
@@ -59,11 +60,17 @@ for job in $jobs; do wait "$job"; done
 # shellcheck disable=SC2086
 ${TOOLS}ld -T link.ld --gc-sections --no-warn-mismatch -Map "$tmp/map" \
     -o "$tmp/image.elf" $objects
-${TOOLS}objcopy -O binary -j .image "$tmp/image.elf" "$tmp/image.bin"
-[ -z "${KEEP:-}" ] || cp "$tmp/image.elf" "$tmp/image.bin" "$tmp/map" "$KEEP"
+for part in image low; do
+    ${TOOLS}objcopy -O binary -j ".$part" "$tmp/image.elf" "$tmp/$part.bin"
+done
+[ -z "${KEEP:-}" ] || cp "$tmp/image.elf" "$tmp/image.bin" "$tmp/low.bin" "$tmp/map" "$KEEP"
 {
     echo '/* SPDX-License-Identifier: Apache-2.0'
     echo ' * Made by build.sh from the C sources here.  Do not edit. */'
-    od -An -v -tx4 -w32 "$tmp/image.bin" | sed 's/ \([0-9a-f]\{8\}\)/0x\1,/g'
+    for part in image low; do
+        echo "static const uint32_t c_$part[] = {"
+        od -An -v -tx4 -w32 "$tmp/$part.bin" | sed 's/ \([0-9a-f]\{8\}\)/0x\1,/g'
+        echo '};'
+    done
 } > "$tmp/image.inc"
 mv "$tmp/image.inc" "$out"

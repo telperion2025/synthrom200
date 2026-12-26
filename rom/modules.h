@@ -39,9 +39,9 @@
 /* The modules written in C (c/): their addresses, 0, and their code. */
 #define CI_BASE    0x26000u     /* ROM offset, as in c/link.ld */
 #define CI_END     0x70000u
-static const uint32_t c_image[] = {
+#define CI_LOW     0x100u       /* and the rest of it */
+#define CI_LOW_END 0xD400u
 #include "c/image.inc"
-};
 
 #define V_FLAG     0x10000000u
 #define MD_NAMES   0x78000u     /* ROM offset: names of the SWIs from 0 on */
@@ -101,6 +101,14 @@ static void md_c_image(uint32_t *rom, uint32_t end)
         fprintf(stderr, "modules: no room for the C code\n");
         exit(1);
     }
+    for (unsigned i = CI_LOW / 4; i < CI_LOW_END / 4; i++) {
+        if (rom[i]) {
+            fprintf(stderr, "modules: the ROM is in use at %X\n", i * 4);
+            exit(1);
+        }
+    }
+    _Static_assert(CI_LOW + sizeof c_low <= CI_LOW_END, "the C code at CI_LOW");
+    memcpy(rom + CI_LOW / 4, c_low, sizeof c_low);
     memcpy(rom + CI_BASE / 4, c_image, sizeof c_image);
 }
 

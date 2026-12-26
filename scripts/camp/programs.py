@@ -30,9 +30,10 @@ NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
 ROM_MODULES = ['No. Position Workspace Name'] + [
-    re.compile(rf' {n:2} 038[2-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
+    re.compile(rf' {n:2} 038[02-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
         ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager', 'SoundDMA',
-         'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary', 'FontManager'), 1)]
+         'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary', 'FontManager',
+         'ColourTrans', 'Draw', 'Hourglass'), 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -80,7 +81,7 @@ CHECKS = [
     ('modules', ROM_MODULES),
     ('rmload TestMod', []),
     ('modules', ROM_MODULES + [
-                 re.compile(r' 12 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
+                 re.compile(r' 15 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -329,6 +330,10 @@ BASIC_CHECKS = [
      'show BFont$Result'),
     (['BASIC -quit BRam', 'show BRam$Result'], ['BRam$Result : RAM disc passed 36'],
      'show BRam$Result'),
+    (['BASIC -quit BColour', 'show BColour$Result'], ['BColour$Result : Colours passed 52'],
+     'show BColour$Result'),
+    (['BASIC -quit BDraw', 'show BDraw$Result'], ['BDraw$Result : Drawing passed 92'],
+     'show BDraw$Result'),
     ('fontcat', ['Pixel.Medium', 'Plain.Medium', 'Plain.Slanted']),
     ('fontcat Nowhere', ['No fonts found']),
     ('fontlist', ['No. Name                                    Used by  Dots/inch  Size'] + [
@@ -416,7 +421,8 @@ def type_line(s, line):
     png, rows, ok = s.settle()
     return rows or [], ok, png
 
-CLEARS = ('desktop ', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat')
+CLEARS = ('desktop ', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat',
+          'BASIC -quit BColour', 'BASIC -quit BDraw')
 
 def session(cfg, disc, tag, checks, others=()):
     """Runs the checks; returns the results."""
