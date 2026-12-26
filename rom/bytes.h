@@ -13,7 +13,6 @@
 
 #define BY_KEYS    VD_ROMEND    /* internal key number -> its bit at &16B0 */
 #define BY_ROMEND  (BY_KEYS + 0x80u)
-#define CMOS_RAM   0xD00u
 
 static void bytes_tables(uint8_t *data)
 {
@@ -151,6 +150,11 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BEQ("by_flush_mouse");
     I(A_CMP_IMM(1, 0));
     BNE("oc_ret");
+    I(A_MOV_IMM(4, 0x1680));                    /* the keyboard */
+    I(A_STRB(1, 4, 8));
+    OW(4, 0);
+    I(A_STR(1, 4, OW_KEYLEN));
+    B("oc_ret");
     L("by_flush_mouse");
     CALL("kc_flush_mouse");
     B("oc_ret");
@@ -393,7 +397,15 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_AND_IMM(1, 1, 0xFF));
     I(A_MOV_IMM(3, CMOS_RAM));
     I(A_CMP_IMM(1, 240));                       /* not the check byte */
-    I(COND_LO(A_STRB_REG(2, 3, 1)));
+    BHS("oc_ret");
+    I(A_ADD_REG(4, 3, 1));
+    I(A_STRB(2, 4, 0));
+    I(A_ADD_IMM(5, 1, 64));                     /* where the chip has it */
+    I(A_CMP_IMM(1, 192));
+    I(COND_CS(A_SUB_IMM(5, 1, 176)));
+    I(A_MOV_IMM(3, 1));
+    I(A_MOV_IMM(12, R2_IOC_BASE));
+    CALL("ck_program");
     B("oc_ret");
 
     /* 163, 242: length of the pattern of dotted lines, or r2 = 0: the pattern

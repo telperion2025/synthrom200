@@ -1133,7 +1133,8 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SV(0, VD_NEED);
     static const uint8_t first[][2] = { { 194, 25 }, { 195, 25 }, { 196, 32 }, { 197, 8 },
         { 211, 1 }, { 212, 144 }, { 213, 100 }, { 214, 6 },
-        { 220, 27 }, { 225, 1 }, { 226, 0x80 }, { 227, 0x90 }, { 245, 1 }, { 246, 10 } };
+        { 220, 27 }, { 225, 1 }, { 226, 0x80 }, { 227, 0x90 }, { 245, 1 }, { 246, 10 },
+        { 247, 0xAA } };                        /* k_boot sets it to 1 */
     for (unsigned i = 0; i < sizeof first / sizeof first[0]; i++) {
         I(A_MOV_IMM(0, first[i][1]));
         I(A_STRB(0, 11, VD_OSB + first[i][0] - 166u));

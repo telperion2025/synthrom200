@@ -54,5 +54,7 @@ void irqs_back(u32 were);
 int hard_ready(u32 drive);                      /* asks the controller */
 int hard_present(u32 drive);                    /* is there such a drive? */
 const char *disc_called(u32 drive);             /* the name last read there */
+u32 disc_option(u32 drive);                     /* disc.c: *Opt 4 of its disc */
+void boot_done(void);                           /* config.c */
 int disc_sector(u32 write, u32 sector, u8 *p);  /* calls.S: 1, or 0 */
 #endif

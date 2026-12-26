@@ -350,6 +350,7 @@ static void desktop(void)
     err e = desktop_starts();
     if (!e) {
         W->desktop = 1;
+        boot_done();
         start_code(filer_task, "Filer", 0);
         for (;;) {                              /* tasks of other modules */
             r[1] = 0x49;

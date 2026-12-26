@@ -110,6 +110,9 @@ fdc_type = 0
 support_rom_enabled = 0
 renderer_driver = software
 EOF
+    # start at the prompt, not in the desktop
+    python3 -c 'import sys; sys.path.insert(0, "scripts/camp"); import camp
+camp.write_cmos(sys.argv[1])' "synth200_${m}k"
 done
 
 fail=0

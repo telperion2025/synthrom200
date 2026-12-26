@@ -93,6 +93,8 @@
     X(rmload,   "RMLoad",   "<file> [<parameters>]") \
     X(rmrun,    "RMRun",    "<file> [<parameters>]") \
     X(echo,     "Echo",     "<text>") \
+    X(configure, "Configure", "[<option> [<value>]]") \
+    X(status,   "Status",   "[<option>]") \
     X(error,    "Error",    "[<number>] <text>") \
     X(eval,     "Eval",     "<expression>") \
     X(fx,       "FX",       "<reason>[,<r1>[,<r2>]]") \

@@ -18,6 +18,7 @@
 
 #define CK_BASE   0xC00u    /* time at tick 0: 5 bytes, centiseconds since 1900 */
 #define CK_CHIP   0xA0u     /* I2C address */
+#define CMOS_RAM  0xD00u    /* a copy of its memory, as OS_Byte 161 reads it */
 #define CK_YEAR   0xC0u     /* chip address of the year, then the century */
 #define CK_DAYS   (CM_MONTHS + 0x30u)   /* ROM offset: weekdays, 4 bytes each */
 
@@ -167,8 +168,44 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(0, 4, 1));
     I(A_MOV_IMM(3, 2));
     I(A_MOV_IMM(5, CK_YEAR));
+    I(A_MOV_IMM(2, CMOS_RAM));
+    I(A_STRB(1, 2, 128));
+    I(A_STRB(0, 2, 129));
     CALL("ck_program");
     POP(0x8200u);
+
+    /* The chip's memory, from address 64 on and then from 16 on, is that of
+     * OS_Byte 161, 192 and 48 bytes: copies it to CMOS_RAM.  Keeps all
+     * registers. */
+    static const struct { uint8_t at, count, from; } piece[] = { { 0, 192, 64 }, { 192, 48, 16 } };
+    L("ck_memory");
+    PUSH(0x5FFFu);
+    for (unsigned i = 0; i < 2; i++) {
+        I(A_MOV_IMM(12, R2_IOC_BASE));
+        I(A_MOV_IMM(4, CMOS_RAM));
+        if (piece[i].at) I(A_ADD_IMM(4, 4, piece[i].at));
+        I(A_MOV_IMM(5, piece[i].from));
+        I(A_MOV_IMM(3, piece[i].count));
+        CALL("ck_registers");
+        I(A_MOV_IMM(0, 0));
+        BNE("ck_memory_read");
+    }
+    I(A_MOV_IMM(0, 1));
+    L("ck_memory_read");
+    CALL("kc_config");
+    I(A_CMP_IMM(0, 0));
+    BEQ("ck_memory_end");
+    for (unsigned i = 0; i < 2; i++) {          /* the chip was blank */
+        I(A_MOV_IMM(12, R2_IOC_BASE));
+        I(A_MOV_IMM(4, CMOS_RAM));
+        if (piece[i].at) I(A_ADD_IMM(4, 4, piece[i].at));
+        I(A_MOV_IMM(5, piece[i].from));
+        I(A_MOV_IMM(3, piece[i].count));
+        CALL("ck_program");
+    }
+    L("ck_memory_end");
+    POP(0x5FFFu);
+    RET();
 
     /* Sets the time from the chip.  Leaves it alone if there is none or what
      * it says cannot be true.  Keeps all registers. */

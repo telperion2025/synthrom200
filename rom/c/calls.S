@@ -15,6 +15,7 @@
         .word   k_write_dir, k_allocate, k_extend, k_release, k_save
         .word   k_delete, k_mkdir, k_rename, k_compact
         .word   k_hard, k_sound, k_sound_word, k_bell
+        .word   k_config, k_configure, k_boot
 
 @ int disc_sector(u32 write, u32 sector, u8 *p): x_read or x_write of
 @ ../mksynthrom.c, which are at DISC_CALLS

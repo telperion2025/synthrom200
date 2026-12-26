@@ -45,6 +45,20 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   prefetch abort, data abort and address exception print a RISC OS-style
   message ("Abort on data transfer at &xxxxxxxx"), record error
   &80000000+n and restart the prompt. FIQ moves the bytes of the floppy disc.
+- **What it starts** (`rom/c/config.c`): the battery-backed memory of the clock
+  chip is read after a reset, and `*Configure` and `OS_Byte` 162 change it. With
+  `*Configure Boot`, or with `NoBoot` and Shift held down, `$.!Boot` on the
+  configured drive is loaded, run or executed as `*Opt 4` of the disc says.
+  Then the configured language starts: 0 is the prompt, 1 BASIC, and any other
+  number the desktop, which is the default (3). `*` of the keypad held down
+  during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
+  menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `Caps`,
+  `NoCaps`, `Delay`, `Drive`, `Language` and `Repeat`; other options are missing,
+  and since keys do not repeat, the values of `Delay` and `Repeat` are only
+  there for programs to read. If the memory is blank it gets the defaults.
+- **Break:** Break is the same as Escape; with Shift or Ctrl it starts the ROM
+  again. `OS_Byte` 247 changes that. Every reset clears the memory: there is no
+  soft reset, and `OS_Byte` 253 does not tell the kinds apart.
 - **Modes:** boot and the kernel self-tests run in SVC mode (they program
   MEMC/IOC and use the physical RAM window); the supervisor prompt runs in
   USR mode and reaches hardware only through SWIs.
@@ -195,10 +209,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   2 does, wildcards in the last name; mistakes print the syntax. New files
   get the time of the clock.
 - **Kernel commands** (`rom/oscommands.h`): `*Echo`, `*Error`, `*Eval`,
-  `*FX`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
+  `*Configure`, `*Status`, `*FX`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
   `*SetEval`, `*SetMacro`, `*Show`, `*Time`, `*Unset`.
-  Lines that start with `|` are comments. `*Opt 4` is stored on the disc but
-  boot does not act on it.
+  Lines that start with `|` are comments.
 - **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`; several are partial, see the backlog.
 
 ## Real software tried

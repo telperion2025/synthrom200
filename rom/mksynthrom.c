@@ -2759,13 +2759,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = 0xE33FF000u | A_IMM12(USR_ON); pc += 4;
     *c++ = 0xE1A00000u;             pc += 4;   /* NOP after mode change */
     *c++ = A_MOV_IMM(13, USR_STACK);   pc += 4;   /* user stack (0x6000-0x6FFF) */
-    *c++ = A_MOV_IMM(0, '*');       pc += 4;
-    *c++ = A_SWI(OS_WriteC); pc += 4;
-    *c++ = A_MOV_IMM(0, ' ');       pc += 4;
-    *c++ = A_SWI(OS_WriteC); pc += 4;
     /* r5 = line buffer 0x4000, r6 = length; r5/r6 survive SWI calls (the
      * dispatcher preserves r4-r10/lr but not r0-r3). */
     *c++ = A_MOV_IMM(5, 0x4000);    pc += 4;
+    *c++ = A_MOV_IMM(3, 0x1A00);    pc += 4;
+    oc_to(&ra, 0xEA000000u, "sup_noerr_pc", rom, &c, &pc);  /* what to start with */
     uint32_t sup_loop = pc;
     *c++ = A_MOV_REG(0, 5);         pc += 4;
     *c++ = A_MOV_IMM(1, 255);       pc += 4;
@@ -6098,6 +6096,24 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_kf_alt_52", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(2, 0x60); pc += 4;
     ra_branch(&ra, "i_kf_alt_56", 0x0A000000u, rom, &c, &pc);
+    /* Break: two bits of OS_Byte 247, chosen by Shift and Ctrl, say what it
+     * does: 0 = a reset, 1 = the same as Escape, 2 = nothing. */
+    *c++ = A_CMP_IMM(2, 0x0F); pc += 4;
+    ra_branch(&ra, "i_kf_not_break", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(5, RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(5, 5, VD_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDRB(5, 5, BY(247)); pc += 4;
+    *c++ = A_LDRB(3, 4, 12); pc += 4;
+    *c++ = A_TST_IMM(3, 1); pc += 4;                /* Shift */
+    *c++ = COND_NE(A_LSR_IMM(5, 5, 2)); pc += 4;
+    *c++ = A_TST_IMM(3, 4); pc += 4;                /* Ctrl */
+    *c++ = COND_NE(A_LSR_IMM(5, 5, 4)); pc += 4;
+    *c++ = A_ANDS_IMM(5, 5, 3); pc += 4;
+    oc_to(&ra, 0x0A000000u, "iq_reset", rom, &c, &pc);
+    *c++ = A_CMP_IMM(5, 1); pc += 4;
+    ra_branch(&ra, "i_kf_break_off", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(2, 0x00); pc += 4;
+    ra_patch_val(&ra, "i_kf_not_break", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_CMP_IMM(2, 0x00); pc += 4;
     ra_branch(&ra, "i_kf_esc", 0x1A000000u, rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 0x16); pc += 4;
@@ -6392,6 +6408,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_esc_off", kf_esc_ok_pc);
     ra_patch_val(&ra, "i_kf_ctrl_done", kf_done);
     ra_patch_val(&ra, "i_kf_esc_done", kf_done);
+    ra_patch_val(&ra, "i_kf_break_off", kf_done);
     ra_patch_val(&ra, "i_kf_alt_done", kf_done);
     ra_patch_val(&ra, "i_kf_clctrl_244", kf_clctrl_pc);
     ra_patch_val(&ra, "i_kf_clctrl_248", kf_clctrl_pc);

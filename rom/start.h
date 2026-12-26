@@ -630,7 +630,7 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     OW(4, 0);
     I(A_LDR(7, 4, OW_OBEY));
     I(A_CMP_IMM(7, 0));
-    BEQ("oc_ret");
+    BEQ("ob_none");
     I(A_MOV_IMM(0, 0x16C0));
     I(A_LDRB(0, 0, 0));
     I(A_TST_IMM(0, 1));
@@ -675,6 +675,11 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SWI_(OS_NewLine);
     L("ob_line_ready");
     I(A_MOV_IMM(0, 1));
+    I(A_STR(0, 13, F_R2));
+    B("oc_ret");
+    L("ob_none");                               /* the first after a reset */
+    I(A_LDR(0, 13, F_R1));
+    CALL("kc_boot");
     I(A_STR(0, 13, F_R2));
     B("oc_ret");
     L("ob_forget");
