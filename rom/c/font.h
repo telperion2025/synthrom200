@@ -7,6 +7,8 @@
 #define FONT_H
 #include "kernel.h"
 
+void *get_room(u32 n);                          /* wimp.c */
+
 typedef const oserror *err;
 
 typedef struct face {                           /* a font at any size */

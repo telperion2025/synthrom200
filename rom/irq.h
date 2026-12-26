@@ -40,6 +40,22 @@
 #define IQ_SPEAKER 0x200u   /* bit 5: the loudspeaker is off */
 #define IQ_SIZE    0x204u
 
+/* What the next reset is to know of this one: see reset.h. */
+#define RS_BASE    (RMA_BASE + 0x7F00u)
+#define RS_MARK    0x10u    /* RS_GUARD, RS_MARKER: memory is in order; the
+                             * other way round: but clear it all the same */
+#define RS_RAM     0x18u    /* its size */
+#define RS_KIND    0x1Cu    /* what OS_Byte 253 returns: 0 after a soft reset, */
+#define RS_POWER   1u       /* switching on, */
+#define RS_HARD    2u       /* or a hard reset */
+#define RS_PRINTER 0x20u    /* OS_Byte 5 and 6, over a soft one */
+#define RS_SIZE    0x24u
+#define RS_MARKER  0x5a5aa55au      /* also what the memory test writes */
+#define RS_GUARD   0xa55a5aa5u
+#define RS(rd)     do { I(A_MOV_IMM(rd, RMA_BASE)); \
+                        I(A_ADD_IMM(rd, rd, RS_BASE - RMA_BASE)); } while (0)
+#define KERNEL_BLOCK 2u     /* of the module area, in use until any reset */
+
 #define TICKS      0x3A0u   /* OS_ReadMonotonicTime */
 #define EVENT_MASK 0xA0u    /* + 0x1A00: bit n for event n */
 #define V_IRQ      0x02u
@@ -84,17 +100,24 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
     uint32_t *c = *cp, pc = *pcp;
 
-    /* Called once at boot, before the first SWI: clears the workspace above
-     * those of the self-tests.  Uses r0-r2. */
+    /* Called once at each reset, before the first SWI: clears the workspace
+     * above those of the self-tests, but for the system variables and what is
+     * at RS_BASE.  Uses r0-r3. */
     L("iq_clear");
-    I(A_MOV_IMM(0, RMA_BASE));
-    I(A_ADD_IMM(1, 0, RMA_SIZE));
-    I(A_ADD_IMM(0, 0, 0x100));
     I(A_MOV_IMM(2, 0));
+    I(A_MOV_IMM(3, RMA_BASE));
+    I(A_ADD_IMM(0, 3, 0x100));
+    I(A_ADD_IMM(1, 3, OC_VARS - RMA_BASE));
     L("iq_clear_word");
     I(A_STR_POST(2, 0, 4));
     I(A_CMP_R(0, 1));
     BLO("iq_clear_word");
+    I(A_ADD_IMM(0, 3, OC_VARS - RMA_BASE + OC_NVARS * OC_VARSIZE));
+    I(A_ADD_IMM(1, 3, RS_BASE - RMA_BASE));
+    L("iq_clear_more");
+    I(A_STR_POST(2, 0, 4));
+    I(A_CMP_R(0, 1));
+    BLO("iq_clear_more");
     BOOT_LIMIT(2, 0);
     I(A_MOV_IMM(1, RMA_BASE));
     I(A_STR(2, 1, VD_BASE - RMA_BASE + VD_APPEND));
@@ -145,6 +168,16 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 1));
     I(A_STR(0, 4, IQ_ON));
     CALL("vd_start");
+    RS(5);
+    I(A_MOV_IMM(6, RMA_BASE));
+    I(A_ADD_IMM(6, 6, VD_BASE - RMA_BASE));
+    I(A_LDR(0, 5, RS_KIND));
+    I(A_STRB(0, 6, BY(253)));
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_LDRB(0, 5, RS_PRINTER)));
+    I(COND_EQ(A_STRB(0, 6, BY(245))));
+    I(COND_EQ(A_LDRB(0, 5, RS_PRINTER + 1)));
+    I(COND_EQ(A_STRB(0, 6, BY(246))));
     CALL("kc_start");
     I(A_MOV_IMM(12, R2_IOC_BASE));
     I(A_MOV_IMM(0, (20000 - 1) & 0xFF));        /* 2 MHz / 20000 */
@@ -160,7 +193,12 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("ck_memory");
     CALL("ck_read");
     CALL("ck_var_make");
-    CALL("md_rom");
+    OW(0, OW_MODULES);
+    I(A_LDR(0, 0, 0));
+    I(A_CMP_IMM(0, 0));                         /* not after a soft reset */
+    TO(0x0B000000u, "md_rom");
+    I(A_MOV_IMM(0, 0));
+    CALL("rs_mark");
     B("iq_started");
     L("iq_restarted");                          /* the prompt is on the screen */
     I(A_MOV_IMM(11, RMA_BASE));
@@ -575,9 +613,21 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     RET();
 
     /* Starts the ROM again, as the reset switch does, but the devices have to be
-     * quiet first. */
+     * quiet first.  r3 bit 2 set: Ctrl is down, a hard reset. */
     L("iq_reset");
     TEQP(PSR_I | PSR_F | 3);
+    SVC_SP(c, pc);
+    I(A_AND_IMM(0, 3, 4));
+    I(A_CMP_IMM(0, 0));
+    TO(0x1B000000u, "rs_mark");
+    I(A_MOV_IMM(1, RMA_BASE));
+    I(A_ADD_IMM(1, 1, VD_BASE - RMA_BASE));
+    I(A_LDRB(0, 1, BY(200)));                   /* OS_Byte 200: as if it */
+    I(A_BIC_IMM(0, 0, 1));                      /* were switched on */
+    I(A_CMP_IMM(0, 2));
+    RS(1);
+    I(A_MOV_IMM(0, 0));
+    I(COND_EQ(A_STR(0, 1, RS_MARK)));
     I(A_MOV_IMM(12, R2_IOC_BASE));
     I(A_MOV_IMM(0, 0));
     I(A_STRB(0, 12, 0x18));

@@ -2372,6 +2372,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 #include "commands.h"
 #include "oscommands.h"
 #include "start.h"
+#include "reset.h"
 #include "modules.h"
 #include "kernel.h"
 #include "gstrans.h"
