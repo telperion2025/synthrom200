@@ -467,6 +467,7 @@ void k_start(void)
     WORD(0x114) = 0x036E1500 | (k.page_shift - 12) << 2;
     for (i = 0; i << k.page_shift < 0x8000; i++) set_page(i, k.map[i] << 12, 1);
     sound_reset();
+    font_reset();
     k_mode();
     k.x = (k.right + 1) / 2;
     k.y = (k.top + 1) / 2;

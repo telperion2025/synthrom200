@@ -52,7 +52,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   Then the configured language starts: 0 is the prompt, 1 BASIC, and any other
   number the desktop, which is the default (3). `*` of the keypad held down
   during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
-  menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `Caps`,
+  menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `FontSize`, `Caps`,
   `NoCaps`, `Delay`, `Drive`, `Language` and `Repeat`; other options are missing,
   and since keys do not repeat, the values of `Delay` and `Repeat` are only
   there for programs to read. If the memory is blank it gets the defaults.
@@ -311,9 +311,38 @@ project's own.
   files to applications and takes files saved by them. Commands
   `*Filer_OpenDir`, `*Filer_CloseDir`, `*Filer_Run`, `*Filer_Boot`.
 
-Missing: outline fonts, sprites for the tools of windows, the RAM
-disc and the network, the palette utility, and starting in the desktop after
-a reset.
+Missing: sprites for the tools of windows, the RAM disc and the network, and
+the palette utility.
+
+## Fonts
+
+The module `FontManager` (`rom/c/font.c`, `fontdraw.c`, SWIs &40080 to &4009D,
+`*FontCat`, `*FontList`) is written from the published descriptions of the
+calls and of the files. There are no fonts in the ROM, as in RISC OS 2:
+`Font$Path`, or else `Font$Prefix`, says where they are.
+
+- **Files:** `IntMetrics` with `Outlines` (versions 4 to 8, with composite
+  characters), or with the older `x90y45`, whose nearest size is made larger or
+  smaller. Where a font has both, the outlines are used.
+- **Drawing:** outlines at any size, in 16 levels, on screens and sprites of
+  every depth. Text is painted with control codes for moves, colours, fonts
+  and underlining, justified, and with its background cleared.
+- **Font cache:** characters and parts of files, the ones used longest ago
+  leave first. `*Configure FontSize` sets its size, 32K at least. Characters
+  that take more than 8K are not kept.
+- **In the desktop:** text of icons and titles in a font, also when it is
+  typed into, colours from the validation string (`F`), `Wimp_SetFontColours`,
+  and fonts in template files. Fonts found without a resolution follow the
+  screen mode.
+
+Not done, or a guess: the hints of outlines (the scaffold) and paths that are
+only stroked are not used; the files `f9999x9999` and `b9999x9999` are not
+read, `Font_MakeBitmap` gives an error and `Font_SetFontMax` only keeps its
+numbers; there are no `VDU 23,25`, `VDU 23,26` and `VDU 25,208`; the numbers of
+the errors, and what `Font_SetFontMax` starts with, are not known to be those of
+RISC OS 2. The break of lines in icons counts letters. It has not been tried
+with Acorn's fonts, which are not free: the fonts on the test disc are drawn by
+`scripts/camp/mkfont.py`.
 
 ## Fixed in the Arculator bring-up (December 2026)
 

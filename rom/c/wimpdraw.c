@@ -175,14 +175,79 @@ const char *validation(const icon *i, char letter)
         if (*v++ != ';') return 0;
     }
 }
-/* Where a line of n characters starts in the icon, from its left edge. */
-int text_start(const window *w, const icon *ic, int width, int n)
+/* The shades from one of the 16 colours to another, for the font manager: what
+ * is between two greys, or in 256 colours all that there are. */
+void font_colours(u32 back, u32 fore)
 {
-    int size = n * 16, at = 4;
+    int b = W->colour[back & 15], f = W->colour[fore & 15], n = f - b;
+    u32 r[11] = { 0, 0, 1, 14, W->palette[back & 15], W->palette[fore & 15] };
+    if (W->colours > 16) swi(Font_SetPalette, r);
+    else {
+        if (W->colours == 16 && (b > 7 || f > 7)) n = 0;
+        r[1] = b;
+        r[2] = n > 0 ? b + 1 : n < 0 ? b - 1 : f;
+        r[3] = n > 0 ? n - 1 : n < 0 ? n + 1 : 0;
+    }
+    r[0] = 0;
+    swi(Font_SetFontColours, r);
+}
+/* The font of an icon: its lowest and highest point, from the line that the
+ * text stands on -> is there one? */
+static int font_height(const icon *ic, int *low, int *high)
+{
+    u32 r[11] = { ic->flags >> 24 };
+    if (!(ic->flags & I_FONT) || swi(Font_ReadInfo, r)) return 0;
+    *low = r[2];
+    *high = r[4];
+    return 1;
+}
+/* n characters of the text of an icon in OS units */
+int text_width(const icon *ic, const char *s, int n)
+{
+    u32 r[11] = { ic->flags >> 24 };
+    if (!n || !(ic->flags & I_FONT) || swi(Font_SetFont, r)) return n * 16;
+    r[1] = (u32)s;
+    r[2] = r[3] = 100000000;
+    r[4] = ~0u;
+    r[5] = n;
+    if (swi(Font_StringWidth, r)) return n * 16;
+    return (r[2] + 399) / 400;
+}
+/* Where and how high the caret is in an icon, from its bottom */
+void text_line(const icon *ic, int *y, int *height)
+{
+    int room = ic->b.y1 - ic->b.y0, low, high;
+    *height = font_height(ic, &low, &high) ? high - low : 40;
+    *y = ic->flags & I_VCENTRE ? (room - *height) / 2 & -W->dy : *height == 40 ? -4 : 0;
+}
+/* A line of the text of an icon at x, y as for text_at. */
+static void icon_line(const icon *ic, int x, int y, const char *s, int n, u32 ink, u32 paper)
+{
+    char line[256];
+    int low, high;
+    u32 r[11] = { ic->flags >> 24 };
+    if (!font_height(ic, &low, &high) || swi(Font_SetFont, r)) {
+        text_at(x, y, s, n, ink);
+        return;
+    }
+    if (n > 255) n = 255;
+    mem_copy(line, s, n);
+    line[n] = 0;
+    font_colours(paper, ink);
+    r[1] = (u32)line;
+    r[2] = 16;
+    r[3] = x;
+    r[4] = ic->flags & I_VCENTRE ? y - 16 - (high - low) / 2 - low : y - 32 - low;
+    swi(Font_Paint, r);
+}
+/* Where a line of n characters starts in the icon, from its left edge. */
+int text_start(const window *w, const icon *ic, int width, const char *s, int n)
+{
+    int size = text_width(ic, s, n), at = 4;
     if (I_TYPE(ic->flags) >= 14 && size > width - 8) {
         int last = w && W->caret == w && W->caret_icon >= 0 && &w->icon[W->caret_icon] == ic
             ? W->caret_index : 0;
-        at = width - 8 - last * 16;             /* the caret can be seen */
+        at = width - 8 - text_width(ic, s, last);         /* the caret can be seen */
         return at > 4 ? 4 : at;
     }
     if (ic->flags & I_HCENTRE) at = (width - size) / 2;
@@ -324,6 +389,10 @@ static int one_line(const char *s, int most)
     return space ? space : most > 0 ? most : 1;
 }
 
+static int digit(int c)                         /* hexadecimal */
+{
+    return c >= '0' && c <= '9' ? c - '0' : (c & 0xDF) >= 'A' && (c & 0xDF) <= 'F' ? (c & 0xDF) - 55 : 0;
+}
 void draw_icon(const window *w, const icon *ic, int ox, int oy, box clip)
 {
     box b = { ic->b.x0 + ox, ic->b.y0 + oy, ic->b.x1 + ox, ic->b.y1 + oy };
@@ -332,7 +401,11 @@ void draw_icon(const window *w, const icon *ic, int ox, int oy, box clip)
     const char *s, *v;
     box old = clip;
     if (f & I_DELETED) return;
-    if (f & I_FONT) { ink = 7; paper = w ? w->colour[3] & 15 : 0; }
+    if (f & I_FONT) {
+        ink = 7;
+        paper = w ? w->colour[3] & 15 : 0;
+        if ((v = validation(ic, 'F'))) { paper = digit(v[0]); ink = digit(v[1]); }
+    }
     if (f & I_SELECTED) { u32 c = ink; ink = paper; paper = c; }
     if (f & I_SHADED) ink = paper == 2 || paper == 3 ? 4 : 2;
     if (f & I_FILL) fill(b, paper);
@@ -377,7 +450,7 @@ void draw_icon(const window *w, const icon *ic, int ox, int oy, box clip)
             width -= sw;
         }
         if (f & I_SELECTED) {                   /* only the text is lit */
-            n = len * 16 + 8;
+            n = text_width(ic, s, len) + 8;
             x = f & I_HCENTRE ? (width - n) / 2 : f & I_RIGHT ? width - n : 0;
             y = f & I_VCENTRE ? (height - 32) / 2 : 0;
             if (x < 0) x = 0;
@@ -388,7 +461,8 @@ void draw_icon(const window *w, const icon *ic, int ox, int oy, box clip)
     }
     if (f & I_TEXT) {
         icon_text(ic, &s, &len);
-        if ((int)len * 16 > width) {            /* it ends at the edge */
+        int long_one = text_width(ic, s, len) > width;
+        if (long_one) {                         /* it ends at the edge */
             box in = both(b, old);
             if (empty(&in)) goto edge;
             set_clip(in);
@@ -404,20 +478,20 @@ void draw_icon(const window *w, const icon *ic, int ox, int oy, box clip)
             y = f & I_VCENTRE ? (height + lines * 32) / 2 & -W->dy : height;
             for (t = s; lines--; t += n, t += *t == ' ', y -= 32) {
                 n = one_line(t, most);
-                text_at(b.x0 + text_start(0, ic, width, n), b.y0 + y, t, n, ink);
+                icon_line(ic, b.x0 + text_start(0, ic, width, t, n), b.y0 + y, t, n, ink, paper);
             }
         } else {
-            x = b.x0 + text_start(w, ic, width, len);
+            x = b.x0 + text_start(w, ic, width, s, len);
             y = b.y0 + (f & I_VCENTRE ? (height - 32) / 2 & -W->dy : 0) + 32;
             if ((v = validation(ic, 'D')) && len) {     /* not to be read */
                 char hide[64];
                 if (len > 64) len = 64;
                 mem_set(hide, (u8)*v >= ' ' ? *v : '-', len);
-                text_at(x, y, hide, len, ink);
+                icon_line(ic, x, y, hide, len, ink, paper);
             } else
-                text_at(x, y, s, len, ink);
+                icon_line(ic, x, y, s, len, ink, paper);
         }
-        if ((int)len * 16 > width) set_clip(old);
+        if (long_one) set_clip(old);
     }
 edge:
     if (f & I_BORDER)
@@ -507,13 +581,14 @@ static void tool(const window *w, int part, u32 paper)
         t.flags &= ~0xF000;
         icon_text(&t, &s, &n);
         if (!(t.flags & I_TEXT)) break;
-        if ((int)n * 16 > b.x1 - b.x0 - 8) t.flags &= ~I_HCENTRE;
-        at = b.x0 + text_start(0, &t, b.x1 - b.x0, n);
+        t.flags |= I_VCENTRE;
+        if (text_width(&t, s, n) > b.x1 - b.x0 - 8) t.flags &= ~I_HCENTRE;
+        at = b.x0 + text_start(0, &t, b.x1 - b.x0, s, n);
         box old = W->clip, in = { b.x0 + dx, b.y0, b.x1 - dx, b.y1 };
         in = both(in, old);
         if (empty(&in)) break;
         set_clip(in);
-        text_at(at, b.y0 + BAR / 2 + 16, s, n, ink);
+        icon_line(&t, at, b.y0 + BAR / 2 + 16, s, n, ink, paper);
         set_clip(old);
         break;
     }

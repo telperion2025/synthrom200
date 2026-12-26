@@ -60,12 +60,12 @@ static void place_caret(void)
     const icon *ic = &w->icon[W->caret_icon];
     const char *s;
     u32 n;
-    int width = ic->b.x1 - ic->b.x0, height = ic->b.y1 - ic->b.y0;
+    int width = ic->b.x1 - ic->b.x0;
     icon_text(ic, &s, &n);
     if (W->caret_index < 0 || W->caret_index > (int)n) W->caret_index = n;
-    W->caret_height = 40;
-    W->caret_x = ic->b.x0 + text_start(w, ic, width, n) + W->caret_index * 16;
-    W->caret_y = ic->b.y0 + (ic->flags & I_VCENTRE ? (height - 40) / 2 & -W->dy : -4);
+    text_line(ic, &W->caret_y, &W->caret_height);
+    W->caret_y += ic->b.y0;
+    W->caret_x = ic->b.x0 + text_start(w, ic, width, s, n) + text_width(ic, s, W->caret_index);
 }
 void set_caret(window *w, int i, int x, int y, int height, int index)
 {
@@ -96,9 +96,10 @@ void set_caret(window *w, int i, int x, int y, int height, int index)
             u32 n;
             const icon *ic = &w->icon[i];
             icon_text(ic, &s, &n);
-            x -= ic->b.x0 + text_start(w, ic, ic->b.x1 - ic->b.x0, n);
-            index = (x + 8) / 16;
-            W->caret_index = x < 0 ? 0 : index > (int)n ? (int)n : index;
+            x -= ic->b.x0 + text_start(w, ic, ic->b.x1 - ic->b.x0, s, n);
+            for (index = 0; index < (int)n; index++)
+                if (text_width(ic, s, index) + text_width(ic, s, index + 1) > 2 * x) break;
+            W->caret_index = index;
             W->caret = w;
             place_caret();
         }
@@ -461,8 +462,9 @@ void draw_menu(int level, box clip)
                 u32 n;
                 icon_text(&ic, &s, &n);
                 if (W->caret_index > (int)n) W->caret_index = n;
-                x = b.x0 + TICK_WIDTH + text_start(0, &ic, width - TICK_WIDTH - ARROW_WIDTH, n);
-                fill((box){ x + W->caret_index * 16, b.y0, x + W->caret_index * 16 + W->dx, b.y1 }, 11);
+                x = b.x0 + TICK_WIDTH + text_start(0, &ic, width - TICK_WIDTH - ARROW_WIDTH, s, n)
+                  + text_width(&ic, s, W->caret_index);
+                fill((box){ x, b.y0, x + W->dx, b.y1 }, 11);
             }
         }
         if (item[0] & DOTTED)

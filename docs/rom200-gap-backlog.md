@@ -148,8 +148,8 @@ and trace checkpoints. RCF is roughly the P0 subset, not all 70 items.
 
 | ID | Item | Status | Pri | Size | Acceptance criteria |
 | --- | --- | --- | --- | --- | --- |
-| R200-H01 | Wimp | Partial | P2 | XL | Desktop starts, windows open/close/drag, redraw and task switching. `rom/c/wimp*.c`: all 52 calls of the window manager; `BWimp` in `scripts/camp/basic` checks about 60 results. Open: outline fonts in icons, window tools from sprites, dragging whole windows, `Wimp_ClaimFreeMemory`. |
-| R200-H02 | Font manager | Open (documented stub) | P2 | L | Outline/bitmap font selection and rendering. Stub only in synthrom200. |
+| R200-H01 | Wimp | Partial | P2 | XL | Desktop starts, windows open/close/drag, redraw and task switching. `rom/c/wimp*.c`: all 52 calls of the window manager; `BWimp` in `scripts/camp/basic` checks about 70 results, with fonts in icons and templates. Open: window tools from sprites, dragging whole windows, `Wimp_ClaimFreeMemory`. |
+| R200-H02 | Font manager | Partial | P2 | L | Outline/bitmap font selection and rendering. `rom/c/font*.c`: all 30 calls of RISC OS 2, `*FontCat` and `*FontList`; `BFont` in `scripts/camp/basic` checks 71 results, among them characters against pictures made by `mkfont.py`. Open: scaffolds, stroked paths, `f9999x9999` files, `Font_MakeBitmap`, the VDU codes, a comparison with real fonts. |
 | R200-H03 | SpriteExtend / SpriteUtils | Partial | P2 | L | Sprite loading, plotting and scaling. `OS_SpriteOp` is in the kernel for user areas (`rom/sprites.h`; `SpriteTest` and `SpriteFile` in `progs.py`): see `status.md`. Open: the system area and its commands (`*SLoad`, `*SChoose` ...), wiping and changing rows and columns (31, 32, 35-37, 45, 46), scaled characters (51), removing wastage (54). |
 | R200-H04 | BASIC | Done (known differences in `status.md`) | P2 | XL | BASIC interpreter runs simple programs. `rom/c/` has a BBC BASIC V with its assembler. |
 | R200-H05 | Filer, TaskManager, Supervisor | Partial | P2 | L | Desktop file management and task control. `rom/c/filer.c` and `manager.c`: see `status.md`. Open: hard discs, RAM disc and network, dragging the memory bars. |

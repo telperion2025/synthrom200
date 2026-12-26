@@ -244,7 +244,10 @@ void icon_text(const icon *i, const char **s, u32 *n);
 void plot_sprite(const u32 *sprite, int x, int y, u32 flags);
 void sprite_size(const u32 *sprite, u32 flags, int *width, int *height);
 const char *validation(const icon *i, char letter);
-int  text_start(const window *w, const icon *ic, int width, int n);
+int  text_start(const window *w, const icon *ic, int width, const char *s, int n);
+int  text_width(const icon *ic, const char *s, int n);
+void text_line(const icon *ic, int *y, int *height);
+void font_colours(u32 back, u32 fore);
 box  slider_box(const window *w, int part);
 err  sprite_op(u32 *r);
 

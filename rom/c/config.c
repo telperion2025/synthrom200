@@ -20,11 +20,12 @@ static const struct option { char name[9]; u8 at, shift, bits, value; } options[
     { "Caps", 11, 3, 3, 4 },
     { "Delay", 12, 0, 8, NUMBER },
     { "Drive", 11, 0, 3, NUMBER },
+    { "FontSize", 134, 0, 8, NUMBER },          /* the font cache, in 4K */
     { "Language", 185, 0, 8, NUMBER },
     { "NoBoot", 16, 4, 1, 0 },
     { "NoCaps", 11, 3, 3, 2 },
     { "Repeat", 13, 0, 8, NUMBER } };
-enum { BOOT, CAPS, DELAY, DRIVE, LANGUAGE, NOBOOT, NOCAPS, REPEAT, OPTIONS };
+enum { BOOT, CAPS, DELAY, DRIVE, FONTSIZE, LANGUAGE, NOBOOT, NOCAPS, REPEAT, OPTIONS };
 
 enum { BOOT_FILE, START, PROMPT };              /* what k_boot does next */
 static u8 step __attribute__((section(".kernel_bss")));
@@ -94,12 +95,13 @@ static void text(const char *s) { os(OS_Write0, (u32)s, 0, 0, 0); }
 static void show(u32 n)
 {
     static const char gap[] = "           ";
-    char digits[4];
-    u32 v = value(n), i = 3;
+    char digits[6];
+    u32 v = value(n) * (n == FONTSIZE ? 4 : 1), i = 4;
     text(options[n].name);
     if (options[n].value == NUMBER) {
         text(gap + str_len(options[n].name));
-        digits[3] = 0;
+        digits[4] = n == FONTSIZE ? 'K' : 0;
+        digits[5] = 0;
         do digits[--i] = '0' + v % 10; while (v /= 10);
         text(digits + i);
     }
@@ -129,7 +131,7 @@ const oserror *k_configure(const char *s, u32 status)
                 if (is_set(n)) show(n);
             } else {
                 text(options[n].name);
-                text(options[n].value == NUMBER ? " <number>\n\r" : "\n\r");
+                text(options[n].value != NUMBER ? "\n\r" : n == FONTSIZE ? " <size>K\n\r" : " <number>\n\r");
             }
         }
         return 0;
@@ -151,8 +153,10 @@ const oserror *k_configure(const char *s, u32 status)
         r[2] = 0;
         if ((u8)*s < ' ' || swi(OS_ReadUnsigned, r) || r[1] == (u32)s) return &number;
         v = r[2];
+        s = (const char *)r[1];
+        if (n == FONTSIZE) { v = (v + 3) >> 2; s += letter(*s) == 'K'; }
         if (v >> o->bits) return &large;
-        s = spaces((const char *)r[1]);
+        s = spaces(s);
     }
     if ((u8)*s >= ' ') return &more;
     r[0] = 162;
