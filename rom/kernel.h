@@ -4,7 +4,8 @@
  * Included by oscalls.h after modules.h.  The address of each function is in
  * the C code's image, in the order of kernel_calls here.  They are entered in
  * SVC mode with their arguments in r0-r3 and use r0-r3 and r12.  C code
- * calls x_read and x_write here through their addresses at DISC_CALLS.
+ * calls x_read, x_write, gp_set and gp_span through their addresses at
+ * DISC_CALLS.
  */
 #ifndef ROM_KERNEL_H
 #define ROM_KERNEL_H

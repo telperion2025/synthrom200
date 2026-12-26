@@ -1,13 +1,24 @@
 /* SPDX-License-Identifier: Apache-2.0
  * link.ld - the C code in the ROM from CODE on: a list of its modules, 0 at
- * the end, the functions of the kernel, and then the code.  Variables with
+ * the end, the functions of the kernel, and then the code.  What does not fit
+ * there is at LOW, before the code that ../mksynthrom.c makes.  Variables with
  * fixed addresses are those of BASIC, in its application space, and those of
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
+LOW  = 0x03800100;
 CODE = 0x03826000;
 ENTRY(basic_module)
 SECTIONS
 {
+    . = LOW;
+    .low : {
+        */graphmod.o(.text .text.* .rodata .rodata.*)
+        */colour.o(.text .text.* .rodata .rodata.*)
+        */draw.o(.text .text.* .rodata .rodata.*)
+        */hourglass.o(.text .text.* .rodata .rodata.*)
+        . = ALIGN(4);
+    }
+    ASSERT(. <= 0x0380D400, "the C code before the rest is too large")
     . = CODE;
     .image : {
         KEEP(*(.modules))

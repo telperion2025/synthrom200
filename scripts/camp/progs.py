@@ -912,7 +912,7 @@ def testmodule():
     a.swi(X | NewLine); a.w(0xE8FD8001)     # LDMFD r13!,{r0,pc}^
     return a.done()
 
-ROMMODULES = 11            # as listed by *Modules
+ROMMODULES = 14            # as listed by *Modules
 
 def modtest():
     """The SWIs, service calls and workspace of the loaded TestMod."""

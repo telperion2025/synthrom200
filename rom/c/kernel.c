@@ -268,18 +268,23 @@ u32 k_byte106(u32 shape)
 
 static void show_pointer(void)
 {
-    u32 n = (k.pointer & 0x7F) - 1;
+    int busy = hourglass_tick(k.image[2]);      /* pointer 3 or 4 */
+    u32 n = busy < 0 ? (k.pointer & 0x7F) - 1 : (u32)busy + 2;
     u32 start = 0x3FF, end = 0x3FF;             /* never */
-    if (n < SHAPES && k.shape[n].height) {
+    u32 height, px = 16, py = 12;               /* where the hourglass points */
+    if (busy >= 0) height = 32;
+    else if (n < SHAPES) { height = k.shape[n].height; px = k.shape[n].x; py = k.shape[n].y; }
+    else height = 0;
+    if (height) {
         int fast = VD_XMAX == 639 || (VD_BPC != VD_BPP && VD_XMAX == 319);
-        int x = (k.px >> VD_XEIG) - k.shape[n].x, y;
+        int x = (k.px >> VD_XEIG) - px, y;
         /* In modes 2, 4, 5, 6 and 10 a pixel is two of the hardware. */
-        if (VD_BPC != VD_BPP) x = (k.px >> (VD_XEIG - 1)) - k.shape[n].x;
-        y = VD_YMAX - (k.py >> VD_YEIG) - k.shape[n].y;
+        if (VD_BPC != VD_BPP) x = (k.px >> (VD_XEIG - 1)) - px;
+        y = VD_YMAX - (k.py >> VD_YEIG) - py;
         x += (fast ? 279 : 139) - 6;
         if (x < 0) x = 0;
         start = 0x26 + y;
-        end = start + k.shape[n].height;
+        end = start + height;
         WORD(VIDC) = 0x98000000u | (x & 0x7FF) << 13;
         memc(0x03660000 + (((u32)k.image[n] - 0x1800000 + 0x68000) >> 2));
     }
@@ -470,6 +475,7 @@ void k_start(void)
     for (i = 0; i << k.page_shift < 0x8000; i++) set_page(i, k.map[i] << 12, 1);
     sound_reset();
     font_reset();
+    hourglass_reset();
     k_mode();
     k.x = (k.right + 1) / 2;
     k.y = (k.top + 1) / 2;

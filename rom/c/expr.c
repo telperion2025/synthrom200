@@ -877,7 +877,6 @@ static void factor(val *v)
     case T_POINT: {
         u32 r[11];
         r[0] = (u32)expr_int(); need(','); r[1] = (u32)expr_int(); need(')');
-        r[0] += (u32)os_var(136); r[1] += (u32)os_var(137);
         fail(swi(OS_ReadPoint, r));
         set_int(v, r[4] ? -1 : (int)r[2]);
         return;
@@ -932,8 +931,7 @@ static void factor(val *v)
         if (c == S_TINT) {
             u32 r[11];
             need('('); r[0] = (u32)expr_int(); need(','); r[1] = (u32)expr_int(); need(')');
-            r[0] += (u32)os_var(136); r[1] += (u32)os_var(137);
-            fail(swi(OS_ReadPoint, r));
+                fail(swi(OS_ReadPoint, r));
             set_int(v, r[4] ? -1 : (int)r[3]);
             return;
         }
