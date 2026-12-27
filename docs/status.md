@@ -89,8 +89,18 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   (`rom/c/path.c`). ADFS files can be opened for
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
   3 extend a file, moving it when the space after it is used. Up to
-  16 files can be open. `OS_FSControl` 25 renames. Discs in ADFS L, D and E format and
+  16 files can be open. Discs in ADFS L, D and E format and
   old-map hard discs are understood.
+- **Filing system control** (`rom/c/fscontrol.c`): all calls of `OS_FSControl`
+  that RISC OS 2 documents, 0 to 33: directories, lists, options, the current
+  and the temporary filing system, file types and their names
+  (`File$Type_xxx`), attributes, closing and shutting down everything, and
+  copying, wiping and counting with all their options. `*Copy`, `*Wipe` and
+  `*Count` do not use it and know fewer options. A module can add its filing
+  system, which then has a name and a number, but selecting it gives an error:
+  the ROM does not call the entry points of filing systems in modules yet.
+  Shutting down does not park the heads of hard discs, and the currently
+  active object is not kept for an application.
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
@@ -237,7 +247,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*Append`, `*Build`, `*Cat`, `*CDir`, `*Close`, `*Compact`, `*Copy`,
   `*Count`, `*Create`, `*Delete`, `*Dir`, `*Dismount`, `*Drive`, `*Dump`, `*EnumDir`, `*Ex`,
   `*FileInfo`, `*Format`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Mount`, `*Print`,
-  `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*Stamp`, `*Type`,
+  `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*ShutDown`, `*Stamp`, `*Type`,
   `*Up`, `*Verify`, `*Wipe`, and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
   2 does, wildcards in the last name; mistakes print the syntax. New files
   get the time of the clock.

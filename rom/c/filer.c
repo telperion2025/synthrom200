@@ -332,11 +332,7 @@ static void sprite_name(const entry *e, int small, char *name)
 static char *type_text(char *to, u32 t)
 {
     static const char hex[] = "0123456789ABCDEF";
-    static const struct { u32 type; char name[9]; } known[] = {
-        { 0xFFF, "Text" }, { 0xFFE, "Command" }, { 0xFFD, "Data" }, { 0xFFC, "Utility" },
-        { 0xFFB, "BASIC" }, { 0xFFA, "Module" }, { 0xFF9, "Sprite" }, { 0xFF8, "Absolute" },
-        { 0xFF7, "BBC font" }, { 0xFF6, "Font" }, { 0xFF5, "PoScript" }, { 0xFED, "Palette" },
-        { 0xFEC, "Template" }, { 0xFEB, "Obey" }, { 0xFEA, "Desktop" }, { 0xAFF, "DrawFile" } };
+    const struct file_type *k;
     char name[16] = "File$Type_XXX";
     u32 r[11] = { (u32)name, (u32)to, 9, 0, 0 };
     if (t == 0x2000) return add(to, "Application");
@@ -350,8 +346,8 @@ static char *type_text(char *to, u32 t)
         for (int i = r[2] - 1; i >= 0 && to[i] == ' '; i--) to[i] = 0;
         return to + str_len(to);
     }
-    for (u32 i = 0; i < sizeof known / sizeof known[0]; i++)
-        if (known[i].type == t) return add(to, known[i].name);
+    for (k = file_types; k->type; k++)
+        if (k->type == t) return add(to, k->name);
     return add(add(to, "&"), name + 10);
 }
 static char *size_text(char *to, u32 n)

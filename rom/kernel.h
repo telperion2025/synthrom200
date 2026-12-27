@@ -4,8 +4,8 @@
  * Included by oscalls.h after modules.h.  The address of each function is in
  * the C code's image, in the order of kernel_calls here.  They are entered in
  * SVC mode with their arguments in r0-r3 and use r0-r3 and r12.  C code
- * calls iq_poll, iq_poll_b, gp_set and gp_span through their addresses at
- * C_CALLS.
+ * calls iq_poll, iq_poll_b, gp_set, gp_span, ks_file_command, ks_command and
+ * oc_env_start through their addresses at C_CALLS.
  */
 #ifndef ROM_KERNEL_H
 #define ROM_KERNEL_H
@@ -42,7 +42,7 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     static const char *const swis[][2] = {
         { "ks_mouse", "kc_mouse" }, { "ks_cursors", "kc_cursors" },
         { "ks_read_map", "kc_read_map" }, { "ks_set_map", "kc_set_map" },
-        { "ks_ecf", "kc_ecf_origin" }, { "ks_ram_area", "kc_ram_area" }, { "ks_fscontrol", "kc_fscontrol" } };
+        { "ks_ecf", "kc_ecf_origin" }, { "ks_ram_area", "kc_ram_area" } };
     for (unsigned i = 0; i < sizeof swis / sizeof swis[0]; i++) {
         L(swis[i][0]);
         I(A_MOV_REG(0, 13));
@@ -53,6 +53,31 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     I(A_CMP_IMM(0, 0));
     TO(0x1B000000u, "md_raise");
     B("oc_ret");
+
+    /* OS_FSControl: 1 = run the command at R2_EXPAND, which may not come back;
+     * if it does, r0-r3 are as they were. */
+    L("ks_fscontrol");
+    I(A_MOV_REG(0, 13));
+    CALL("kc_fscontrol");
+    I(A_CMP_IMM(0, 1));
+    BNE("ks_end");
+    I(A_LDR(0, 13, F_NUM));
+    I(A_ORR_IMM(0, 0, SWI_KEEP));
+    I(A_STR(0, 13, F_NUM));
+    CALL("st_begin");
+    I(A_MOV_IMM(4, R2_EXPAND & 0xFF00u));
+    I(A_ADD_IMM(4, 4, R2_EXPAND & 0xFFu));
+    B("cli_run");
+    /* For C: the command r0, one of files or another one -> 0: no such one */
+    static const char *const commands[][2] = {
+        { "ks_file_command", "cm_try" }, { "ks_command", "cm_try_os" } };
+    for (unsigned i = 0; i < 2; i++) {
+        L(commands[i][0]);
+        PUSH(0x4010u);
+        I(A_MOV_REG(4, 0));
+        CALL(commands[i][1]);
+        POP(0x8010u);
+    }
 
     /* Takes the text cursor off the screen.  Keeps all registers but r14. */
     L("vd_hide");

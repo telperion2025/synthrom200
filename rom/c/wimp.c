@@ -322,6 +322,7 @@ static void run_task(void)
 void k_program_end(int why)
 {
     oserror e;
+    fs_restore();
     if (!W) return;
     if (!W->tasks->next) {                      /* the prompt goes on */
         forget_windows(W->now);

@@ -1286,7 +1286,7 @@ static void check_layout(void)
         { "FS op table",     R2_FS_TABLE_OFF, R2_FS_TABLE_ENTRIES * 12u },
         { "pow10 table",     0x7F000u, 0x28u },
         { "SWI errors",      OC_ERRORS, E_COUNT * 36u },
-        { "default handler", OC_DEFAULT, 20u },     /* and C_CALLS */
+        { "default handler", OC_DEFAULT, 32u },     /* and C_CALLS */
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
         { "SWI names",       MD_NAMES, 0x800u },
         { "names, dates",    CS_ROM, CS_ROMSIZE },
@@ -5773,24 +5773,18 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_fileinfo_len_done", fileinfo_len_done_pc);
     rom[i_fileinfo_done] = A_B(ROM_BASE_ADDR + (uint32_t)i_fileinfo_done * 4, fileinfo_finish_pc);
 
-    /* OS_FSControl: reason 0 selects a named FS from the mount table,
-     * reason 1 deselects, reason 21 returns the active FS identity. */
+    /* OS_FSControl is in c/fscontrol.c.  The tests at the start of the ROM have
+     * meanings of their own: 0 selects a named FS from the mount table, 2 adds
+     * one to it and 5 reads the free space. */
     uint32_t fsc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    oc_when_started(&ra, "ks_fscontrol", rom, &c, &pc);
     *c++ = A_MOV_REG(7, 0);          pc += 4;   /* reason */
     *c++ = A_CMP_IMM(7, 0);          pc += 4;
     ra_branch(&ra, "i_fsc_select", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, 1);          pc += 4;
-    ra_branch(&ra, "i_fsc_deselect", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(7, 2);          pc += 4;
     ra_branch(&ra, "i_fsc_add", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, 3);          pc += 4;
-    ra_branch(&ra, "i_fsc_remove", 0x0A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(7, 5);          pc += 4;
     ra_branch(&ra, "i_fsc_free", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, 21);         pc += 4;
-    ra_branch(&ra, "i_fsc_readname", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(7, 25);         pc += 4;   /* rename */
-    oc_to(&ra, 0x0A000000u, "ks_fscontrol", rom, &c, &pc);
     *c++ = A_MOV_IMM(0, 0);          pc += 4;
     ra_branch(&ra, "i_fsc_done", 0xEA000000u, rom, &c, &pc);
 
@@ -5848,15 +5842,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STR(0, 9, 0);           pc += 4;
     ra_branch(&ra, "i_fsc_sel_fail", 0xEA000000u, rom, &c, &pc);
 
-    uint32_t fsc_deselect_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(4, 0);          pc += 4;
-    *c++ = A_MOV_IMM(5, 0x324);      pc += 4;
-    *c++ = A_STR(4, 5, 0);           pc += 4;   /* active FS = none */
-    *c++ = A_MOV_IMM(0, 1);          pc += 4;
-    *c++ = A_MOV_IMM(5, 0x344);      pc += 4;
-    *c++ = A_STR(0, 5, 0);           pc += 4;   /* deselect marker */
-    ra_branch(&ra, "i_fsc_deselect_done", 0xEA000000u, rom, &c, &pc);
-
     uint32_t fsc_add_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(4, 0x338);      pc += 4;
     *c++ = A_LDR(4, 4, 0);           pc += 4;
@@ -5881,79 +5866,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t fsc_add_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(0, 0);          pc += 4;
     ra_branch(&ra, "i_fsc_add_fail", 0xEA000000u, rom, &c, &pc);
-
-    uint32_t fsc_remove_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(4, 0x338);      pc += 4;
-    *c++ = A_LDR(4, 4, 0);           pc += 4;
-    *c++ = A_MOV_IMM(5, 0x33C);      pc += 4;
-    *c++ = A_LDR(5, 5, 0);           pc += 4;
-    *c++ = A_MOV_IMM(6, 0);          pc += 4;
-    uint32_t fsc_remove_loop = pc;
-    *c++ = A_CMP_R(6, 5);            pc += 4;
-    ra_branch(&ra, "i_fsc_rem_fail0", 0xAA000000u, rom, &c, &pc);
-    *c++ = A_MOV_LSL(8, 6, 4);       pc += 4;
-    *c++ = A_ADD_REG(8, 8, 4);       pc += 4;
-    *c++ = A_LDR(9, 8, 0);           pc += 4;
-    *c++ = A_CMP_R(9, 2);            pc += 4;
-    ra_branch(&ra, "i_fsc_rem_found", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_ADD_IMM(6, 6, 1);       pc += 4;
-    *c++ = A_B(pc, fsc_remove_loop); pc += 4;
-    uint32_t fsc_rem_found_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_SUB_IMM(5, 5, 1);       pc += 4;
-    *c++ = A_MOV_IMM(9, 0x33C);      pc += 4;
-    *c++ = A_STR(5, 9, 0);           pc += 4;
-    *c++ = A_CMP_R(6, 5);            pc += 4;
-    ra_branch(&ra, "i_fsc_rem_last", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_MOV_LSL(9, 5, 4);       pc += 4;
-    *c++ = A_ADD_REG(9, 9, 4);       pc += 4;
-    *c++ = A_LDR(10, 9, 0);  *c++ = A_STR(10, 8, 0);  pc += 8;
-    *c++ = A_LDR(10, 9, 4);  *c++ = A_STR(10, 8, 4);  pc += 8;
-    *c++ = A_LDR(10, 9, 8);  *c++ = A_STR(10, 8, 8);  pc += 8;
-    *c++ = A_LDR(10, 9, 12); *c++ = A_STR(10, 8, 12); pc += 8;
-    uint32_t fsc_rem_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(9, 0x3C4);      pc += 4;
-    *c++ = A_STR(5, 9, 0);           pc += 4;
-    *c++ = A_MOV_IMM(9, 0x3C8);      pc += 4;
-    *c++ = A_STR(2, 9, 0);           pc += 4;
-    *c++ = A_MOV_IMM(0, 1);          pc += 4;
-    ra_branch(&ra, "i_fsc_rem_ok", 0xEA000000u, rom, &c, &pc);
-    uint32_t fsc_rem_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    ra_branch(&ra, "i_fsc_rem_fail", 0xEA000000u, rom, &c, &pc);
-
-    uint32_t fsc_readname_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(4, 0x338);      pc += 4;
-    *c++ = A_LDR(4, 4, 0);           pc += 4;   /* RAM mount table */
-    *c++ = A_MOV_IMM(5, 0x33C);      pc += 4;
-    *c++ = A_LDR(5, 5, 0);           pc += 4;
-    *c++ = A_MOV_IMM(6, 0x324);      pc += 4;
-    *c++ = A_LDR(6, 6, 0);           pc += 4;   /* active */
-    *c++ = A_CMP_IMM(6, 0);          pc += 4;
-    ra_branch(&ra, "i_fsc_rn_none0", 0x0A000000u, rom, &c, &pc);
-    uint32_t fsc_rn_loop = pc;
-    *c++ = A_CMP_IMM(5, 0);          pc += 4;
-    ra_branch(&ra, "i_fsc_rn_none1", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_LDR(7, 4, 0);           pc += 4;
-    *c++ = A_CMP_R(7, 6);            pc += 4;
-    ra_branch(&ra, "i_fsc_rn_found", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_ADD_IMM(4, 4, 16);      pc += 4;
-    *c++ = A_SUB_IMM(5, 5, 1);       pc += 4;
-    *c++ = A_B(pc, fsc_rn_loop);     pc += 4;
-    uint32_t fsc_rn_found_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDR(1, 4, 4);           pc += 4;   /* name */
-    *c++ = A_LDR(2, 4, 8);           pc += 4;   /* version */
-    *c++ = A_MOV_REG(0, 7);          pc += 4;   /* number */
-    *c++ = A_MOV_IMM(7, 0x348);      pc += 4;
-    *c++ = A_STR(0, 7, 0);           pc += 4;   /* active marker */
-    *c++ = A_MOV_IMM(6, 0x34C);      pc += 4;
-    *c++ = A_LDR(7, 1, 0);           pc += 4;
-    *c++ = A_STR(7, 6, 0);           pc += 4;   /* name-word marker */
-    ra_branch(&ra, "i_fsc_rn_ok", 0xEA000000u, rom, &c, &pc);
-    uint32_t fsc_rn_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0);          pc += 4;
-    *c++ = A_MOV_IMM(2, 0);          pc += 4;
-    ra_branch(&ra, "i_fsc_rn_none_done", 0xEA000000u, rom, &c, &pc);
 
     /* OS_ReadMonotonicTime: return the IRQ-maintained tick count. */
     uint32_t tick_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -9349,8 +9261,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_canon_dollar", canon_dollar_pc);
     ra_patch_val(&ra, "i_canon_dot", canon_dot_pc);
     ra_patch_val(&ra, "i_fsc_select", fsc_select_pc);
-    ra_patch_val(&ra, "i_fsc_deselect", fsc_deselect_pc);
-    ra_patch_val(&ra, "i_fsc_readname", fsc_readname_pc);
     ra_patch_val(&ra, "i_fsc_done", done_pc);
     ra_patch_val(&ra, "i_fsc_free", fsc_free_pc);
     ra_patch_val(&ra, "i_fsc_free_done", done_pc);
@@ -9360,22 +9270,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_fsc_sel_end2", fsc_sel_next_pc);
     ra_patch_val(&ra, "i_fsc_sel_ok", done_pc);
     ra_patch_val(&ra, "i_fsc_sel_fail", done_pc);
-    ra_patch_val(&ra, "i_fsc_deselect_done", done_pc);
     ra_patch_val(&ra, "i_fsc_add", fsc_add_pc);
-    ra_patch_val(&ra, "i_fsc_remove", fsc_remove_pc);
     ra_patch_val(&ra, "i_fsc_add_full", fsc_add_fail_pc);
     ra_patch_val(&ra, "i_fsc_add_ok", done_pc);
     ra_patch_val(&ra, "i_fsc_add_fail", done_pc);
-    ra_patch_val(&ra, "i_fsc_rem_fail0", fsc_rem_fail_pc);
-    ra_patch_val(&ra, "i_fsc_rem_found", fsc_rem_found_pc);
-    ra_patch_val(&ra, "i_fsc_rem_last", fsc_rem_done_pc);
-    ra_patch_val(&ra, "i_fsc_rem_ok", done_pc);
-    ra_patch_val(&ra, "i_fsc_rem_fail", done_pc);
-    ra_patch_val(&ra, "i_fsc_rn_none0", fsc_rn_none_pc);
-    ra_patch_val(&ra, "i_fsc_rn_none1", fsc_rn_none_pc);
-    ra_patch_val(&ra, "i_fsc_rn_found", fsc_rn_found_pc);
-    ra_patch_val(&ra, "i_fsc_rn_ok", done_pc);
-    ra_patch_val(&ra, "i_fsc_rn_none_done", done_pc);
     ra_patch_val(&ra, "i_find_finish", done_pc);
     ra_patch_val(&ra, "i_find_epilogue", done_pc);
     ra_patch_val(&ra, "i_fileinfo_epilogue", done_pc);
@@ -10027,6 +9925,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[C_CALLS / 4 + 1] = ra_sym_get(&ra, "iq_poll_b");
     rom[C_CALLS / 4 + 2] = ra_sym_get(&ra, "gp_set");
     rom[C_CALLS / 4 + 3] = ra_sym_get(&ra, "gp_span");
+    rom[C_CALLS / 4 + 4] = ra_sym_get(&ra, "ks_file_command");
+    rom[C_CALLS / 4 + 5] = ra_sym_get(&ra, "ks_command");
+    rom[C_CALLS / 4 + 6] = ra_sym_get(&ra, "oc_env_start");
 
     /* Single resolution pass for every symbolic fixup in the image. */
     ra_resolve(&ra, rom);
