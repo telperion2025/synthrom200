@@ -89,9 +89,10 @@ static u32 located(u32 v)
     return v == new_root() ? drive | 2 : new_number(drive, v);
 }
 
+/* Reads it -> 1, 0 if there is none, or -1 if the disc cannot be read. */
 static int fetch(u32 real)
 {
-    if (!k_hard(0, real, DIR, 5)) return 0;
+    if (!k_hard(0, real, DIR, 5)) return -1;
     if (whole(OLD_SIZE)) return 1;
     if (!named(DIR) || !k_hard(0, real + 5, DIR + OLD_SIZE, 3)) return 0;
     INFO->is_new = whole(NEW_SIZE);
@@ -119,6 +120,7 @@ static int read_dir(u32 s)
 {
     const u8 *tail;
     u32 drive = DRIVE(s), i, root, mapped;
+    int found;
     s = drive | root_of(NUMBER(s));
     if (INFO->valid && INFO->sector == s) return 1;
     INFO->valid = INFO->reason = INFO->is_new = 0;
@@ -126,13 +128,15 @@ static int read_dir(u32 s)
     /* Only 800K discs can be in E format; the first look tells the size. */
     mapped = drive >> 29 < 4 && floppy_sectors(drive >> 29) == 3200 && new_map(drive >> 29);
     if (!root || !mapped) {
-        if (!fetch(s)) {
-            if (!root) return 0;
+        found = fetch(s);
+        /* Without a disc each try takes seconds. */
+        if (found < 0 || (!found && !root)) return 0;
+        if (!found) {
             mapped = new_map(drive >> 29);
-            if (!mapped && !fetch(drive | 4)) return 0;
+            if (!mapped && fetch(drive | 4) <= 0) return 0;
         }
     }
-    if (root && mapped && !fetch(new_number(drive, new_root()))) return 0;
+    if (root && mapped && fetch(new_number(drive, new_root())) <= 0) return 0;
     INFO->mapped = mapped;
     INFO->sector = s;
     INFO->limit = INFO->is_new ? 77 : 47;
