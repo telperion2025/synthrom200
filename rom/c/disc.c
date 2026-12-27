@@ -160,9 +160,9 @@ static u32 check_byte(void)
 #define ADD(v) sum = (v) ^ (sum >> 13 | sum << 19)
     for (; i + 4 <= end; i += 4) ADD(get4(DIR + i));
     for (; i < end; i++) ADD(DIR[i]);
-    i = FIRST + 77 * ENTRY;
-    for (; i & 3; i++) ADD(DIR[i]);
-    for (; i < NEW_SIZE - 4; i += 4) ADD(get4(DIR + i));
+    /* Not the byte that ends a full directory, though it is in use: real
+     * discs leave it out. */
+    for (i = 2008; i < NEW_SIZE - 4; i += 4) ADD(get4(DIR + i));
 #undef ADD
     sum ^= sum >> 16;
     return (sum ^ sum >> 8) & 0xFF;
