@@ -406,7 +406,11 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * known. */
     L("cs_modevar");
     CALL("cs_mode_entry");
-    I(COND_LO(A_CMP_IMM(1, 13)));
+    BLO("cs_modevar_found");
+    CALL("vd_more_entry");
+    BHS("cs_modevar_none");
+    L("cs_modevar_found");
+    I(A_CMP_IMM(1, 13));
     BHS("cs_modevar_none");
     static const uint8_t field[13] = { 0, 0, 4, 0, 32, 36, 16, 28, 0, 20, 24, 8, 12 };
     I(A_ADD_REG_LSL(15, 15, 1, 3));             /* two words for each */
@@ -423,6 +427,8 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_MOV_IMM(2, 5)));
     I(A_CMP_IMM(0, 7));
     I(COND_EQ(A_MOV_IMM(2, 7)));
+    I(A_CMP_IMM(0, 23));                        /* high resolution, mono */
+    I(COND_EQ(A_MOV_IMM(2, 16)));
     B("cs_mv_ret");
     L("cs_mv_colours");
     I(A_LDR(1, 4, 20));
