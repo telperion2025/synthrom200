@@ -686,7 +686,8 @@ def heard(cfg, disc):
         27 <= t <= 32 and clear >= 18 for _, t, clear in got)
     return ok, got
 
-def main():
+def reading():
+    """The sessions with programs, on discs that most of them only read."""
     mkadfs.build(DISC, progs.build())
     before = open(DISC, 'rb').read()
     res = session('a3000_1m', DISC, 'programs', CHECKS)
@@ -713,8 +714,12 @@ def main():
     res.append(dict(cmd='directories and free space after the C programs', ok=ok, out=d))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
 
+    return res
+
+def discs():
+    """The sessions that are about writing to discs."""
     mkadfs.build(WDISC, progs.build())
-    res += session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)
+    res = session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)
     d = mkadfs.check_disc(WDISC)
     ok = (not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
           and d['names'].get('$.Docs') == ['Memo', 'Out', 'Sub']
@@ -741,6 +746,16 @@ def main():
     res.append(dict(cmd='two discs after formatting', ok=ok, out=d))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
 
+    return res
+
+PARTS = dict(reading=reading, discs=discs)
+
+def main():
+    """All, or the parts that are named.  CI runs them on machines of their own."""
+    parts = sys.argv[1:] or list(PARTS)
+    if set(parts) - set(PARTS):
+        sys.exit('usage: programs.py [' + '] ['.join(PARTS) + ']')
+    res = sum((PARTS[p]() for p in parts), [])
     failed = any(not r['ok'] for r in res)
     camp.save('programs', res)
     print('PROGRAMS:', 'FAIL' if failed else 'PASS')
