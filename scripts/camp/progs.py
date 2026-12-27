@@ -1715,6 +1715,13 @@ def fscapp():
     a.label('from'); a.text('Docs.Out'); a.label('to'); a.text('Large')
     return a.done()
 
+def writers():
+    """The programs for the session that writes.  Those that only read are not
+    among them: a directory in L format has room for 47 names."""
+    reads = {'Screens', 'SpriteTest', 'VduTest', 'HeapTest', 'ConvTest', 'ClockTest', 'TextTest'}
+    return {**{n: p for n, p in build().items() if n not in reads},
+            'FscWrite': fscwrite(), 'FscAsk': fscask(), 'FscApp': fscapp()}
+
 def build():
     return {'SwiTest': switest(), 'GenErr': generr(), 'BadSwi': badswi(),
             'Returns': returns(), 'Fault': fault(), 'Undef': undef(),
@@ -1722,8 +1729,7 @@ def build():
             'CtrlTest': handler(), 'ExitTest': exittest(), 'MemTest': bigprog(),
             'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(), 'VecTest': vectest(), 'KernelTest': kerneltest(),
             'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest(),
-            'ModTest': modtest(), 'FscTest': fsctest(), 'FscWrite': fscwrite(),
-            'FscAsk': fscask(), 'FscApp': fscapp(), 'ConvTest': convtest(), 'HeapTest': heaptest(),
+            'ModTest': modtest(), 'ConvTest': convtest(), 'HeapTest': heaptest(),
             'VduTest': vdutest(), 'SpriteTest': spritetest(),
             'SpriteFile': spritefile(), 'Screens': screens(),
             'TestMod': (0xFFA, testmodule())}

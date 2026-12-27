@@ -765,7 +765,7 @@ def heard(cfg, disc):
 
 def reading():
     """The sessions with programs, on discs that most of them only read."""
-    mkadfs.build(DISC, progs.build())
+    mkadfs.build(DISC, {**progs.build(), 'FscTest': progs.fsctest()})
     before = open(DISC, 'rb').read()
     res = session('a3000_1m', DISC, 'programs', CHECKS)
     res.append(dict(cmd='disc unchanged after boot and programs', ok=open(DISC, 'rb').read() == before))
@@ -796,7 +796,7 @@ def reading():
 
 def discs():
     """The sessions that are about writing to discs."""
-    mkadfs.build(WDISC, progs.build())
+    mkadfs.build(WDISC, progs.writers())
     res = session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)
     d = mkadfs.check_disc(WDISC)
     ok = (not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
