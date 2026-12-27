@@ -3,23 +3,18 @@
  * types, closing everything, and copying, wiping and counting files.
  *
  * Written from the public RISC OS 2 descriptions only.  The calls that are
- * like a command are that command of ../commands.h.  The filing systems here
- * are ADFS and RAM.  Those of modules are kept in a list with their names and
- * numbers, but file calls do not reach them, so they cannot be selected.
+ * like a command are that command of ../commands.h.  Which filing system names
+ * without one belong to is kept here: ADFS, RAM or that of a module, which
+ * fsmodule.c calls.
  *
  * Called through ../kernel.h, once the prompt has started.
  */
-#include "kernel.h"
-
-typedef const oserror *err;
+#include "fs.h"
 
 #define CSD        WORD(0x1F90)
 #define LIBRARY    WORD(0x1FB0)
-#define RAISED     WORD(0x1A08)                 /* how many errors there were */
 #define COMMAND    ((char *)0x7104)             /* R2_EXPAND of ../mksynthrom.c */
-#define ERROR      ((oserror *)0x7B00)          /* R2_ERRBLK */
 #define RUN        ((err)1)                     /* then: do what COMMAND says */
-#define DONE       ((err)2)                     /* the error has been raised */
 #define APP        0x8000u
 /* C_CALLS of ../kernel.h */
 #define file_command  (*(u32 (**)(const char *))0x03875A04)     /* 0: no such one */
@@ -27,24 +22,29 @@ typedef const oserror *err;
 #define reset_handlers (*(void (**)(void))0x03875A0C)
 extern const u32 adfs_module[];
 
-enum { ADFS = 8, RAMFS = 23, PATH = 127, MODULES = 8, SLOTS = 16 };
-enum { FILE = 1, DIRECTORY = 2, READ_WRITE = 3, LOCKED = 8 };
+const struct short_error fs_bad_name_ = { 0xCC, "Bad name" },
+    fs_exists_ = { 0xC4, "Already exists" },
+    fs_no_system_ = { 0xF8, "Filing system not present" },
+    fs_bad_reason_ = { 2, "Bad reason code" },
+    fs_overflow_ = { 0x1E4, "Buffer overflow" },
+    fs_no_memory_ = { 0x101, "No room in module area" };
+static ERR(escape, 0x11, "Escape");
+static ERR(itself, 0x1C1, "Can't copy into itself");
+static ERR(not_running, 0x1C5, "Unable to start application");
+static ERR(bad_system, 0xF9, "Bad filing system name");
+static ERR(no_ram, 0x1C4, "There is no RAM disc");
+static ERR(too_many, 0xFB, "Too many filing systems");
+static ERR(bad_type, 0xFC, "Bad file type");
+static ERR(disc_error, 0xC7, "Disc error");
+static ERR(not_found, 0xD6, "File not found");
 
-static const oserror bad_reason = { 2, "Bad reason code" },
-    bad_name = { 0xCC, "Bad name" }, escape = { 0x11, "Escape" },
-    exists = { 0xC4, "Already exists" }, itself = { 0x1C1, "Can't copy into itself" },
-    not_running = { 0x1C5, "Unable to start application" },
-    no_system = { 0xF8, "Filing system not present" },
-    bad_system = { 0xF9, "Bad filing system name" },
-    in_module = { 0xFA, "This ROM can't use a filing system in a module yet" },
-    no_ram = { 0x1C4, "There is no RAM disc" }, too_many = { 0xFB, "Too many filing systems" },
-    bad_type = { 0xFC, "Bad file type" }, overflow = { 0x1E4, "Buffer overflow" },
-    no_memory = { 0x101, "No room in module area" }, disc_error = { 0xC7, "Disc error" };
-
-/* Filing systems of modules, and the one to go back to: 1 + the ram of
- * k_filing_system, or 0. */
-static struct { u32 base, block, private; } modules[MODULES] __attribute__((section(".kernel_bss")));
+/* Filing systems of modules; the one that is selected, or 0 for ADFS and RAM;
+ * the one to go back to, as which() has it, or 0; and the number of one that
+ * was selected when its module went. */
+fsystem *systems[MODULES] __attribute__((section(".kernel_bss")));
+static fsystem *active __attribute__((section(".kernel_bss")));
 static u32 back __attribute__((section(".kernel_bss")));
+static u32 gone __attribute__((section(".kernel_bss")));
 
 const struct file_type file_types[] = {
     { 0xFFF, "Text" }, { 0xFFE, "Command" }, { 0xFFD, "Data" }, { 0xFFC, "Utility" },
@@ -53,22 +53,23 @@ const struct file_type file_types[] = {
     { 0xFF2, "Config" }, { 0xFED, "Palette" }, { 0xFEC, "Template" }, { 0xFEB, "Obey" },
     { 0xFEA, "Desktop" }, { 0xAFF, "DrawFile" }, { 0, "" } };
 
-static u32 fold(u32 c) { return c - 'a' < 26 ? c - 32 : c; }
+u32 fold(u32 c) { return c - 'a' < 26 ? c - 32 : c; }
 /* The word at s, which ends before a space. */
-static u32 word(const char *s)
+u32 word_length(const char *s)
 {
     u32 n;
     for (n = 0; (u8)s[n] > ' '; n++) ;
     return n;
 }
-static const char *no_spaces(const char *s)
+const char *no_spaces(const char *s)
 {
     while (*s == ' ') s++;
     return s;
 }
 /* Errors of SWIs are at ERROR, where the next one goes, too. */
-static err keep(oserror *to, err e)
+err keep(oserror *to, err e)
 {
+    if (!e) return 0;
     to->number = e->number;
     mem_copy(to->text, e->text, str_len(e->text) + 1);
     return to;
@@ -93,15 +94,8 @@ static void say_number(u32 n)
 /* ---- filing systems ---- */
 
 static u32 on_ram(void) { return CSD >> 29 == 7; }
-static u32 here(void) { return on_ram() ? RAMFS : ADFS; }
-static const char *module_name(u32 i)
-{
-    return (const char *)(modules[i].base + WORD(modules[i].base + modules[i].block));
-}
-static u32 module_number(u32 i)
-{
-    return WORD(modules[i].base + modules[i].block + 0x20) & 0xFF;
-}
+fsystem *fs_active(void) { return active; }
+u32 fs_number(void) { return active ? active->info & 0xFF : on_ram() ? RAMFS : ADFS; }
 /* Is that all of the name s, of n characters? */
 static int is_name(const char *name, const char *s, u32 n)
 {
@@ -109,21 +103,25 @@ static int is_name(const char *name, const char *s, u32 n)
     for (i = 0; i < n; i++) if (fold((u8)name[i]) != fold((u8)s[i])) return 0;
     return (u8)name[n] <= ' ';
 }
-/* Where in modules it is; MODULES: nowhere */
-static u32 module_named(const char *s, u32 n)
+/* Where in systems it is; MODULES: nowhere */
+static u32 place(const char *s, u32 n)
 {
     u32 i;
-    for (i = 0; i < MODULES; i++) if (modules[i].base && is_name(module_name(i), s, n)) break;
+    for (i = 0; i < MODULES; i++) if (systems[i] && is_name(systems[i]->name, s, n)) break;
     return i;
 }
-/* The number of the filing system s, of n characters, or 0 */
-static u32 number_of(const char *s, u32 n)
+fsystem *fs_called(const char *s, u32 n)
 {
-    u32 i;
+    u32 i = place(s, n);
+    return i < MODULES ? systems[i] : 0;
+}
+/* The number of the filing system s, of n characters, or 0 */
+u32 fs_number_of(const char *s, u32 n)
+{
+    fsystem *f = fs_called(s, n);
     if (is_name("adfs", s, n)) return ADFS;
     if (is_name("ram", s, n)) return RAMFS;
-    i = module_named(s, n);
-    return i < MODULES ? module_number(i) : 0;
+    return f ? f->info & 0xFF : 0;
 }
 static const char *name_of(u32 number)
 {
@@ -131,7 +129,7 @@ static const char *name_of(u32 number)
     if (number == ADFS) return "adfs";
     if (number == RAMFS) return "ram";
     for (i = 0; i < MODULES; i++)
-        if (modules[i].base && module_number(i) == number) return module_name(i);
+        if (systems[i] && (systems[i]->info & 0xFF) == number) return systems[i]->name;
     return 0;
 }
 static int in_name(u32 c)
@@ -148,28 +146,56 @@ static u32 system_name(const char *s, u32 control)
     return !control && (s[n] == '#' || s[n] == ':' || s[n] == '-') ? n : 0;
 }
 
-/* That one becomes the temporary filing system; k_filing_system makes it the
- * current one, too. */
+/* The selected one: 1 for ADFS, 2 for RAM, then those of modules */
+static u32 which(void)
+{
+    u32 i;
+    if (!active) return 1 + on_ram();
+    for (i = 0; systems[i] != active; i++) ;
+    return 3 + i;
+}
+/* Selects that one -> 0 if there is none.  Nothing to go back to any more. */
+static u32 go(u32 to)
+{
+    if (to < 3) return k_filing_system(to - 1);
+    k_filing_system(on_ram());
+    active = systems[to - 3];
+    return 1;
+}
+/* The one with that number becomes the temporary filing system. */
 static err use(u32 number)
 {
-    u32 was = 1 + on_ram(), kept = back;
-    if (number != ADFS && number != RAMFS) return name_of(number) ? &in_module : &no_system;
-    if (!k_filing_system(number == RAMFS)) return &no_ram;
+    u32 was = which(), kept = back, i = number == RAMFS ? 2 : 1;
+    if (number != ADFS && number != RAMFS) {
+        for (i = 0; i < MODULES; i++)
+            if (systems[i] && (systems[i]->info & 0xFF) == number) break;
+        if (i == MODULES) return fs_no_system;
+        i += 3;
+    }
+    if (!go(i)) return E(no_ram);
     back = kept ? kept : was;
-    if (back == 1 + on_ram()) back = 0;
+    if (back == i) back = 0;
     return 0;
 }
-void fs_selected(void) { back = 0; }
-void fs_restore(void)
+/* Another one of ADFS and RAM has been selected, or none. */
+void fs_selected(void)
 {
-    u32 ram = back - 1;
-    if (back) k_filing_system(ram);
+    active = 0;
+    back = 0;
+}
+void fs_restore(void) { if (back) go(back); }
+/* At a reset; after a soft one the modules are still there. */
+void fs_reset(u32 soft)
+{
+    fs_selected();
+    gone = 0;
+    if (!soft) mem_set(systems, 0, sizeof systems);
 }
 
 /* What comes before a name: "adfs:", "adfs#field:", "-adfs-" or
  * "-adfs#field-".  Returns its length, 0 if there is nothing; *name, *n = the
  * filing system and *special = the field or 0. */
-static u32 prefix(const char *s, const char **name, u32 *n, const char **special)
+u32 fs_prefix(const char *s, const char **name, u32 *n, const char **special)
 {
     u32 i = *s == '-', end = i ? '-' : ':';
     *name = s + i;
@@ -195,15 +221,15 @@ static int is_path(const char *s, u32 n)
 static err temporary(swi_frame *f)
 {
     const char *s = no_spaces((const char *)f->r1), *name, *special;
-    u32 n, length = prefix(s, &name, &n, &special), was = here(), number;
+    u32 n, length = fs_prefix(s, &name, &n, &special), was = fs_number(), number;
     err e;
     if (!length || is_path(name, n)) {
         f->r2 = ~0u;
         f->r3 = 0;
         return 0;
     }
-    number = number_of(name, n);
-    if ((e = number ? use(number) : &no_system)) return e;
+    number = fs_number_of(name, n);
+    if ((e = number ? use(number) : fs_no_system)) return e;
     f->r1 = (u32)s + length;
     f->r2 = was;
     f->r3 = (u32)special;
@@ -215,56 +241,89 @@ static err look_for(swi_frame *f)
     u32 number = f->r1, n;
     if (number >= 0x100) {
         const char *s = (const char *)number;
-        if (!(n = system_name(s, f->r2))) return &bad_system;
-        number = number_of(s, n);
+        if (!(n = system_name(s, f->r2))) return E(bad_system);
+        number = fs_number_of(s, n);
         if (number) f->r1 = number;
         f->r2 = (u32)(number ? name_of(number) : 0);
     } else f->r2 = (u32)name_of(number);
     return 0;
 }
-static err select(u32 which)
+static err select(u32 name)
 {
     u32 n;
     err e;
-    if (!which) {
+    if (!name) {
         fs_none();
         fs_selected();
         return 0;
     }
-    if (which >= 0x100) {
-        const char *s = (const char *)which;
-        if (!(n = system_name(s, 0))) return &bad_system;
-        which = number_of(s, n);
-        if (!which) return &no_system;
+    if (name >= 0x100) {
+        const char *s = (const char *)name;
+        if (!(n = system_name(s, 0))) return E(bad_system);
+        name = fs_number_of(s, n);
+        if (!name) return fs_no_system;
     }
-    e = use(which);
-    if (!e) fs_selected();
+    e = use(name);
+    if (!e) back = 0;
     return e;
 }
 static err add_system(u32 base, u32 block, u32 private)
 {
-    const char *name = (const char *)(base + WORD(base + block));
-    u32 n = system_name(name, 1), i, at = MODULES;
-    if (!n) return &bad_system;
-    if (is_name("adfs", name, n) || is_name("ram", name, n)) return &exists;
-    for (i = MODULES; i--; ) if (!modules[i].base) at = i;
-    i = module_named(name, n);
+    const u32 *from = (const u32 *)(base + block);
+    const char *name = (const char *)(base + from[0]);
+    u32 n = system_name(name, 1), i, at = MODULES, r[11] = { 6, 0, 0, sizeof(fsystem) };
+    fsystem *s;
+    if (!n) return E(bad_system);
+    if (is_name("adfs", name, n) || is_name("ram", name, n)) return fs_exists;
+    for (i = MODULES; i--; ) if (!systems[i]) at = i;
+    i = place(name, n);
     if (i < MODULES) at = i;                    /* it comes in its place */
-    if (at == MODULES) return &too_many;
-    modules[at].base = base;
-    modules[at].block = block;
-    modules[at].private = private;
+    if (at == MODULES) return E(too_many);
+    s = systems[at];
+    if (!s) {
+        if (swi(OS_Module, r)) return fs_no_memory;
+        s = (fsystem *)r[2];
+    }
+    s->base = base;
+    s->private = private;
+    s->name = name;
+    s->start = from[1] == ~0u ? ~0u : base + from[1];
+    s->info = from[8];
+    /* The information word is between the routines. */
+    for (i = 0; i < ENTRIES; i++) {
+        u32 entry = from[i < FUNC ? 2 + i : 3 + i];
+        s->entry[i] = entry && entry != ~0u ? base + entry : 0;
+    }
+    systems[at] = s;
+    if (gone == (s->info & 0xFF) && fs_is_none()) go(3 + at);
+    gone = 0;
     return 0;
 }
-static err remove_system(u32 which)
+static err remove_system(u32 name)
 {
-    const char *s = (const char *)which;
-    u32 n, i;
-    if (which < 0x100 || !(n = system_name(s, 1))) return &bad_system;
-    i = module_named(s, n);
-    if (i < MODULES) modules[i].base = 0;
-    return 0;                                   /* never a reason not to end */
+    const char *s = (const char *)name;
+    u32 n, i, r[11] = { 7 };
+    if (name < 0x100 || !(n = system_name(s, 1))) return E(bad_system);
+    i = place(s, n);
+    if (i == MODULES) return 0;                 /* never a reason not to end */
+    fs_close_files(systems[i]);
+    if (back == 3 + i) back = 0;
+    if (active == systems[i]) {
+        if (back) fs_restore();
+        else {
+            gone = active->info & 0xFF;
+            fs_none();
+            fs_selected();
+        }
+    }
+    r[2] = (u32)systems[i];
+    systems[i] = 0;
+    swi(OS_Module, r);
+    return 0;
 }
+
+/* The module of the selected one, whose commands for that work, or 0 */
+u32 k_fs_base(void) { return active ? active->base : fs_is_none() ? 0 : (u32)adfs_module; }
 
 /* ---- commands ---- */
 
@@ -281,47 +340,49 @@ static err command(const char *name, const char *c, const char *a, const char *b
     mem_copy(to, c, n);
     to += n;
     a = no_spaces(a);
-    if ((n = word(a)) > PATH) return &bad_name;
+    if ((n = word_length(a)) > PATH) return fs_bad_name;
     mem_copy(to, a, n);
     to += n;
     if (b) {
         *to++ = ' ';
         b = no_spaces(b);
-        if ((n = word(b)) > PATH) return &bad_name;
+        if ((n = word_length(b)) > PATH) return fs_bad_name;
         mem_copy(to, b, n);
         to += n;
     }
     *to = 0;
-    if (!file_command(line)) return &no_system;
+    if (!file_command(line)) return fs_no_system;
     return RAISED == raised ? 0 : DONE;
 }
 /* 0 and 1: r1 = directory or nothing; the filing system goes with it. */
-static err set_directory(const char *s, u32 library)
+err fs_set_directory(const char *s, u32 library)
 {
     const char *name, *special;
-    u32 n, r[3], was = on_ram(), kept = back, length;
+    u32 n, r[3], was = which(), kept = back, length;
     char path[PATH + 5];
     err e = 0;
     s = no_spaces(s);
     if (library) {
-        if (!word(s)) {
+        if (!word_length(s) && !active) {
             k_name("$.Library", path);
             s = k_resolve(path, r) ? "$.Library" : "$";
         }
         return command("Lib", "", s, 0);
     }
-    length = prefix(s, &name, &n, &special);
-    if (length && (n = number_of(name, n))) {
+    length = fs_prefix(s, &name, &n, &special);
+    if (length && (n = fs_number_of(name, n))) {
         e = use(n);
         if (e) return e;
-        s += length;                            /* "adfs:" is where it was */
-        if ((u8)*s > ' ') e = command("Dir", "", s, 0);
+        /* "adfs:" is where it was */
+        if (active) e = s[length] ? fs_func_name(active, 0, s, 0) : 0;
+        else if ((u8)s[length] > ' ') e = command("Dir", "", s + length, 0);
         if (e) {
-            k_filing_system(was);
+            go(was);
             back = kept;
         }
-    } else e = command("Dir", "", s, 0);
-    if (!e) fs_selected();
+    } else if (active) e = fs_func_name(active, 0, s, 0);
+    else e = command("Dir", "", s, 0);
+    if (!e) back = 0;
     return e;
 }
 /* 10 */
@@ -329,7 +390,11 @@ static err option(u32 number, u32 value)
 {
     char line[8] = "Opt n,v";
     u32 raised = RAISED;
-    if ((number > 1 && number != 4) || value > 9) return &bad_reason;
+    if (active && number != 1) {
+        err e = fs_func(active, 7, number, value);
+        if (e || number) return e;
+    }
+    if ((number > 1 && number != 4) || value > 9) return fs_bad_reason;
     line[4] = '0' + number;
     line[6] = '0' + (number ? value : 0);
     other_command(line);
@@ -340,7 +405,7 @@ static err run(const char *s)
 {
     u32 n;
     s = no_spaces(s);
-    if (!word(s)) return &bad_name;
+    if (!word_length(s)) return fs_bad_name;
     for (n = 0; (u8)s[n] >= ' ' && n < 255; n++) ;
     mem_copy(COMMAND + 1, s, n);
     COMMAND[0] = '/';
@@ -350,7 +415,9 @@ static err run(const char *s)
 /* 15: what the start of the ROM does with *Opt 4 */
 static err boot(void)
 {
-    u32 what = disc_option(CSD >> 29);
+    u32 what;
+    if (active) return fs_func(active, 10, 0, 0);
+    what = disc_option(CSD >> 29);
     if (what == 2) return run("$.!Boot");
     return what ? command(what == 1 ? "Load" : "Exec", "", "$.!Boot", 0) : 0;
 }
@@ -365,11 +432,11 @@ static err start_application(const char *tail, u32 object, const char *name)
     u8 time[5];
     u32 n = 0, i, r[11] = { 256, (u32)tail, object };
     swi(0x33, r);                               /* UpCall_NewApplication */
-    if (!r[0]) return &not_running;
+    if (!r[0]) return E(not_running);
     r[1] = 0x2A;                                /* Service_NewApplication */
     r[2] = object;
     swi(OS_ServiceCall, r);
-    if (!r[1]) return &not_running;
+    if (!r[1]) return E(not_running);
     reset_handlers();
     for (i = 0; i < 2; i++) {
         const char *s = no_spaces(i ? tail : name);
@@ -435,7 +502,7 @@ static err type_number(const char *s, u32 *type)
     s = no_spaces(s);
     for (n = 0; (u8)s[n] >= ' '; n++) ;
     while (n && s[n - 1] == ' ') n--;
-    if (!n) return &bad_type;
+    if (!n) return E(bad_type);
     r[3] = 0;
     for (;;) {
         r[0] = (u32)pattern;
@@ -448,7 +515,7 @@ static err type_number(const char *s, u32 *type)
         if (i == n && !*no_spaces(value + n)) {
             r[0] = 16;
             r[1] = r[3] + 10;                   /* the name of the variable */
-            if (swi(OS_ReadUnsigned, r)) return &bad_type;
+            if (swi(OS_ReadUnsigned, r)) return E(bad_type);
             *type = r[2] & 0xFFF;
             return 0;
         }
@@ -462,14 +529,13 @@ static err type_number(const char *s, u32 *type)
         }
     r[0] = 16;
     r[1] = (u32)s;
-    if (swi(OS_ReadUnsigned, r) || r[1] != (u32)s + n || r[2] > 0xFFF) return &bad_type;
+    if (swi(OS_ReadUnsigned, r) || r[1] != (u32)s + n || r[2] > 0xFFF) return E(bad_type);
     *type = r[2];
     return 0;
 }
 
 /* ---- open files ---- */
 
-#define SLOT(i, w) WORD(0x5100 + 16 * (i) + 4 * (w))    /* OC_SLOTS of ../oscalls.h */
 /* 21: r1 = handle -> r1, r2 = that of the filing system, and which one */
 static void inner_handle(swi_frame *f)
 {
@@ -478,7 +544,12 @@ static void inner_handle(swi_frame *f)
         f->r1 = f->r2 = 0;
         return;
     }
-    f->r1 = 0x5300 + 32 * i;                    /* its record, OC_FILES */
+    if (SLOT(i, 1) == IN_MODULE) {
+        f->r1 = WORD(RECORD(i) + 8);            /* inner and s of its stream */
+        f->r2 = ((fsystem *)WORD(RECORD(i) + 4))->info;
+        return;
+    }
+    f->r1 = RECORD(i);
     f->r2 = SLOTS << 8 | (WORD(0x5200 + 8 * i) >> 29 == 7 ? RAMFS : ADFS);
 }
 /* 22: all that can be closed -> the first error */
@@ -495,12 +566,14 @@ static err close_all(void)
             first = keep(&kept, e);
         }
     }
-    return first ? keep(ERROR, first) : 0;
+    return keep(ERROR, first);
 }
 /* 23 */
 static err shut_down(void)
 {
     err e = close_all();
+    u32 i;
+    for (i = 0; i < MODULES; i++) if (systems[i]) fs_func(systems[i], 16, 0, 0);
     fs_restore();
     disc_reset();
     CSD = CSD >> 29 == 7 ? CSD : 0;
@@ -510,12 +583,8 @@ static err shut_down(void)
 
 /* ---- *Copy, *Wipe and *Count ---- */
 
-enum { RECURSE = 1, FORCE = 2, TIMES = 4, CONFIRM = 8, VERBOSE = 16, USE_APP = 32, MEDIA = 64,
-       MOVE = 128, SILENT = 256, NO_ACCESS = 512, STAMP = 1024, STRUCTURE = 2048, NEWER = 4096,
-       USER_BUFFER = 8192 };
-enum { COPY = 26, WIPE, COUNT };
-
-typedef struct { u32 load, exec, length, access, type; char name[12]; } entry;
+enum { LEAF = 32 };
+typedef struct { u32 load, exec, length, access, type; char name[LEAF]; } entry;
 typedef struct {
     u32 what, mask, files, bytes;
     u32 from_length, to_length;                 /* of the directories in from and to */
@@ -527,13 +596,21 @@ typedef struct {
     oserror error;
 } job;
 
+/* As the load address of a file without a type, and the exec address */
+u32 fs_time(u32 *exec)
+{
+    u8 now[5] = { 3 };
+    os(OS_Word, 14, (u32)now, 0, 0);
+    *exec = now[0] | now[1] << 8 | now[2] << 16 | (u32)now[3] << 24;
+    return 0xFFF00000 | now[4];
+}
 static err check_escape(void)
 {
     u32 r[11];
     swi(OS_ReadEscapeState, r);
     if (!(r[10] & CARRY)) return 0;
     os(OS_Byte, 126, 0, 0, 0);
-    return &escape;
+    return E(escape);
 }
 /* OS_File: r[0] = why, and r[1] is path */
 static err file(u32 why, const char *path, u32 *r)
@@ -548,11 +625,15 @@ static err set_access(const char *path, u32 access)
     r[5] = access;
     return file(4, path, r);
 }
+static int same(const char *a, const char *b, int into)
+{
+    return fs_of(a) || fs_of(b) ? fs_same(a, b, into) : disc_same(a, b, into);
+}
 /* path, of n characters, and the name after it */
 static err join(char *path, u32 n, const char *name)
 {
     u32 m = str_len(name);
-    if (n + m >= PATH) return &bad_name;
+    if (n + m >= PATH) return fs_bad_name;
     mem_copy(path + n, name, m + 1);
     return 0;
 }
@@ -571,7 +652,7 @@ static err answer(const char *keys, const char *const *words, u32 *which)
         if (r[10] & CARRY) {
             os(OS_Byte, 126, 0, 0, 0);
             os(OS_NewLine, 0, 0, 0, 0);
-            return &escape;
+            return E(escape);
         }
         for (i = 0; keys[i]; i++)
             if (r[0] == (u8)keys[i]) {
@@ -620,7 +701,7 @@ static err media(job *j, const char *which)
     os(OS_NewLine, 0, 0, 0, 0);
     if (!e && r[10] & CARRY) {
         os(OS_Byte, 126, 0, 0, 0);
-        e = &escape;
+        e = E(escape);
     }
     return e;
 }
@@ -646,7 +727,7 @@ static err get_buffer(job *j, u32 n)
         j->buffer = (char *)APP;
         j->size = r[1] - APP;
     }
-    return j->size ? 0 : &no_memory;
+    return j->size ? 0 : fs_no_memory;
 }
 static void free_buffer(job *j)
 {
@@ -673,12 +754,12 @@ static err copy_parts(job *j, const entry *e, u32 *r)
     r[0] = 0x43;
     r[1] = (u32)j->from;
     if ((bad = swi(OS_Find, r))) return bad;
-    if (!(in = r[0])) return &disc_error;
+    if (!(in = r[0])) return E(disc_error);
     r[0] = 0xC3;
     r[1] = (u32)j->to;
     bad = swi(OS_Find, r);
     out = bad ? 0 : r[0];
-    if (!bad && !out) bad = &disc_error;
+    if (!bad && !out) bad = E(disc_error);
     while (!bad && left) {
         n = left < j->size ? left : j->size;
         r[0] = 4;
@@ -710,7 +791,7 @@ static err copy_file(job *j, const entry *e, u32 *skip)
     err bad;
     if ((bad = media(j, "destination")) || (bad = file(17, j->to, r))) return bad;
     old = r[0];
-    if (old == DIRECTORY) return &exists;
+    if (old == DIRECTORY) return fs_exists;
     if (old) {
         access = r[5];
         if (j->mask & NEWER && stamped(r[2]) && stamped(e->load)
@@ -718,10 +799,10 @@ static err copy_file(job *j, const entry *e, u32 *skip)
             *skip = 1;
             return 0;
         }
-        if (disc_same(j->from, j->to, 0)) return &itself;      /* it would be lost */
+        if (same(j->from, j->to, 0)) return E(itself);      /* it would be lost */
         if (!(j->mask & (FORCE | SILENT))) {
             if ((bad = overwrite(j, access, skip)) || *skip) return bad;
-        } else if (!(j->mask & FORCE)) return &exists;
+        } else if (!(j->mask & FORCE)) return fs_exists;
         if ((access & (LOCKED | READ_WRITE)) != READ_WRITE
             && (bad = set_access(j->to, READ_WRITE))) return bad;
     }
@@ -788,14 +869,14 @@ static err visit_directory(job *j, const entry *e, u32 confirm)
     if (j->what == COPY) {
         u32 old;
         if ((bad = file(17, j->to, r))) return bad;
-        if ((old = r[0]) == FILE) return &exists;
+        if ((old = r[0]) == FILE) return fs_exists;
         if (!old) {
             r[4] = 0;
             if ((bad = file(8, j->to, r))) return bad;
         }
-        if (disc_same(j->from, j->to, 1)) {
+        if (same(j->from, j->to, 1)) {
             if (!old) file(6, j->to, r);
-            return &itself;
+            return E(itself);
         }
     }
     j->from_length = str_len(j->from);
@@ -845,18 +926,20 @@ static err visit_file(job *j, const entry *e)
 }
 /* Everything in the directory from that is like the pattern.  The names are in
  * order, and files can come and go meanwhile: what comes next is what has a
- * later name than the last one. */
+ * later name than the last one.  In the directory of a module they may be in
+ * any order, but what follows an object takes its place when that goes. */
 static err walk(job *j, const char *pattern, u32 confirm)
 {
-    char last[12];
+    char last[LEAF];
     entry e;
-    u32 r[11], next = 0, i, n = j->from_length, which;
+    u32 r[11], next = 0, i, n = j->from_length, which, any, at;
     err bad;
     last[0] = 0;
     for (;;) {
         if ((bad = check_escape())) return bad;
         if (n && j->from[n - 1] == '.') j->from[n - 1] = 0;
         else j->from[n] = 0;
+        any = !!fs_of(n ? j->from : "@");
         r[0] = 10;
         r[1] = (u32)(n ? j->from : "@");
         r[2] = (u32)&e;
@@ -867,13 +950,14 @@ static err walk(job *j, const char *pattern, u32 confirm)
         bad = swi(OS_GBPB, r);
         if (n && !j->from[n - 1]) j->from[n - 1] = '.';
         if (bad) return bad;
+        at = next;
         next = r[4];
         if (!r[3]) {
             if (next == ~0u) return 0;
             continue;
         }
         for (i = 0; e.name[i] && fold((u8)e.name[i]) == fold((u8)last[i]); i++) ;
-        if (fold((u8)e.name[i]) > fold((u8)last[i])) {
+        if (any || fold((u8)e.name[i]) > fold((u8)last[i])) {
             mem_copy(last, e.name, sizeof last);
             if ((bad = join(j->from, n, e.name))) return bad;
             if (j->all && (bad = join(j->to, j->to_length, e.name))) return bad;
@@ -892,7 +976,12 @@ static err walk(job *j, const char *pattern, u32 confirm)
             if (!which) {
                 bad = e.type == DIRECTORY ? visit_directory(j, &e, confirm) : visit_file(j, &e);
                 if (bad) return bad;
-                if (next && next != ~0u) next--;
+                if (!any) {
+                    if (next && next != ~0u) next--;
+                } else if (j->what == WIPE || (j->what == COPY && j->mask & MOVE)) {
+                    if ((bad = file(17, j->from, r))) return bad;
+                    if (!r[0]) next = at;
+                }
             }
         }
         if (next == ~0u) return 0;
@@ -904,20 +993,19 @@ static err take(char *to, const char *s, u32 *leaf)
 {
     u32 n, i;
     s = no_spaces(s);
-    n = word(s);
-    if (!n || n >= PATH) return &bad_name;
+    n = word_length(s);
+    if (!n || n >= PATH) return fs_bad_name;
     mem_copy(to, s, n);
     to[n] = 0;
     for (i = n; i && to[i - 1] != '.' && to[i - 1] != ':'; i--) ;
     *leaf = i;
-    return i == n && to[n - 1] == '.' ? &bad_name : 0;
+    return i == n && to[n - 1] == '.' ? fs_bad_name : 0;
 }
 static err tree(swi_frame *f)
 {
     static const char *const did[] = { " copied", " deleted", " counted" };
     job j;
     char pattern[PATH + 1], *leaf;
-    u8 now[5];
     u32 r[11];
     err e;
     mem_set(&j, 0, (char *)j.from - (char *)&j);
@@ -928,9 +1016,8 @@ static err tree(swi_frame *f)
         j.start = stamp(f->r5, f->r4);
         j.end = stamp(f->r7, f->r6);
     }
-    now[0] = 3;
-    os(OS_Word, 14, (u32)now, 0, 0);
-    j.now = stamp(now[4], now[0] | now[1] << 8 | now[2] << 16 | (u32)now[3] << 24);
+    j.now = fs_time(r);
+    j.now = (j.now & 0xFF) << 32 | *r;
     if ((e = take(j.from, (const char *)f->r1, &j.from_length))) return e;
     leaf = j.from + j.from_length;
     mem_copy(pattern, leaf, str_len(leaf) + 1);
@@ -938,7 +1025,7 @@ static err tree(swi_frame *f)
         if ((e = take(j.to, (const char *)f->r2, &j.to_length))) return e;
         leaf = j.to + j.to_length;
         if (leaf[0] == '*' && !leaf[1]) j.all = 1;
-        else for (; *leaf; leaf++) if (*leaf == '*' || *leaf == '#') return &bad_name;
+        else for (; *leaf; leaf++) if (*leaf == '*' || *leaf == '#') return fs_bad_name;
         if (j.mask & USER_BUFFER && f->r8) {
             j.buffer = (char *)WORD(f->r8);
             j.size = WORD(f->r8 + 4);
@@ -955,16 +1042,15 @@ static err tree(swi_frame *f)
             e = join(j.from, j.from_length++, ".");
             if (!e) e = walk(&j, "*", j.mask & CONFIRM);
         } else e = visit_directory(&j, &top, j.mask & CONFIRM);
-    } else if (!word(pattern)) e = &bad_name;
+    } else if (!word_length(pattern)) e = fs_bad_name;
     else {
         for (leaf = pattern; *leaf && *leaf != '*' && *leaf != '#'; leaf++) ;
         if (!*leaf && !(e = file(17, j.from, r)) && !r[0]) {
-            static const oserror none = { 0xD6, "File not found" };
-            e = &none;
+            e = E(not_found);
         }
         if (!e) e = walk(&j, pattern, j.mask & CONFIRM);
     }
-    if (!e && j.mask & VERBOSE) {
+    if (!e && j.mask & (VERBOSE | TOTAL)) {
         say_number(j.files);
         say(j.files == 1 ? " file" : " files");
         say(did[j.what - COPY]);
@@ -981,7 +1067,19 @@ static err tree(swi_frame *f)
         if (!e) swi(OS_Exit, r);
         f->number &= ~0x20000u;                 /* an error ends the program */
     }
-    return e ? keep(ERROR, e) : 0;              /* its text may be in j */
+    return keep(ERROR, e);                     /* its text may be in j */
+}
+
+/* The same for a command */
+err fs_tree(u32 what, const char *from, const char *to, u32 mask)
+{
+    swi_frame f;
+    mem_set(&f, 0, sizeof f);
+    f.r0 = what;
+    f.r1 = (u32)from;
+    f.r2 = (u32)to;
+    f.r3 = mask;
+    return tree(&f);
 }
 
 /* ---- the call ---- */
@@ -993,7 +1091,7 @@ err k_fscontrol(swi_frame *f)
     err e = 0;
     switch (f->r0) {
     case 0: case 1:
-        e = set_directory(a, f->r0);
+        e = fs_set_directory(a, f->r0);
         break;
     case 2: e = start_application(a, f->r2, (const char *)f->r3); break;
     case 4: e = run(a); break;
@@ -1001,10 +1099,11 @@ err k_fscontrol(swi_frame *f)
     case 6: e = command("Ex", "", a, 0); break;
     case 7: case 8:
         a = no_spaces(a);
-        e = command(f->r0 == 7 ? "Cat" : "Ex", word(a) ? "%." : "%", a, 0);
+        if (active) e = fs_func_name(active, f->r0 - 3, a, 0);
+        else e = command(f->r0 == 7 ? "Cat" : "Ex", word_length(a) ? "%." : "%", a, 0);
         break;
     case 9: case 24: case 25: case 32:
-        if (!word(no_spaces(a)) || (f->r0 == 25 && !word(no_spaces(b)))) e = &bad_name;
+        if (!word_length(no_spaces(a)) || (f->r0 == 25 && !word_length(no_spaces(b)))) e = fs_bad_name;
         else if (f->r0 == 24) e = command("Access", "", a, b);
         else if (f->r0 == 25) e = command("Rename", "", a, b);
         else e = command(f->r0 == 9 ? "Info" : "FileInfo", "", a, 0);
@@ -1017,14 +1116,14 @@ err k_fscontrol(swi_frame *f)
     case 15: e = boot(); break;
     case 16: e = remove_system(f->r1); break;
     case 17:                                    /* its commands are found anyway */
-        if (f->r1 < 0x100 || !(n = system_name(a, 0))) e = &bad_system;
-        else if (!number_of(a, n)) e = &no_system;
+        if (f->r1 < 0x100 || !(n = system_name(a, 0))) e = E(bad_system);
+        else if (!fs_number_of(a, n)) e = fs_no_system;
         break;
     case 18: type_name(f); break;
     case 19: fs_restore(); break;
     case 20:
-        f->r1 = fs_is_none() ? 0 : (u32)adfs_module;
-        f->r2 = (u32)&back;
+        f->r1 = k_fs_base();
+        f->r2 = active ? active->private : (u32)&back;
         break;
     case 21: inner_handle(f); break;
     case 22: e = close_all(); break;
@@ -1035,13 +1134,13 @@ err k_fscontrol(swi_frame *f)
     case 31: e = type_number(a, &f->r2); break;
     case 33: {
         const char *name = name_of(f->r1);
-        n = name ? word(name) : 0;
-        if (!f->r3 || n >= f->r3) { e = &overflow; break; }
+        n = name ? word_length(name) : 0;
+        if (!f->r3 || n >= f->r3) { e = fs_overflow; break; }
         mem_copy((char *)f->r2, name, n);
         ((char *)f->r2)[n] = 0;
         break;
     }
-    default: e = &bad_reason;
+    default: e = fs_bad_reason;
     }
     if (e == DONE) return 0;
     RAISED = f->r11;                            /* the others do not matter */

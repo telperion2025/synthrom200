@@ -20,6 +20,7 @@ SECTIONS
         */floppy.o(.text .text.* .rodata .rodata.*)
         */hourglass.o(.text .text.* .rodata .rodata.*)
         */fscontrol.o(.text .text.* .rodata .rodata.*)
+        */fsmodule.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);
     }
     ASSERT(. <= 0x0380D400, "the C code before the rest is too large")

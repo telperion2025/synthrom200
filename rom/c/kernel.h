@@ -64,8 +64,11 @@ u32 other_directory(u32 ram);
 u32 k_filing_system(u32 ram);
 void fs_none(void);
 int fs_is_none(void);
-void fs_selected(void);                         /* fscontrol.c: by a command */
+void fs_reset(u32 soft);                        /* fscontrol.c */
+void fs_selected(void);                         /* by a command */
 void fs_restore(void);                          /* no temporary one */
+const oserror *k_fs_call(swi_frame *f);         /* fsmodule.c */
+u32 k_fs_base(void);
 extern const struct file_type { u32 type; char name[9]; } file_types[];     /* ends with 0 */
 void disc_in_memory(u32 sectors, int make);     /* disc.c */
 u32 disc_least(u32 drive);

@@ -4456,6 +4456,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     emit_cli_expand(&ra, &c, &pc, rom);
     /* The filing system commands of commands.h. */
     oc_to(&ra, 0xEB000000u, "cm_try", rom, &c, &pc);
+    *c++ = A_CMP_IMM(0, 3);         pc += 4;
+    oc_to(&ra, 0x0A000000u, "md_cli", rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 0);         pc += 4;
     ra_branch(&ra, "i_cli_cm_done", 0x1A000000u, rom, &c, &pc);
     /* *FREE and *MAP: report the on-disc free map directly. */
@@ -5594,6 +5596,21 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_run_big4", 0x3A000000u, rom, &c, &pc);
     *c++ = A_CMP_R(1, 2);           pc += 4;
     ra_branch(&ra, "i_run_big5", 0x2A000000u, rom, &c, &pc);
+    /* r5 = ~0: from a filing system in a module, by its name. */
+    *c++ = A_CMN_IMM(5, 1);         pc += 4;
+    ra_branch(&ra, "i_run_sectors", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_STMDB(13, 0x0006u);    pc += 4;
+    *c++ = A_MOV_IMM(0, 16);        pc += 4;
+    *c++ = A_MOV_REG(2, 7);         pc += 4;
+    *c++ = A_MOV_IMM(3, 0);         pc += 4;
+    *c++ = A_MOV_IMM(1, RMA_BASE);  pc += 4;
+    *c++ = A_ADD_IMM(1, 1, CM_WORK - RMA_BASE); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, W_B);    pc += 4;
+    *c++ = A_SWI(OS_File | OS_X);   pc += 4;
+    *c++ = A_LDMIA(13, 0x0006u);    pc += 4;
+    ra_branch(&ra, "i_run_loaded_too", 0x7A000000u, rom, &c, &pc);  /* BVC */
+    oc_to(&ra, 0xEA000000u, "oc_ret", rom, &c, &pc);
+    ra_patch_val(&ra, "i_run_sectors", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     /* adfs_read uses r0 and r4-r10: r5 = sector in, r7 advances. */
     uint32_t run_sector = pc;
     *c++ = A_CMP_IMM(12, 0);        pc += 4;
@@ -5606,6 +5623,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_B(pc, run_sector);     pc += 4;
     uint32_t run_loaded_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_patch_val(&ra, "i_run_loaded", run_loaded_pc);
+    ra_patch_val(&ra, "i_run_loaded_too", run_loaded_pc);
     /* Start it: USR mode, fresh stacks, r14 -> an OS_Exit. */
     *c++ = A_MOV_IMM(3, 0x1A00);    pc += 4;
     *c++ = A_MOV_IMM(0, 1);         pc += 4;

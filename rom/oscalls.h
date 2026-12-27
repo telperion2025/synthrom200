@@ -31,6 +31,7 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 
 #define C_FLAG     0x20000000u
 #define OC_ADFS    0x3700u      /* data address that marks an ADFS file */
+#define OC_MODULE  0x3600u      /* and one of a filing system in a module */
 #define OC_BUF     0x7D00u      /* one buffered sector */
 #define OC_TEXT    0x7E00u      /* number as text, variable name to expand */
 #define OC_TAG     0x40u        /* +: number of the sector in OC_BUF + 1, or 0;
@@ -188,6 +189,9 @@ static void oc_error_table(uint32_t *rom)
 /* Fail from any depth, once oc_frame has been called. */
 #define ABORT_IF(cond, err) do { I(A_MOV_IMM(12, err)); TO(cond, "oc_abort"); } while (0)
 #define ABORT(err) ABORT_IF(0xEA000000u, err)
+/* For files of filing systems in modules, c/fsmodule.c does the rest. */
+#define IF_MODULE(rs) do { I(A_LDR(rs, 4, 4)); I(A_CMP_IMM(rs, OC_MODULE)); \
+                           BEQ("oc_module"); } while (0)
 /* rd = file record of slot r4 */
 #define RECORD(rd) do { I(A_SUB_IMM(rd, 4, OC_SLOTS)); I(A_MOV_LSL(rd, rd, 1)); \
                         I(A_ADD_IMM(rd, rd, OC_FILES)); } while (0)
@@ -637,6 +641,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     /* OS_BGet: r1 = handle -> r0 = byte, C clear; C set at the end. */
     L("oc_bget");
     CALL("oc_slot");
+    IF_MODULE(2);
     I(A_LDR(2, 4, 12));
     I(A_LDR(3, 4, 8));
     I(A_CMP_R(2, 3));
@@ -677,6 +682,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     /* OS_BPut: r0 = byte, r1 = handle. */
     L("oc_bput");
     CALL("oc_slot");
+    IF_MODULE(12);
     I(A_LDR(12, 13, F_NUM));
     I(A_ORR_IMM(12, 12, SWI_KEEP));
     I(A_STR(12, 13, F_NUM));                    /* r0-r3 come back unchanged */
@@ -695,6 +701,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* OS_Args: r0 = reason, r1 = handle, r2 = value. */
     L("oc_args");
+    CALL("oc_try_module");
     I(A_CMP_IMM(1, 0));
     BNE("oc_args_file");
     I(A_CMP_IMM(0, 0xFF));
@@ -833,6 +840,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("oc_find");
     I(A_CMP_IMM(0, 0));
     BNE("oc_find_open");
+    CALL("oc_try_module");
     I(A_CMP_IMM(1, 0));
     BEQ("oc_find_all");
     CALL("oc_slot");
@@ -1195,6 +1203,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* ---- OS_GBPB ---- */
     L("oc_gbpb");
+    CALL("oc_try_module");
     I(A_CMP_IMM(0, 6));
     BEQ("oc_csd");
     I(A_CMP_IMM(0, 9));
@@ -1492,6 +1501,20 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     POP(0x800Fu);
     L("oc_path_done");
     I(A_ADD_IMM(13, 13, 20));
+    I(A_CMP_IMM(0, 1));
+    BEQ("oc_ret");
+    B("ks_end");
+    /* The same if the call is about a filing system in a module. */
+    L("oc_try_module");
+    PUSH(0x400Fu);
+    I(A_ADD_IMM(0, 13, 20));
+    CALL("kc_fs_call");
+    I(A_CMP_IMM(0, 0));
+    BNE("oc_path_done");
+    POP(0x800Fu);
+    L("oc_module");
+    I(A_MOV_REG(0, 13));
+    CALL("kc_fs_call");
     I(A_CMP_IMM(0, 1));
     BEQ("oc_ret");
     B("ks_end");

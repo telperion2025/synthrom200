@@ -1559,8 +1559,15 @@ def fsctest():
     ok('L', 13, 'testfs', 1); a.eq('L', 1, 99); a.cmp(2, 0); a.check('L', EQ)
     ok('L', 33, 99, 'buf', 20); a.same('L', 'buf', 'testfs')
     ok('L', 17, 'testfs', 'fred', 0); fs(17, 'nofs', 'fred', 0, bad=('L', 0xF8))
-    fs(14, 'testfs', bad=('L', 0xFA)); fs(16, 99, bad=('L', 0xF9))
-    ok('L', 16, 'testfs'); ok('L', 16, 'testfs')
+    ok('L', 14, 'testfs'); fs(16, 99, bad=('L', 0xF9))
+    a.mov(0, 0); a.mov(1, 0); a.swi(Args); a.eq('L', 0, 99)
+    a.mov(0, 5); a.lea(1, 'data'); a.swi(X | File); a.check('L', VC); a.ldrr(2, 0); a.eq('L', 2, 0xFD)
+    there('L', 'fulldata', 1)
+    a.pool_here()
+    # it goes while it is selected, and comes back
+    ok('L', 16, 'testfs'); ok('L', 16, 'testfs'); ok('L', 20); a.eq('L', 1, 0)
+    ok('L', 12, 'module', 16, 0); ok('L', 20); a.lea(3, 'module'); a.cmpr(1, 3); a.check('L', NE)
+    ok('L', 14, 8); there('L', 'data', 1); ok('L', 16, 'testfs')
     ok('L', 13, 'testfs', 1); a.eq('L', 2, 0)
     # M: a new application
     ok('M', 2, 'fred', 0, 'name'); a.swi(GetEnv); a.movr(6, 0); a.lea(7, 'envstring'); a.equal('M')

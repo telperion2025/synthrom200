@@ -18,6 +18,27 @@
         .word   k_config, k_configure, k_boot
         .word   k_ram_area, k_filing_system
         .word   k_disc_map, k_address, k_set_option
+        .word   k_fs_call, k_fs_command, k_fs_look, k_fs_whole, k_fs_base
+
+@ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
+@ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags
+        .text
+        .global fs_enter
+fs_enter:
+        stmfd   sp!, {r2, r4-r11, lr}
+        mov     r10, r0
+        mov     r12, r1
+        ldmia   r2, {r0-r7}
+        teqp    pc, #3                  @ SVC mode, interrupts on
+        mov     r0, r0
+        mov     lr, pc
+        mov     pc, r10
+        ldr     r12, [sp], #4
+        stmia   r12!, {r0-r7}
+        mov     r1, pc
+        str     r1, [r12]
+        movvc   r0, #0
+        ldmfd   sp!, {r4-r11, pc}
 
 @ void fdc_start(u32 write, u32 command, u8 *p, u32 n): gives the floppy disc
 @ controller a command, and its bytes come or go by FIQ (fq_fiq of ../irq.h).
