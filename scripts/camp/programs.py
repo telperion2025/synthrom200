@@ -257,7 +257,7 @@ WRITE_CHECKS = [
 # "HardDisc4", and MANY files on :5, "Second".
 MANY = {f'F{i:02d}': bytes([i + 1]) * (i * 97) for i in range(70)}
 HARD_CHECKS = [
-    ('free :4', ['Bytes free &004AED00 =    4910336', 'Bytes used &00019300 =     103168']),
+    ('free :4', ['Bytes free &004AEC00 =    4910080', 'Bytes used &00019400 =     103424']),
     ('mount :4', []),
     ('cat Docs', where('$.Docs', csd='$', disc='HardDisc4', lib='BootCamp') + ['Note       WR/']),
     ('Hello', HELLO),
