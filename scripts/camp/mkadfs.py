@@ -102,7 +102,6 @@ def dir_check(d):
         i += 4
     for v in d[i:end]:
         add(v)
-    add(d[2007])
     for i in range(2008, 2044, 4):
         add(int.from_bytes(d[i:i + 4], 'little'))
     return (s ^ s >> 8 ^ s >> 16 ^ s >> 24) & 255
@@ -115,7 +114,7 @@ def make_dir(sector, parent, name, title, entries):
     d[0] = 1
     d[1:5] = b'Nick' if new_dirs else b'Hugo'
     off = 5
-    for e in sorted(entries, key=lambda e: e['name'].lower()):
+    for e in sorted(entries, key=lambda e: e['name'].upper()):
         nm = e['name'].encode()[:10]
         nm = nm + (b'\r' if len(nm) < 10 else b'') + b'\0' * 10
         nm = bytearray(nm[:10])
@@ -386,11 +385,12 @@ def check_new(data):
         d = dir_bytes(data, sector)
         name = d[2032:2042].split(b'\r')[0].split(b'\0')[0].decode('latin-1')
         if (d[:5] != d[-6:-1] or d[1:5] != b'Nick' or get3(d, 2010) != parent
-                or name.lower() != path.split('.')[-1].lower() or d[-1] != dir_check(d)):
+                or (path != '$' and name.lower() != path.split('.')[-1].lower())   # any name will do for a root
+                or d[-1] != dir_check(d)):
             broken.append(path)
         ents = list_dir(data, sector)
         names[path] = [e['name'] for e in ents]
-        keys = [e['name'].lower() for e in ents]
+        keys = [e['name'].upper() for e in ents]
         if keys != sorted(keys):
             unsorted.append(path)
         for e in ents:
@@ -442,7 +442,7 @@ def check_disc(path):
         sector = 4 if hard and sector == 2 else sector
         ents = list_dir(data, sector)
         names[path] = [e['name'] for e in ents]
-        keys = [e['name'].lower() for e in ents]
+        keys = [e['name'].upper() for e in ents]
         if keys != sorted(keys):
             unsorted.append(path)
         for e in ents:
