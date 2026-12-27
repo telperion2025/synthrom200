@@ -27,13 +27,13 @@ flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
        -ffreestanding -fno-builtin -fno-strict-aliasing -fno-common
        -ffunction-sections -Wall -Wextra -Werror"
 objects= jobs=
-for name in basicmod calls crt basic expr tokens assembler fp kernel config path disc hard ramdisc \
+for name in basicmod calls crt basic expr tokens assembler fp kernel config path disc hard floppy ramdisc \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
             desktopmod manager filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \
-            graphmod colour draw hourglass; do
+            graphmod colour draw hourglass adfsmod; do
     if [ -f "$name.S" ]; then
         ${TOOLS}as -mcpu=arm2 -o "$tmp/$name.o" "$name.S"
     elif [ "${name#clib}" != "$name" ]; then

@@ -15,8 +15,10 @@ scripts/arculator-test.sh.
 import array, math, os, re, sys, time, camp, mkadfs, mkfont, progs
 from PIL import Image
 
-DISC, WDISC, SDISC, BDISC, CDISC, HDISC, *HARD = (
-    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'drive0', 'drive1', 'drive4', 'drive5'))
+DISC, WDISC, SDISC, BDISC, CDISC, HDISC, FDISC, *HARD = (
+    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'drive0', 'format',
+                                   'drive1', 'drive4', 'drive5'))
+SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
 # <Stop>: do not press Return.
@@ -33,7 +35,7 @@ ROM_MODULES = ['No. Position Workspace Name'] + [
     re.compile(rf' {n:2} 038[02-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
         ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager', 'SoundDMA',
          'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary', 'FontManager',
-         'ColourTrans', 'Draw', 'Hourglass'), 1)]
+         'ColourTrans', 'Draw', 'Hourglass', 'ADFS'), 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -42,8 +44,8 @@ CHECKS = [
     ('SwiTest one two', ['==', '== SWI tests passed SwiTest one two']),
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
-    ('status', ['Delay      32', 'Drive      0', re.compile(r'FontSize   \d+K'), 'Language   0', 'NoBoot', 'NoCaps',
-                'RamFsSize  0K', 'Repeat     8']),
+    ('status', ['Delay      32', 'Drive      0', 'Floppies   1',
+                re.compile(r'FontSize   \d+K'), 'Language   0', 'NoBoot', 'NoCaps', 'RamFsSize  0K', 'Repeat     8']),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
     (['configure fontsize 62k', 'status fontsize'], ['* status fontsize', 'FontSize   64K']),
     (['configure ramfssize 9k', 'status ramfssize', 'configure ramfssize 0'],
@@ -81,7 +83,7 @@ CHECKS = [
     ('modules', ROM_MODULES),
     ('rmload TestMod', []),
     ('modules', ROM_MODULES + [
-                 re.compile(r' 15 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
+                 re.compile(r' 16 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -292,6 +294,64 @@ HARD_CHECKS = [
     ('Hello', HELLO),
 ]
 
+# Two floppy discs full of something else are formatted, one in each way.
+SOME = {n: d for n, d in MANY.items() if n < 'F16'}
+ASKED = 'This will take all from the disc in drive 2. Go on (Y/N)? '
+FORMAT_CHECKS = [
+    ('format 1 l First y', ['Track 79', 'The disc is formatted: First']),
+    ('copy Many.F0* :1.* ~c~v', []),
+    ('copy SpriteFile :1.Sprites ~c~v', []),
+    ('cat :1', where('$', of='ADFS::First.') + [
+        'F00        WR/      F01        WR/      F02        WR/      F03        WR/',
+        'F04        WR/      F05        WR/      F06        WR/      F07        WR/',
+        'F08        WR/      F09        WR/      Sprites    WR/']),
+    ('verify 1', ['The disc is good']),
+    ('format 4', ['Only the discs in drives 0 to 3 can be formatted']),
+    ('format 2 e y', ['E format is not known here: use D']),
+    (['format 2', 'n<Stop>'], [ASKED + 'N']),
+    (['format 2 D Second', 'y<Stop>'], [ASKED + 'Y', 'Track 79', 'The disc is formatted: Second']),
+    ('cdir :2.In', []),
+    ('copy Many :2.Many ~cr~v', []),
+    ('copy :1.Sprites :2.In.Sprites ~c~v', []),
+    ('dir :2', []),
+    ('save Memory 8000 +5432', []),
+    (':0.WriteTest', ['Writing passed']),
+    ('wipe Many.F0* ~cf~v', []),
+    ('copy Memory Many.Memory ~c~v', []),
+    ('delete Memory', []),
+    ('compact', []),
+    ('dir Many', []),
+    ('rename F15 ^.Last', []),
+    ('verify', ['The disc is good']),
+    ('free', [re.compile(r'Bytes free &[0-9A-F]{8} = +\d+'), re.compile(r'Bytes used &[0-9A-F]{8} = +\d+')]),
+    ('dismount', []),
+    ('Hello', HELLO),
+]
+
+def spare_discs(names):
+    """The two for that session -> (drive, file, cylinders) of each."""
+    for n, size in zip(names, (mkadfs.TOTAL, mkadfs.BIG)):
+        with open(n, 'wb') as f:
+            f.write(bytes(i * 7 & 255 for i in range(256)) * size)
+    return (1, names[0], 0), (2, names[1], 0)
+
+def format_result(others):
+    """What must have come of it -> whether it has, and what is on the discs."""
+    one, two = (o[1] for o in others)
+    d = [mkadfs.check_disc(f) for f in (one, two)]
+    made = progs.build()['SpriteFile']
+    made = made if isinstance(made, bytes) else made[1]
+    kept = [n for n in SOME if n[1] == '1' and n != 'F15']
+    ok = (all(not x['unsorted'] and not x['broken'] and x['overlap'] == 0 and x['lost'] == 0 for x in d)
+          and [x['total'] for x in d] == [mkadfs.TOTAL, mkadfs.BIG]
+          and d[1]['names'].get('$.Many') == kept + ['Memory']
+          and all(mkadfs.read_file(two, 'Many.' + n) == SOME[n] for n in kept)
+          and mkadfs.read_file(two, 'Last') == SOME['F15']
+          and mkadfs.read_file(one, 'F09') == SOME['F09']
+          and mkadfs.find_file(open(two, 'rb').read(), 'Many.Memory')['len'] == 0x5432
+          and all(mkadfs.read_file(f, n) == made for f, n in ((one, 'Sprites'), (two, 'In.Sprites'))))
+    return ok, [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
+
 def hard_discs(names):
     """The other discs of that session -> (drive, file, cylinders) of each."""
     mkadfs.build(names[0], {}, 'Other')
@@ -431,7 +491,8 @@ def session(cfg, disc, tag, checks, others=()):
         s.boot(wait=18)
         for cmd, want, *shown in checks:
             lines = [cmd] if isinstance(cmd, str) else cmd
-            end = time.time() + 90      # a long program takes a while to load
+            # a long program takes a while to load, and all of a disc longer
+            end = time.time() + (300 if lines[0].startswith(('format', 'verify')) else 90)
             for line in lines:
                 rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
@@ -671,6 +732,13 @@ def main():
     res += session('a4401_4m', HDISC, 'hard', HARD_CHECKS, others)
     ok, d = hard_result(HDISC, others)
     res.append(dict(cmd='four discs after writing', ok=ok, out=d))
+    print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
+
+    mkadfs.build(FDISC, {**progs.build(), 'Many': SOME})
+    others = spare_discs(SPARE)
+    res += session('a3000_1m', FDISC, 'format', FORMAT_CHECKS, others)
+    ok, d = format_result(others)
+    res.append(dict(cmd='two discs after formatting', ok=ok, out=d))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
 
     failed = any(not r['ok'] for r in res)

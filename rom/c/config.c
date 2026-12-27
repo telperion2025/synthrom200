@@ -23,13 +23,14 @@ static const struct option { char name[10]; u8 at, shift, bits, value; } options
     { "Caps", 11, 3, 3, 4 },
     { "Delay", 12, 0, 8, NUMBER },
     { "Drive", 11, 0, 3, NUMBER },
+    { "Floppies", 135, 0, 3, NUMBER },          /* the drives on the icon bar */
     { "FontSize", 134, 0, 8, NUMBER },          /* the font cache, in 4K */
     { "Language", 185, 0, 8, NUMBER },
     { "NoBoot", 16, 4, 1, 0 },
     { "NoCaps", 11, 3, 3, 2 },
     { "RamFsSize", 144, 0, 8, NUMBER },         /* the RAM disc, in pages */
     { "Repeat", 13, 0, 8, NUMBER } };
-enum { BOOT, CAPS, DELAY, DRIVE, FONTSIZE, LANGUAGE, NOBOOT, NOCAPS, RAMSIZE, REPEAT, OPTIONS };
+enum { BOOT, CAPS, DELAY, DRIVE, FLOPPIES, FONTSIZE, LANGUAGE, NOBOOT, NOCAPS, RAMSIZE, REPEAT, OPTIONS };
 
 enum { BOOT_FILE, START, PROMPT };              /* what k_boot does next */
 static u8 step __attribute__((section(".kernel_bss")));

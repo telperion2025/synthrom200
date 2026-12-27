@@ -53,7 +53,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   number the desktop, which is the default (3). `*` of the keypad held down
   during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
   menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `FontSize`,
-  `Caps`, `NoCaps`, `Delay`, `Drive`, `Language`, `RamFsSize` and `Repeat`;
+  `Caps`, `NoCaps`, `Delay`, `Drive`, `Floppies`, `Language`, `RamFsSize` and `Repeat`;
   other options are missing. If the memory is blank it gets the defaults.
 - **Break:** Break is the same as Escape; with Shift or Ctrl it starts the ROM
   again. `OS_Byte` 247 changes that.
@@ -89,8 +89,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   (`rom/c/path.c`). ADFS files can be opened for
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
   3 extend a file, moving it when the space after it is used. Up to
-  16 files can be open. `OS_FSControl` 25 renames. Only old-map discs (ADFS L, D and the
-  hard discs of RISC OS 2) are understood, not E format.
+  16 files can be open. `OS_FSControl` 25 renames. Only old-map discs (ADFS L, D and hard
+  discs) are understood, not E format.
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
@@ -146,6 +146,15 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   Directories of 47 entries (L) and 77 (D and hard discs) can be read and
   changed. Files and directories can be renamed into another directory. Boot
   only reads the disc in drive 0; it does not write to it.
+- **Floppy discs** (`rom/c/floppy.c`): 640K (L, 16 sectors of 256 bytes on a
+  track) and 800K (D, 5 sectors of 1024). The driver finds out by reading
+  which of them a disc is. `*Format <drive> [L|D [<name>]] [Y]` writes all
+  tracks of a disc anew, reads each again and gives it an empty root directory;
+  without a format it is D, without a name the time is its name, and without
+  `Y` it asks first. `*Verify` reads all of a disc, floppy or hard, and
+  lists the places that are damaged. Files on an 800K disc take whole blocks of
+  1024 bytes. E format, the other one of RISC OS 2, is missing: it needs the
+  new kind of map. None of this has been tried on a real machine.
 - **RAM disc** (`rom/c/ramdisc.c`): `RAM::RamDisc0.$`, or `RAM:` for its current
   directory. `*Configure RamFsSize <size>K` gives its size from the next hard
   reset on; without K the number is that of memory pages. At first there is
@@ -157,7 +166,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   machines, an HD63463, written from its data sheet. The number of heads,
   sectors and cylinders comes from the disc record in the boot block. A read
   or write that fails is tried again. Limits: 256-byte sectors, 8 heads,
-  1024 cylinders; a disc must be formatted already, as there is no formatter
+  1024 cylinders; a disc must be formatted already, as `*Format` is for floppies
   (`scripts/camp/mkadfs.py` makes images); the defect list is not used;
   write precompensation is off. It has not been tried on a real machine.
 - **Sound** (`rom/c/sound.c`, `rom/c/voices.c`): the modules `SoundDMA`,
@@ -216,9 +225,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Filing commands** (`rom/commands.h`, for ADFS discs): `*Access`,
   `*Append`, `*Build`, `*Cat`, `*CDir`, `*Close`, `*Compact`, `*Copy`,
   `*Count`, `*Create`, `*Delete`, `*Dir`, `*Dismount`, `*Drive`, `*Dump`, `*EnumDir`, `*Ex`,
-  `*FileInfo`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Mount`, `*Print`,
+  `*FileInfo`, `*Format`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Mount`, `*Print`,
   `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*Stamp`, `*Type`,
-  `*Up`, `*Wipe`, and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
+  `*Up`, `*Verify`, `*Wipe`, and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
   2 does, wildcards in the last name; mistakes print the syntax. New files
   get the time of the clock.
 - **Kernel commands** (`rom/oscommands.h`): `*Echo`, `*Error`, `*Eval`,
@@ -318,8 +327,9 @@ project's own.
 - **Task manager** (`manager.c`): tasks with their memory, starting and ending
   them, changing the mode, and a command line with F12. The bars of the memory
   for the next task and of the RAM disc can be dragged.
-- **Filer** (`filer.c`): an icon for the floppy drive, each hard disc and the
-  RAM disc; windows with the files of directories as icons or with full
+- **Filer** (`filer.c`): an icon for each floppy drive (`*Configure Floppies` says how
+  many), each hard disc and the RAM disc, with a menu that also formats and
+  verifies discs; windows with the files of directories as icons or with full
   information, sorted by name, type, size or date; opening and running by a double click; copying by dragging (with Shift: moving); menus
   to copy, rename, delete, protect, set types and make directories. It passes
   files to applications and takes files saved by them. Commands
@@ -423,6 +433,5 @@ behaviour no real Archimedes has:
 - The boot path still runs the self-test probes that write the marker
   words at physical 0x100-0x1FF and 0x540-0x67F.
 - 512 KB machines are not supported.
-- The floppy driver writes the target track to the WD1772 track register
-  before a seek. Emulators accept this, but a real controller would not
-  move the head, so discs will not work on a real Archimedes yet.
+- The floppy driver now moves the heads as a real WD1772 needs it (it once
+  relied on emulators), but discs have not been tried on a real Archimedes.
