@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Build an ADFS L (640 KB, old map, Hugo directories) floppy image.
+"""Build an ADFS L (640 KB, old map, Hugo directories) floppy image, or others.
 
 Layout from the RISC OS PRMs (old-map ADFS):
   sector 0: free-space start addresses (3 bytes each), disc size at 0xFC,
@@ -11,14 +11,15 @@ Layout from the RISC OS PRMs (old-map ADFS):
 Image offset = logical sector * 256 (ADL images are side-interleaved).
 
 A hard disc has new directories instead: 2048 bytes, "Nick", 77 entries with
-an attribute byte, the root at sector 4, and a boot block at sector 12.
+an attribute byte, the root at sector 4, and a boot block at sector 12.  An 800K
+floppy disc (D) has them too, and files in blocks of 1024 bytes.
 
 Also reads images back (list_dir, check_disc) so tests can inspect what the
 ROM wrote.  Usage: mkadfs.py [out.adl]
 """
 import struct, sys
 
-SECT, TOTAL = 256, 2 * 80 * 16
+SECT, TOTAL, BIG = 256, 2 * 80 * 16, 2 * 80 * 20
 HEADS, SPT = 4, 32                              # of the hard discs made here
 img = bytearray(SECT * TOTAL)
 new_dirs = False
@@ -35,10 +36,12 @@ def put3(buf, off, v):
     buf[off:off + 3] = v.to_bytes(3, 'little')
 
 next_free = 2  # sector allocator
+block = 1      # what a file starts at a multiple of, in sectors
 
 def alloc(nbytes):
     global next_free
     n = (nbytes + SECT - 1) // SECT or 1
+    n = (n + block - 1) // block * block
     s = next_free
     next_free += n
     return s
@@ -128,15 +131,19 @@ def boot_block(cylinders):
     b[511] = (s & 255) + (s >> 8) & 255
     return b
 
-def build(path, programs=None, disc='BootCamp', cylinders=0, option=0):
+def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False):
     """programs: extra Absolute files for the root directory, {name: bytes}, or
     (type, bytes), or a directory of such things.
-    cylinders: of a hard disc.  option: what to do with !Boot, as *Opt 4."""
-    global next_free, new_dirs
-    new_dirs = cylinders > 0
-    total = cylinders * HEADS * SPT if new_dirs else TOTAL
+    cylinders: of a hard disc.  big: an 800K floppy disc.  option: what to do with !Boot, as *Opt 4."""
+    global next_free, new_dirs, block
+    new_dirs = cylinders > 0 or big
+    total = cylinders * HEADS * SPT or (BIG if big else TOTAL)
+    block = 4 if big else 1
     img[:] = bytes(total * SECT)
-    if new_dirs:
+    if big:
+        next_free = 12
+        root = 4
+    elif new_dirs:
         img[12 * SECT:14 * SECT] = boot_block(cylinders)
         next_free = 14
         root = 4
@@ -243,7 +250,8 @@ def check_disc(path):
     nfree = s1[0xFE] // 3
     free = sum(get3(s1, i * 3) for i in range(nfree))
     hard = data[0x201:0x205] not in (b'Hugo', b'Nick')
-    owned, shared, unsorted, names, seen = set(range(14 if hard else 2)), [], [], {}, set()
+    unit = 4 if total == BIG else 1             # an 800K floppy disc
+    owned, shared, unsorted, names, seen = set(range(12 if unit == 4 else 14 if hard else 2)), [], [], {}, set()
     broken = [] if s0[255] == checksum(s0) and s1[255] == checksum(s1) else ['map']
     def walk(sector, path, parent):
         if sector in seen:
@@ -270,7 +278,7 @@ def check_disc(path):
             if 'D' in e['attrs']:
                 walk(e['sector'], path + '.' + e['name'], sector)
             else:
-                for n in range(e['sector'], e['sector'] + (e['len'] + SECT - 1) // SECT):
+                for n in range(e['sector'], e['sector'] + (e['len'] + unit * SECT - 1) // (unit * SECT) * unit):
                     shared.append(n) if n in owned else owned.add(n)
     walk(2, '$', 4 if hard else 2)
     freeset = set()

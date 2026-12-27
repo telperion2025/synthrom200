@@ -1286,7 +1286,7 @@ static void check_layout(void)
         { "FS op table",     R2_FS_TABLE_OFF, R2_FS_TABLE_ENTRIES * 12u },
         { "pow10 table",     0x7F000u, 0x28u },
         { "SWI errors",      OC_ERRORS, E_COUNT * 36u },
-        { "default handler", OC_DEFAULT, 20u },     /* and DISC_CALLS */
+        { "default handler", OC_DEFAULT, 20u },     /* and C_CALLS */
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
         { "SWI names",       MD_NAMES, 0x800u },
         { "names, dates",    CS_ROM, CS_ROMSIZE },
@@ -1341,6 +1341,7 @@ static void check_layout(void)
         { "LOAD scratch",    0x1FA0u, 0x10u },
         { "CSD",             0x1F90u, 0x04u },
         { "boot scratch",    0x5000u, 0x100u },
+        { "floppy block",    0x5500u, 0x400u },
         { "USR stack",       0x6000u, 0x1000u },
         { "error text",      R2_ERRBLK, 0x100u },
         { "command tail",    R2_ENVSTR, 0x100u },
@@ -6872,268 +6873,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(2, 0xC00);      pc += 4;
     ra_branch(&ra, "i_getenv_done", 0xEA000000u, rom, &c, &pc);
 
-    /* Read one ADFS sector: R5 = logical sector, with the drive in the top
-     * three bits, R7 = destination
-     * and moves on.  The controller works on after the last byte: a command
-     * given then would be lost, so it has to be idle first, and its status
-     * is checked afterwards.  Five attempts, but only one if the last sector
-     * could not be read either: the drive may be empty.
-     * After waiting for an empty drive once, all reads in the next second fail
-     * at once, as a command may try several places.  That is known for each
-     * drive.  Hard discs are left to c/disc.c. */
-#define DRIVE_STATE(rd) do { *c++ = A_LSR_IMM(rd, 5, 29); pc += 4; \
-        *c++ = A_MOV_LSL(rd, rd, 2); pc += 4; \
-        *c++ = A_ADD_IMM(rd, rd, OC_DINFO); pc += 4; } while (0)
-    adfs_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(5, 0x80000000u); pc += 4;  /* drive 4 to 7 */
-    ra_branch(&ra, "i_ar_hard", 0x2A000000u, rom, &c, &pc);
-    ra_patch_sym(&ra, "i_ar_hard", "hd_read");
-    *c++ = A_STMDB(13, 0x4082u);    pc += 4;
-    *c++ = A_MOV_IMM(1, 5);         pc += 4;
-    DRIVE_STATE(6);
-    *c++ = A_LDR(6, 6, OC_DRIVES);    pc += 4;
-    *c++ = A_CMP_IMM(6, 1);         pc += 4;
-    ra_branch(&ra, "i_ar_try", 0x9A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 0x3A0);     pc += 4;   /* time */
-    *c++ = A_LDR(0, 0, 0);          pc += 4;
-    *c++ = A_SUB_REG(0, 6, 0);      pc += 4;   /* left of that second */
-    *c++ = A_SUB_IMM(0, 0, 1);      pc += 4;
-    *c++ = A_CMP_IMM(0, 100);       pc += 4;
-    ra_branch(&ra, "i_ar_skip", 0x3A000000u, rom, &c, &pc);
-    uint32_t ar_again = pc;
-    *c++ = A_LDR(7, 13, 4);         pc += 4;
-    *c++ = A_MOV_LSL(8, 5, 3);      pc += 4;
-    *c++ = A_LSR_IMM(8, 8, 8);      pc += 4;   /* track */
-    *c++ = A_MOV_LSL(9, 5, 27);     pc += 4;
-    *c++ = A_LSR_IMM(9, 9, 27);     pc += 4;   /* rem */
-    *c++ = A_LSR_IMM(10, 9, 4);     pc += 4;   /* side */
-    *c++ = A_MOV_LSL(9, 9, 28);     pc += 4;
-    *c++ = A_LSR_IMM(9, 9, 28);     pc += 4;
-    *c++ = A_MOV_IMM(4, 0x32);      pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 5);      pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;
-    *c++ = A_LSR_IMM(6, 5, 29);     pc += 4;   /* drive */
-    *c++ = A_MOV_IMM(0, 1);         pc += 4;
-    *c++ = A_MOV_LSL_REG(0, 0, 6);  pc += 4;
-    *c++ = A_EOR_IMM(0, 0, 0x0F);   pc += 4;
-    *c++ = A_CMP_IMM(10, 0);        pc += 4;
-    ra_branch(&ra, "i_ar_side", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_ADD_IMM(0, 0, 0x10);   pc += 4;
-    uint32_t ar_side_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STRB(0, 4, 0x40);      pc += 4;
-    *c++ = A_MOV_IMM(0, 0x08);      pc += 4;
-    *c++ = A_STRB(0, 4, 0x18);      pc += 4;
-    *c++ = A_MOV_IMM(4, 0x33);      pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;
-    *c++ = A_MOV_IMM(6, 0x1000);    pc += 4;
-    uint32_t ar_idle = pc;
-    POLL_TICK();
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
-    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, ar_idle);      pc += 4;
-    *c++ = A_LDRB(6, 4, 4);         pc += 4;   /* track of the last seek */
-    *c++ = A_STRB(8, 4, 4);         pc += 4;
-    *c++ = A_STRB(8, 4, 12);        pc += 4;
-    *c++ = A_MOV_IMM(0, 0x10);      pc += 4;
-    *c++ = A_STRB(0, 4, 0);         pc += 4;
-    /* Longer for a longer seek; a drive with no disc never finishes one. */
-    *c++ = A_ADD_REG(6, 6, 8);      pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 12);     pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x17000); pc += 4;
-    uint32_t ar_seek = pc;
-    POLL_TICK();
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    ra_branch(&ra, "i_ar_seek_done", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, ar_seek);      pc += 4;
-    ra_branch(&ra, "i_ar_seek_fail", 0xEA000000u, rom, &c, &pc);
-    uint32_t ar_seek_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STRB(9, 4, 8);         pc += 4;
-    *c++ = A_MOV_IMM(6, 0x80);      pc += 4;   /* read sector */
-    *c++ = A_MOV_IMM(0, 0);         pc += 4;
-    oc_to(&ra, 0xEB000000u, "fq_start", rom, &c, &pc);
-    /* About 2 s, or 0.5 s if the drive was empty before: an empty drive never
-     * finishes this either, and the disc turns already after a seek. */
-    DRIVE_STATE(6);
-    *c++ = A_LDR(6, 6, OC_DRIVES);    pc += 4;
-    *c++ = A_CMP_IMM(6, 1);         pc += 4;
-    *c++ = COND_EQ(A_MOV_IMM(6, 0x2C000)); pc += 4;
-    *c++ = COND_NE(A_MOV_IMM(6, 0xB000)); pc += 4;
-    uint32_t ar_wait = pc;
-    POLL_TICK();
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
-    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, ar_wait);      pc += 4;
-    oc_to(&ra, 0xEB000000u, "fq_end", rom, &c, &pc);
-    *c++ = A_CMP_IMM(6, 0);         pc += 4;
-    ra_branch(&ra, "i_ar_to", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(8, 0);         pc += 4;
-    ra_branch(&ra, "i_ar_short", 0x1A000000u, rom, &c, &pc);   /* it stopped early */
-    *c++ = A_TST_IMM(0, 0x1D);      pc += 4;   /* not found, wrong, lost */
-    ra_branch(&ra, "i_ar_wrong", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 1);         pc += 4;
-    DRIVE_STATE(1);
-    *c++ = A_STR(0, 1, OC_DRIVES);    pc += 4;
-    *c++ = A_LDR(1, 13, 0);         pc += 4;
-    *c++ = A_LDR(14, 13, 8);        pc += 4;
-    *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
-    *c++ = A_MOV_REG(15, 14);       pc += 4;
-    uint32_t ar_retry_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    DRIVE_STATE(6);
-    *c++ = A_LDR(6, 6, OC_DRIVES);    pc += 4;
-    *c++ = A_CMP_IMM(6, 1);         pc += 4;
-    ra_branch(&ra, "i_ar_empty", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_SUBS_IMM(1, 1, 1);     pc += 4;
-    *c++ = A_BNE(pc, ar_again);     pc += 4;
-    uint32_t ar_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(6, 0);         pc += 4;
-    ra_branch(&ra, "i_ar_note", 0xEA000000u, rom, &c, &pc);
-    uint32_t ar_none_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(6, 0x3A0);     pc += 4;
-    *c++ = A_LDR(6, 6, 0);          pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 101);    pc += 4;
-    uint32_t ar_note_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    DRIVE_STATE(1);
-    /* While booting the clock does not run yet. */
-    *c++ = A_MOV_IMM(0, RMA_BASE);  pc += 4;
-    *c++ = A_ADD_IMM(0, 0, IQ_BASE - RMA_BASE); pc += 4;
-    *c++ = A_LDR(0, 0, IQ_ON);      pc += 4;
-    *c++ = A_CMP_IMM(0, 0);         pc += 4;
-    *c++ = COND_EQ(A_MOV_IMM(6, 0)); pc += 4;
-    *c++ = A_STR(6, 1, OC_DRIVES);    pc += 4;
-    *c++ = A_MOV_IMM(0, 0xD0);      pc += 4;   /* force interrupt */
-    *c++ = A_STRB(0, 4, 0);         pc += 4;
-    uint32_t ar_skip_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(0, 0);         pc += 4;
-    *c++ = A_LDR(1, 13, 0);         pc += 4;
-    *c++ = A_LDR(14, 13, 8);        pc += 4;
-    *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
-    *c++ = A_MOV_REG(15, 14);       pc += 4;
-    ra_patch_val(&ra, "i_ar_side", ar_side_pc);
-    ra_patch_val(&ra, "i_ar_seek_done", ar_seek_done_pc);
-    ra_patch_val(&ra, "i_ar_seek_fail", ar_none_pc);
-    ra_patch_val(&ra, "i_ar_try", ar_again);
-    ra_patch_val(&ra, "i_ar_skip", ar_skip_pc);
-    ra_patch_val(&ra, "i_ar_note", ar_note_pc);
-    ra_patch_val(&ra, "i_ar_to", ar_none_pc);
-    ra_patch_val(&ra, "i_ar_short", ar_retry_pc);
-    ra_patch_val(&ra, "i_ar_wrong", ar_retry_pc);
-    ra_patch_val(&ra, "i_ar_empty", ar_fail_pc);
-    (void)adfs_read_pc;
-
-    /* Write one ADFS sector: R5 = logical sector, R7 = source, as
-     * above. */
-    adfs_write_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(5, 0x80000000u); pc += 4;  /* drive 4 to 7 */
-    ra_branch(&ra, "i_aw_hard", 0x2A000000u, rom, &c, &pc);
-    ra_patch_sym(&ra, "i_aw_hard", "hd_write");
-    *c++ = A_STMDB(13, 0x4082u);    pc += 4;
-    *c++ = A_MOV_IMM(1, 5);         pc += 4;
-    uint32_t aw_again = pc;
-    *c++ = A_LDR(7, 13, 4);         pc += 4;
-    *c++ = A_MOV_LSL(8, 5, 3);      pc += 4;
-    *c++ = A_LSR_IMM(8, 8, 8);      pc += 4;   /* track */
-    *c++ = A_MOV_LSL(9, 5, 27);     pc += 4;
-    *c++ = A_LSR_IMM(9, 9, 27);     pc += 4;   /* rem */
-    *c++ = A_LSR_IMM(10, 9, 4);     pc += 4;   /* side */
-    *c++ = A_MOV_LSL(9, 9, 28);     pc += 4;
-    *c++ = A_LSR_IMM(9, 9, 28);     pc += 4;   /* sector */
-    *c++ = A_MOV_IMM(4, 0x32);      pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 5);      pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;   /* 0x03250000 */
-    *c++ = A_LSR_IMM(6, 5, 29);     pc += 4;   /* drive */
-    *c++ = A_MOV_IMM(0, 1);         pc += 4;
-    *c++ = A_MOV_LSL_REG(0, 0, 6);  pc += 4;
-    *c++ = A_EOR_IMM(0, 0, 0x0F);   pc += 4;
-    *c++ = A_CMP_IMM(10, 0);        pc += 4;
-    ra_branch(&ra, "i_aw_side", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_ADD_IMM(0, 0, 0x10);   pc += 4;
-    uint32_t aw_side_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STRB(0, 4, 0x40);      pc += 4;
-    *c++ = A_MOV_IMM(0, 0x08);      pc += 4;
-    *c++ = A_STRB(0, 4, 0x18);      pc += 4;
-    *c++ = A_MOV_IMM(4, 0x33);      pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 4);      pc += 4;
-    *c++ = A_ADD_IMM(4, 4, 1);      pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 16);     pc += 4;   /* 0x03310000 */
-    *c++ = A_MOV_IMM(6, 0x1000);    pc += 4;
-    uint32_t aw_idle = pc;
-    POLL_TICK();
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
-    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, aw_idle);      pc += 4;
-    *c++ = A_LDRB(6, 4, 4);         pc += 4;   /* track of the last seek */
-    *c++ = A_STRB(8, 4, 4);         pc += 4;   /* track register */
-    *c++ = A_STRB(8, 4, 12);        pc += 4;   /* seek target */
-    *c++ = A_MOV_IMM(0, 0x10);      pc += 4;
-    *c++ = A_STRB(0, 4, 0);         pc += 4;   /* seek */
-    /* Longer for a longer seek; a drive with no disc never finishes one. */
-    *c++ = A_ADD_REG(6, 6, 8);      pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 12);     pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x17000); pc += 4;
-    uint32_t aw_seek = pc;
-    POLL_TICK();
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    ra_branch(&ra, "i_aw_seek_done", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, aw_seek);      pc += 4;
-    ra_branch(&ra, "i_aw_seek_fail", 0xEA000000u, rom, &c, &pc);
-    uint32_t aw_seek_done_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_STRB(9, 4, 8);         pc += 4;   /* sector */
-    *c++ = A_MOV_IMM(6, 0xA0);      pc += 4;   /* write sector */
-    *c++ = A_MOV_IMM(0, 1);         pc += 4;
-    oc_to(&ra, 0xEB000000u, "fq_start", rom, &c, &pc);
-    *c++ = A_MOV_IMM(6, 0x2C000);   pc += 4;
-    uint32_t aw_wait = pc;
-    POLL_TICK();
-    *c++ = A_LDRB(0, 4, 0);         pc += 4;
-    *c++ = A_TST_IMM(0, 0x01);      pc += 4;
-    *c++ = A_BEQ(pc, pc + 12);      pc += 4;
-    *c++ = A_SUBS_IMM(6, 6, 1);     pc += 4;
-    *c++ = A_BNE(pc, aw_wait);      pc += 4;
-    oc_to(&ra, 0xEB000000u, "fq_end", rom, &c, &pc);
-    *c++ = A_CMP_IMM(6, 0);         pc += 4;
-    ra_branch(&ra, "i_aw_to", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(8, 0);         pc += 4;
-    ra_branch(&ra, "i_aw_fail", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_TST_IMM(0, 0x5C);      pc += 4;
-    ra_branch(&ra, "i_aw_wrong", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(0, 1);         pc += 4;
-    *c++ = A_LDR(1, 13, 0);         pc += 4;
-    *c++ = A_LDR(14, 13, 8);        pc += 4;
-    *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
-    *c++ = A_MOV_REG(15, 14);       pc += 4;
-    uint32_t aw_retry_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_TST_IMM(0, 0x40);      pc += 4;   /* write protected */
-    *c++ = A_BNE(pc, pc + 12);      pc += 4;
-    *c++ = A_SUBS_IMM(1, 1, 1);     pc += 4;
-    *c++ = A_BNE(pc, aw_again);     pc += 4;
-    uint32_t aw_fail_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(0, 0xD0);       pc += 4;   /* force interrupt */
-    *c++ = A_STRB(0, 4, 0);          pc += 4;
-    *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    *c++ = A_LDR(1, 13, 0);         pc += 4;
-    *c++ = A_LDR(14, 13, 8);        pc += 4;
-    *c++ = A_ADD_IMM(13, 13, 12);   pc += 4;
-    *c++ = A_MOV_REG(15, 14);       pc += 4;
-    ra_patch_val(&ra, "i_aw_side", aw_side_pc);
-    ra_patch_val(&ra, "i_aw_seek_done", aw_seek_done_pc);
-    ra_patch_val(&ra, "i_aw_seek_fail", aw_fail_pc);
-    ra_patch_val(&ra, "i_aw_fail", aw_retry_pc);
-    ra_patch_val(&ra, "i_aw_wrong", aw_retry_pc);
-    ra_patch_val(&ra, "i_aw_to", aw_fail_pc);
+    /* Read or write one ADFS sector: R5 = logical sector, with the drive in the
+     * top three bits, R7 = address, which moves on.  In c/, through kernel.h. */
+    adfs_read_pc = pc;
+    ra_branch(&ra, "i_ar_c", 0xEA000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "i_ar_c", "hd_read");
+    adfs_write_pc = pc;
+    ra_branch(&ra, "i_aw_c", 0xEA000000u, rom, &c, &pc);
+    ra_patch_sym(&ra, "i_aw_c", "hd_write");
 
     /* Read a 1280-byte old-ADFS directory: five contiguous 256-byte sectors
      * into R7.  R5 = first sector.  Returns R0 = 1 on success.
@@ -9806,8 +9553,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_label(&ra, "x_write", adfs_write_pc);
     ra_label(&ra, "x_checksum", adfs_cks_pc);
     ra_label(&ra, "adfs_delete", adfs_delete_pc);
-    rom[DISC_CALLS / 4] = adfs_read_pc;
-    rom[DISC_CALLS / 4 + 1] = adfs_write_pc;
     emit_os_calls(&ra, rom, &c, &pc);
     emit_irq(&ra, rom, &c, &pc);
     emit_commands(&ra, rom, &c, &pc);
@@ -10277,8 +10022,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[fsm + 7] = 0;
 
     md_c_image(rom, pc);
-    rom[DISC_CALLS / 4 + 2] = ra_sym_get(&ra, "gp_set");
-    rom[DISC_CALLS / 4 + 3] = ra_sym_get(&ra, "gp_span");
+    rom[C_CALLS / 4] = ra_sym_get(&ra, "iq_poll");
+    rom[C_CALLS / 4 + 1] = ra_sym_get(&ra, "iq_poll_b");
+    rom[C_CALLS / 4 + 2] = ra_sym_get(&ra, "gp_set");
+    rom[C_CALLS / 4 + 3] = ra_sym_get(&ra, "gp_span");
 
     /* Single resolution pass for every symbolic fixup in the image. */
     ra_resolve(&ra, rom);

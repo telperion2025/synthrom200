@@ -66,7 +66,7 @@ hourglass_names: .asciz "Hourglass", "On", "Off", "Smash", "Start", "Percentage"
 
 @ void draw_colour(void): spans get the graphics colour and action.
 @ void draw_span(int x0, int x1, int y): pixels, inside the graphics window.
-@ gp_set and gp_span of ../vdu.h are at DISC_CALLS + 8.
+@ gp_set and gp_span of ../vdu.h are at C_CALLS + 8.
         .global draw_colour, draw_span
 draw_colour:
         stmfd   sp!, {r4-r11, lr}

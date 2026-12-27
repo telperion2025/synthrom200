@@ -4,8 +4,8 @@
  * Included by oscalls.h after modules.h.  The address of each function is in
  * the C code's image, in the order of kernel_calls here.  They are entered in
  * SVC mode with their arguments in r0-r3 and use r0-r3 and r12.  C code
- * calls x_read, x_write, gp_set and gp_span through their addresses at
- * DISC_CALLS.
+ * calls iq_poll, iq_poll_b, gp_set and gp_span through their addresses at
+ * C_CALLS.
  */
 #ifndef ROM_KERNEL_H
 #define ROM_KERNEL_H
@@ -13,7 +13,7 @@
 #define K_BASE     (RMA_BASE + 0x6300u) /* workspace, as in c/link.ld */
 #define K_SIZE     0x0F00u
 #define K_TABLE    (CI_BASE + 0x40u)
-#define DISC_CALLS 0x759F4u     /* ROM offset, as in c/calls.S */
+#define C_CALLS    0x759F4u     /* ROM offset, as in c/calls.S */
 
 static const char *const kernel_calls[] = {
     "kc_start", "kc_mode", "kc_vsync", "kc_hide_cursor",
@@ -105,9 +105,10 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     I(A_ADD_IMM(3, 13, 4 * 13));
     CALL("kc_save");
     POP(0x9FFEu);
-    /* As x_read and x_write, for hard discs: sector r5 at r7 -> r0, r7. */
-    static const char *const hard[] = { "hd_read", "hd_write" };
-    for (unsigned i = 0; i < 2; i++) {
+    /* Sector r5 from or to r7 -> r0 = 1, or 0 if it failed, r7 = after it.
+     * x_write_on: the next one will be written soon, or at least a directory. */
+    static const char *const hard[] = { "hd_read", "hd_write", "x_write_on" };
+    for (unsigned i = 0; i < 3; i++) {
         L(hard[i]);
         PUSH(0x5FFEu);
         I(A_ADD_IMM(0, 7, 0x100));

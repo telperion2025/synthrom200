@@ -55,9 +55,6 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define DI_LIMIT   0x0Cu        /* most entries it can have */
 #define DI_REASON  0x10u        /* because no disc has that name */
 #define DI_NAME    0x18u        /* 12 bytes, ends with 0 */
-#define OC_DRIVES  0x40u        /* +: for each drive, 1: the last sector was
-                                 * read without an error, 0: not, others: the
-                                 * drive was empty, not before that time */
 #define DINFO(rd, off) do { I(A_MOV_IMM(rd, OC_DINFO)); \
                             I(A_LDR(rd, rd, off)); } while (0)
 #define OC_VARS    (RMA_BASE + 0x1000u)  /* system variables */
@@ -370,7 +367,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_SUBS_IMM(5, 5, 1));
     BLO("oc_flush_end");                        /* drives 4 to 7 have bit 31 */
     I(A_MOV_IMM(7, OC_BUF));
-    CALL("x_write");
+    CALL("x_write_on");
     I(A_CMP_IMM(0, 0));
     BNE("oc_flush_end");
     I(A_MOV_IMM(9, OC_TEXT));

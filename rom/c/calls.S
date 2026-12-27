@@ -18,14 +18,41 @@
         .word   k_config, k_configure, k_boot
         .word   k_ram_area, k_filing_system
 
-@ int disc_sector(u32 write, u32 sector, u8 *p): x_read or x_write of
-@ ../mksynthrom.c, which are at DISC_CALLS
+@ void fdc_start(u32 write, u32 command, u8 *p, u32 n): gives the floppy disc
+@ controller a command, and its bytes come or go by FIQ (fq_fiq of ../irq.h).
+@ u32 fdc_stop(void): no more of them -> how many were left.  With IRQs off.
         .text
-        .global disc_sector
-disc_sector:
+        .global fdc_start, fdc_stop, fdc_poll
+fdc_start:
+        stmfd   sp!, {r4, lr}
+        ldr     r4, =0x03310000
+        teqp    pc, #0x0C000001         @ FIQ mode
+        mov     r0, r0
+        mov     r8, r4
+        mov     r9, r2
+        mov     r10, r3
+        mov     r12, #0x03200000
+        mov     r13, r0
+        teqp    pc, #0x08000003         @ SVC mode
+        mov     r0, r0
+        strb    r1, [r4]
+        mov     r2, #0x03200000
+        mov     r1, #1
+        strb    r1, [r2, #0x38]         @ the controller has a byte, or needs one
+        ldmfd   sp!, {r4, pc}
+fdc_stop:
+        mov     r2, #0x03200000
+        mov     r1, #0
+        strb    r1, [r2, #0x38]
+        teqp    pc, #0x0C000001
+        mov     r0, r0
+        mov     r0, r10
+        teqp    pc, #0x08000003
+        mov     r0, r0
+        mov     pc, lr
+@ void fdc_poll(u32 which): iq_poll or iq_poll_b, which are at C_CALLS
+fdc_poll:
         stmfd   sp!, {r4-r11, lr}
-        mov     r5, r1
-        mov     r7, r2
         ldr     r3, =0x038759F4
         ldr     r3, [r3, r0, lsl #2]
         mov     lr, pc

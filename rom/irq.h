@@ -79,25 +79,6 @@
 #define IQ(rd)     do { I(A_MOV_IMM(rd, RMA_BASE)); \
                         I(A_ADD_IMM(rd, rd, IQ_BASE - RMA_BASE)); } while (0)
 
-/* In a wait that keeps IRQs off for long: counts a tick if there is one, fills
- * a buffer for the sound if it needs one, and reads the keyboard.  Uses r0
- * and r10. */
-#define POLL_TICK() do { \
-        *c++ = A_MOV_IMM(10, R2_IOC_BASE); pc += 4; \
-        *c++ = A_LDRB(0, 10, 0x10); pc += 4; \
-        *c++ = A_TST_IMM(0, 0x28); pc += 4; \
-        *c++ = A_BEQ(pc, pc + 16); pc += 4; \
-        *c++ = A_STMDB(13, 0x4000u); pc += 4; \
-        oc_to(&ra, 0xEB000000u, "iq_poll", rom, &c, &pc); \
-        *c++ = A_LDMIA(13, 0x4000u); pc += 4; \
-        *c++ = A_LDRB(0, 10, 0x24); pc += 4; \
-        *c++ = A_TST_IMM(0, 0x82); pc += 4; \
-        *c++ = A_BEQ(pc, pc + 16); pc += 4; \
-        *c++ = A_STMDB(13, 0x4000u); pc += 4; \
-        oc_to(&ra, 0xEB000000u, "iq_poll_b", rom, &c, &pc); \
-        *c++ = A_LDMIA(13, 0x4000u); pc += 4; \
-    } while (0)
-
 static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
     uint32_t *c = *cp, pc = *pcp;
@@ -328,9 +309,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(1, 3, KEY_DUE));
     TO(0xEA000000u, "x_key_feed");
 
-    /* The bytes of a floppy disc's sector come and go by FIQ: 256 of them,
-     * between the controller's data register and r9.  In FIQ mode, r8 =
-     * controller, r10 = bytes left, r12 = IOC, r13 = 1 to write. */
+    /* The bytes of a floppy disc's sector come and go by FIQ, between the
+     * controller's data register and r9.  In FIQ mode, r8 = controller, r10 =
+     * bytes left, r12 = IOC, r13 = 1 to write: fdc_start in c/calls.S. */
     L("fq_fiq");
     I(A_CMP_IMM(13, 0));
     I(COND_EQ(A_LDRB(11, 8, 12)));
@@ -340,35 +321,6 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUBS_IMM(10, 10, 1));
     I(COND_EQ(A_STRB(10, 12, 0x38)));           /* that was all */
     I(0xE25EF004u);                             /* SUBS pc, r14, #4 */
-    /* Starts one: r0 = 1 to write, r4 = controller, r6 = its command, r7 =
-     * address.  With IRQs off, in SVC mode.  Uses r0. */
-    L("fq_start");
-    TEQP(PSR_I | PSR_F | 1);
-    I(A_MOV_REG(8, 4));
-    I(A_MOV_REG(9, 7));
-    I(A_MOV_IMM(10, 256));
-    I(A_MOV_IMM(12, R2_IOC_BASE));
-    I(A_MOV_REG(13, 0));
-    TEQP(PSR_I | 3);
-    I(A_STRB(6, 4, 0));
-    I(A_MOV_IMM(0, R2_IOC_BASE));
-    I(A_MOV_IMM(6, 1));
-    I(A_STRB(6, 0, 0x38));
-    RET();
-    /* Ends it -> r8 = bytes left, r7 = address after the sector. */
-    L("fq_end");
-    I(A_ADD_IMM(7, 7, 256));
-    PUSH(0x0041u);
-    I(A_MOV_IMM(0, R2_IOC_BASE));
-    I(A_MOV_IMM(6, 0));
-    I(A_STRB(6, 0, 0x38));
-    TEQP(PSR_I | PSR_F | 1);
-    I(A_MOV_REG(0, 10));
-    TEQP(PSR_I | 3);
-    I(A_MOV_REG(8, 0));
-    POP(0x0041u);
-    RET();
-
     /* The IRQ vector. */
     L("iq_irq");
     I(A_SUB_IMM(14, 14, 4));

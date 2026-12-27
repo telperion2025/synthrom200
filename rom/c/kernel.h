@@ -43,7 +43,7 @@ typedef struct { u32 r4, r5, r6, r7, r8, r9, r10, lr, r11, number, r0, r1, r2, r
 void wimp_reset(void);                          /* wimp.c: no desktop */
 void path_reset(void);                          /* path.c */
 void disc_reset(void);                          /* disc.c */
-u32 k_hard(u32 write, u32 sector, u8 *p, u32 n);  /* hard.c: n sectors */
+u32 k_hard(u32 write, u32 sector, u8 *p, u32 n);  /* hard.c: any drive, n sectors */
 void hard_reset(void);
 void hourglass_reset(void);                     /* hourglass.c */
 int hourglass_tick(u32 *images);
@@ -69,5 +69,10 @@ void filer_discs(void);                         /* filer.c */
 const char *disc_called(u32 drive);             /* the name last read there */
 u32 disc_option(u32 drive);                     /* disc.c: *Opt 4 of its disc */
 void boot_done(void);                           /* config.c */
-int disc_sector(u32 write, u32 sector, u8 *p);  /* calls.S: 1, or 0 */
+u32 k_floppy(u32 write, u32 sector, u8 *p, u32 n);     /* floppy.c */
+int new_disc(u32 d, u32 total, u32 is_new, const char *name);   /* disc.c */
+void disc_changed(u32 d);
+int disc_in_use(u32 d);
+u32 disc_size(u32 d);
+u32 k_drive(const char *s);
 #endif

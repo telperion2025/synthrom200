@@ -624,7 +624,17 @@ static void disc_menu(int x)
     menu_item(&m, 0, 0, "Open $");
     menu_item(&m, 0, 0, "Free space");
     menu_item(&m, 0, 0, "Compact");
-    if (F->drive != RAM_DRIVE) menu_item(&m, 0, 0, "Dismount");
+    if (F->drive != RAM_DRIVE) {
+        menu_item(&m, 0, 0, "Dismount");
+        menu_item(&m, 0, 0, "Verify");
+    }
+    if (F->drive < 4) {
+        maker s;
+        menu_start(&s, F->access, 64, "Format");
+        menu_item(&s, 0, 0, "640K (L)");
+        menu_item(&s, 0, 0, "800K (D)");
+        menu_item(&m, 0, F->access, "Format");
+    }
     wimp(0x14, 0, F->menu, x, 96 + m.n * 44);
 }
 static void open_parent(const dir *d)
@@ -684,15 +694,23 @@ static void menu_choice(const u32 *b)
         if (b[0] == 0) open_disc(F->drive);
         if (b[0] == 1) task_command("Free", name);
         if (b[0] == 2) task_command("Compact", name);
-        if (b[0] == 3) {
+        if (b[0] == 3 || (b[0] == 5 && (int)b[1] >= 0)) {
             dir *next;
             for (d = F->dirs; d; d = next) {
                 next = d->next;
                 if (is_on(d, F->drive)) close_dir(d);
             }
             F->booted_end = 0;
+        }
+        if (b[0] == 3) {
             add(add(F->line, "Dismount"), name);
             complain(run_command(F->line));
+        }
+        if (b[0] == 4) task_command("Verify", name);
+        if (b[0] == 5 && (int)b[1] >= 0) {
+            name[0] = '0' + F->drive;           /* it asks before it starts */
+            add(name + 1, b[1] ? " D" : " L");
+            task_command("Format ", name);
         }
         return;
     }
@@ -867,12 +885,14 @@ void filer_task(void)
     static const char names[7][3] = { ":0", ":1", ":2", ":3", ":4", ":5", ":6" };
     int i;
     u32 q[11] = { 200, 0x4B534154, (u32)"Filer" }, *b;
+    u32 cmos[11] = { 161, 135 };
     F = get_room(sizeof *F);
     if (!F) return;
     mem_set(F, 0, sizeof *F);
     swi(0x400C0, q);
     filer_handle = q[1];
     F->drive_icons[RAM_DRIVE] = -1;
+    swi(OS_Byte, cmos);                         /* *Configure Floppies */
     for (i = 0; i < RAM_DRIVE; i++) {
         u32 icon[9] = { ~1u, 0, 0, 80, 100, I_SPRITE | I_TEXT | I_HCENTRE | I_INDIRECT
             | 3 << 12 | 7 << 24 | 1u << 28, (u32)names[i], (u32)"Sfloppydisc", 3 };
@@ -882,7 +902,7 @@ void filer_task(void)
             icon[7] = (u32)"Sharddisc";
             if (!hard_present(i)) swi(OS_File, look);   /* not ready then? */
         }
-        if (!i || (i >= 4 && hard_present(i))) F->drive_icons[i] = wimp(2, 0, icon, 0, 0);
+        if (!i || (i < 4 ? i < (int)(cmos[2] & 7) : hard_present(i))) F->drive_icons[i] = wimp(2, 0, icon, 0, 0);
     }
     show_ram_disc();
     b = F->block;

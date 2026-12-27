@@ -51,15 +51,6 @@ void disc_reset(void)
     mem_set(discs, 0, sizeof discs);
 }
 
-/* n sectors to or from p -> 1, or 0 if there was an error. */
-static int transfer(u32 write, u32 sector, u8 *p, u32 n)
-{
-    if (sector >= ON(4, 0)) return k_hard(write, sector, p, n);
-    for (; n; n--, sector++, p += 256)
-        if (!disc_sector(write, sector, p)) return 0;
-    return 1;
-}
-
 /* ---- directories ---- */
 
 static int named(const u8 *p)                   /* at the sequence number */
@@ -78,9 +69,9 @@ static u32 on_disc(u32 s) { return NUMBER(s) == 2 && INFO->is_new ? s + 2 : s; }
 
 static int fetch(u32 real)
 {
-    if (!transfer(0, real, DIR, 5)) return 0;
+    if (!k_hard(0, real, DIR, 5)) return 0;
     if (whole(OLD_SIZE)) return 1;
-    if (!named(DIR) || !transfer(0, real + 5, DIR + OLD_SIZE, 3)) return 0;
+    if (!named(DIR) || !k_hard(0, real + 5, DIR + OLD_SIZE, 3)) return 0;
     INFO->is_new = whole(NEW_SIZE);
     return INFO->is_new;
 }
@@ -149,7 +140,7 @@ static int write_dir(u32 s)
     s = DRIVE(s) | root_of(NUMBER(s));
     if (INFO->is_new) attributes(0);
     DIR[size - 1] = INFO->is_new ? check_byte() : 0;
-    ok = transfer(1, on_disc(s), DIR, size / 256);
+    ok = k_hard(1, on_disc(s), DIR, size / 256);
     if (INFO->is_new) attributes(1);
     INFO->sector = s;
     INFO->valid = ok;
@@ -212,7 +203,7 @@ static u32 map_check(const u8 *p)
     }
     return sum & 0xFF;
 }
-static int read_map(u32 drive) { return transfer(0, drive, MAP, 2); }
+static int read_map(u32 drive) { return k_hard(0, drive, MAP, 2); }
 static int map_good(void)
 {
     return map_check(MAP) == MAP[0xFF] && map_check(MAP + 0x100) == MAP[0x1FF]
@@ -222,7 +213,7 @@ static int write_map(u32 drive)
 {
     MAP[0xFF] = map_check(MAP);
     MAP[0x1FF] = map_check(MAP + 0x100);
-    return transfer(1, drive, MAP, 2);
+    return k_hard(1, drive, MAP, 2);
 }
 /* Entries from i on move by n entries, 1 or -1. */
 static void move_free(u32 i, int n)
@@ -238,12 +229,23 @@ static void move_free(u32 i, int n)
 #define START(i)  (MAP + (i))
 #define LENGTH(i) (MAP + 0x100 + (i))
 
+/* On an 800K floppy disc everything starts at a block of 1024 bytes: the end of
+ * n sectors is the end of a block. */
+static u32 whole_blocks(u32 drive, u32 n)
+{
+    return drive >> 29 < 4 && get3(MAP + 0xFC) == 3200 ? (n + 3) & ~3u : n;
+}
 /* n sectors on the disc in that drive, the first that fit, or those at sector
  * at -> the first of them, or 0. */
 static u32 allocate(u32 drive, u32 n, u32 at)
 {
     u32 i, s, len;
     if (!n || !read_map(drive) || !map_good()) return 0;
+    n = whole_blocks(drive, at + n);
+    s = whole_blocks(drive, at);
+    if (n == s) return drive | at;              /* the block has room */
+    n -= s;
+    at = s;
     for (i = 0; i < MAP[0x1FE]; i += 3) {
         s = get3(START(i)), len = get3(LENGTH(i));
         if (len < n || (at && s != at)) continue;
@@ -260,6 +262,10 @@ static int release(u32 sector, u32 n)
     int before, after;
     if (!n) return 1;
     if (!read_map(drive) || !map_good()) return 0;
+    n = whole_blocks(drive, s + n);
+    s = whole_blocks(drive, s);
+    if (n == s) return 1;
+    n -= s;
     for (i = 0; i < MAP[0x1FE] && get3(START(i)) < s; i += 3) ;
     before = i && get3(START(i - 3)) + get3(LENGTH(i - 3)) == s;
     after = i < MAP[0x1FE] && s + n == get3(START(i));
@@ -280,11 +286,58 @@ static int release(u32 sector, u32 n)
     return write_map(drive);
 }
 
+/* A map and an empty root directory on a disc that has none -> 1, or 0. */
+int new_disc(u32 d, u32 total, u32 is_new, const char *name)
+{
+    u32 drive = ON(d, 0), i, used = is_new ? 12 : 7, size = is_new ? NEW_SIZE : OLD_SIZE;
+    u8 *tail;
+    INFO->valid = 0;
+    mem_set(MAP, 0, 512);
+    for (i = 0; name[i] && i < 10; i++) MAP[(i & 1 ? 0x1F6 : 0xF7) + i / 2] = name[i];
+    put3(START(0), used);                       /* after the map and $ */
+    put3(LENGTH(0), total - used);
+    MAP[0x1FE] = 3;
+    put3(MAP + 0xFC, total);
+    MAP[0x1FB] = TICKS;                         /* tells it from others */
+    MAP[0x1FC] = TICKS >> 8;
+    if (!write_map(drive)) return 0;
+    mem_set(DIR, 0, size);
+    mem_copy(DIR + 1, is_new ? "Nick" : "Hugo", 4);
+    mem_copy(DIR + size - 5, DIR + 1, 4);
+    INFO->is_new = is_new;
+    INFO->limit = is_new ? 77 : 47;
+    tail = DIR + FIRST + INFO->limit * ENTRY;
+    put3(tail + (is_new ? 3 : 11), is_new ? 4 : 2);     /* its parent, */
+    set_name(tail + (is_new ? 6 : 14), "$");    /* title */
+    set_name(tail + (is_new ? 25 : 1), "$");    /* and name */
+    i = write_dir(drive | 2);
+    INFO->valid = 0;
+    return i;
+}
+/* The disc in a floppy drive is another one from now on. */
+void disc_changed(u32 d)
+{
+    INFO->valid = 0;
+    discs[d].checked = 0;
+    if (CSD >> 29 == d) CSD = ON(d, 2);
+    if (LIBRARY && LIBRARY >> 29 == d) LIBRARY = ON(d, 2);
+}
+/* Is a file on it open?  The slots are OC_SLOTS and OC_STARTS of ../oscalls.h. */
+int disc_in_use(u32 d)
+{
+    u32 i;
+    for (i = 0; i < 16; i++)
+        if (WORD(0x5100 + 16 * i) && WORD(0x5104 + 16 * i) == 0x3700
+            && WORD(0x5200 + 8 * i) >> 29 == d) return 1;
+    return 0;
+}
+/* Sectors, or 0 if there is no disc */
+u32 disc_size(u32 d) { return read_map(ON(d, 0)) && map_good() ? get3(MAP + 0xFC) : 0; }
+
 /* The RAM disc has that many sectors now; make: it is a new disc.  A map that
  * is damaged makes it one, too. */
 void disc_in_memory(u32 sectors, int make)
 {
-    static const char name[] = "RamDisc0";
     const u32 drive = ON(7, 0);
     u32 old, last, i;
     INFO->valid = 0;
@@ -293,26 +346,7 @@ void disc_in_memory(u32 sectors, int make)
         old = get3(MAP + 0xFC);
         make = !map_good() || old < 12;
     }
-    if (make) {
-        mem_set(MAP, 0, 512);
-        for (i = 0; i < 8; i++) MAP[(i & 1 ? 0x1F6 : 0xF7) + i / 2] = name[i];
-        put3(START(0), 12);                     /* after the map and $ */
-        put3(LENGTH(0), sectors - 12);
-        MAP[0x1FE] = 3;
-        put3(MAP + 0xFC, sectors);
-        write_map(drive);
-        mem_set(DIR, 0, NEW_SIZE);
-        mem_copy(DIR + 1, "Nick", 4);
-        mem_copy(DIR + NEW_SIZE - 5, DIR + 1, 4);
-        INFO->is_new = 1;
-        INFO->limit = 77;
-        put3(DIR + FIRST + 77 * ENTRY + 3, 4);  /* its parent, */
-        DIR[FIRST + 77 * ENTRY + 6] = '$';      /* title */
-        DIR[FIRST + 77 * ENTRY + 25] = '$';     /* and name */
-        write_dir(drive | 2);
-        INFO->valid = 0;
-        return;
-    }
+    if (make) { new_disc(7, sectors, 1, "RamDisc0"); return; }
     if (sectors == old) return;
     put3(MAP + 0xFC, sectors);
     last = MAP[0x1FE] - 3;
@@ -559,11 +593,11 @@ u32 k_save(const char *name, u32 load, u32 exec, const u32 *range)
     if (n) {
         at = allocate(DRIVE(dir), n, 0);
         if (!at) return 0;
-        ok = transfer(1, at, (u8 *)from, len >> 8);
+        ok = k_hard(1, at, (u8 *)from, len >> 8);
         if (ok && len & 0xFF) {
             mem_set(SCRATCH, 0, 256);
             mem_copy(SCRATCH, from + (len & ~0xFFu), len & 0xFF);
-            ok = transfer(1, at + n - 1, SCRATCH, 1);
+            ok = k_hard(1, at + n - 1, SCRATCH, 1);
         }
     }
     if (ok && add(dir, name, load, exec, len, at, 0)) return 1;
@@ -575,7 +609,7 @@ u32 k_delete(const char *name)
     u32 r[3];
     if (!k_resolve(name, r) || !r[2]) return 0;
     if (((u8 *)r[2])[DIRECTORY] & 0x80) {       /* only if it is empty */
-        if (!transfer(0, r[0], SCRATCH, 1) || SCRATCH[FIRST]) return 0;
+        if (!k_hard(0, r[0], SCRATCH, 1) || SCRATCH[FIRST]) return 0;
     }
     return drop((u8 *)r[2]) && release(r[0], sectors(r[1]));
 }
@@ -670,11 +704,15 @@ u32 k_rename(const char *old, const char *new)
 
 /* ---- *Compact ---- */
 
+void *get_room(u32 n);                          /* wimp.c */
+void  give_back(void *p);
+
 /* Moves the files of a directory, and of those in it, to free space nearer to
- * the start of the disc.  Returns how many were moved, or -1. */
-static int compact(u32 dir, u32 depth)
+ * the start of the disc.  room is
+ * for 4 sectors, or 0.  Returns how many were moved, or -1. */
+static int compact(u32 dir, u32 depth, u8 *room)
 {
-    u32 i, k, n, s, to, moved = 0;
+    u32 i, k, n, s, to, step, moved = 0;
     int below;
     for (i = 0; ; i++) {
         u8 *e = DIR + FIRST + i * ENTRY;
@@ -683,7 +721,7 @@ static int compact(u32 dir, u32 depth)
         s = start(e);
         if (e[DIRECTORY] & 0x80) {
             if (depth == 20) continue;
-            below = compact(s, depth + 1);
+            below = compact(s, depth + 1, room);
             if (below < 0) return -1;
             moved += below;
             continue;
@@ -694,11 +732,14 @@ static int compact(u32 dir, u32 depth)
         if (k >= MAP[0x1FE] || get3(START(k)) >= NUMBER(s)) continue;
         to = allocate(DRIVE(s), n, 0);
         if (!to) return -1;
-        for (k = 0; k < n; k++)
-            if (!transfer(0, s + k, SCRATCH, 1) || !transfer(1, to + k, SCRATCH, 1)) {
+        for (k = 0; k < n; k += step) {
+            step = room && n - k >= 4 ? 4 : 1;
+            if (!k_hard(0, s + k, room ? room : SCRATCH, step)
+                || !k_hard(1, to + k, room ? room : SCRATCH, step)) {
                 release(to, n);
                 return -1;
             }
+        }
         put3(e + 22, to);
         if (!write_dir(dir) || !release(s, n)) return -1;
         moved++;
@@ -707,6 +748,8 @@ static int compact(u32 dir, u32 depth)
 u32 k_compact(u32 drive)
 {
     int n;
-    do n = compact(drive | 2, 0); while (n > 0);
+    u8 *room = get_room(1024);                  /* or a sector at a time */
+    do n = compact(drive | 2, 0, room); while (n > 0);
+    if (room) give_back(room);
     return n == 0;
 }
