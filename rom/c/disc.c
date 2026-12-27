@@ -1,7 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0
- * disc.c - files and directories on ADFS discs with the old free space map,
- * in drives 0 to 3 (floppy discs), 4 to 6 (hard discs) and 7 (the RAM disc).  Written from the
- * public descriptions of the disc format only.
+ * disc.c - files and directories on ADFS discs in drives 0 to 3 (floppy
+ * discs), 4 to 6 (hard discs) and 7 (the RAM disc).  Written from the public
+ * descriptions of the disc format only.  The old free space map is here, and
+ * newmap.c has that of E format; what a file has there gets numbers with
+ * NEW_OBJECT as its sectors.
  *
  * A sector number, everywhere in the kernel, is that of 256 bytes on a disc,
  * with the drive in the top three bits.  Sector 2 stands for the root
@@ -14,6 +16,7 @@
  * Called through ../kernel.h, by ../oscalls.h and ../commands.h.
  */
 #include "kernel.h"
+#include "newmap.h"
 
 #define DRIVE(s)   ((s) & 0xE0000000u)
 #define NUMBER(s)  ((s) & 0x1FFFFFFFu)
@@ -33,6 +36,7 @@ enum { NO_DISC = 1 };                           /* reasons */
 typedef struct {
     u32 valid, sector, parent, limit, reason, is_new;
     char name[12];
+    u32 mapped;                                 /* the disc is in E format */
 } dir_info;
 
 typedef struct { u32 checked; char name[12]; } known;
@@ -49,6 +53,7 @@ void disc_reset(void)
 {
     mem_set(INFO, 0, 0x60);
     mem_set(discs, 0, sizeof discs);
+    new_map_reset();
 }
 
 /* ---- directories ---- */
@@ -64,8 +69,25 @@ static int whole(u32 size)
 }
 static u32 root_of(u32 s) { return s < 5 && s != 3 ? 2 : s; }
 
-/* Where a directory of the same kind as that at DIR really is. */
-static u32 on_disc(u32 s) { return NUMBER(s) == 2 && INFO->is_new ? s + 2 : s; }
+/* Where a directory on the same disc as that at DIR really is, */
+static u32 on_disc(u32 s)
+{
+    if (NUMBER(s) != 2 || !INFO->is_new) return s;
+    return INFO->mapped ? new_number(s, new_root()) : s + 2;
+}
+/* and how directories say it */
+static u32 address(u32 s)
+{
+    s = on_disc(s);
+    return s & NEW_OBJECT ? new_address(s) : NUMBER(s);
+}
+/* From such an address -> its sector */
+static u32 located(u32 v)
+{
+    u32 drive = DRIVE(INFO->sector);
+    if (!INFO->mapped) return drive | root_of(v);
+    return v == new_root() ? drive | 2 : new_number(drive, v);
+}
 
 static int fetch(u32 real)
 {
@@ -96,15 +118,26 @@ static void attributes(int to_names)
 static int read_dir(u32 s)
 {
     const u8 *tail;
-    u32 drive = DRIVE(s), i, root;
+    u32 drive = DRIVE(s), i, root, mapped;
     s = drive | root_of(NUMBER(s));
     if (INFO->valid && INFO->sector == s) return 1;
     INFO->valid = INFO->reason = INFO->is_new = 0;
     root = NUMBER(s) == 2;
-    if (!fetch(s) && !(root && fetch(drive | 4))) return 0;
+    /* Only 800K discs can be in E format; the first look tells the size. */
+    mapped = drive >> 29 < 4 && floppy_sectors(drive >> 29) == 3200 && new_map(drive >> 29);
+    if (!root || !mapped) {
+        if (!fetch(s)) {
+            if (!root) return 0;
+            mapped = new_map(drive >> 29);
+            if (!mapped && !fetch(drive | 4)) return 0;
+        }
+    }
+    if (root && mapped && !fetch(new_number(drive, new_root()))) return 0;
+    INFO->mapped = mapped;
+    INFO->sector = s;
     INFO->limit = INFO->is_new ? 77 : 47;
     tail = DIR + FIRST + INFO->limit * ENTRY;
-    INFO->parent = drive | root_of(get3(tail + (INFO->is_new ? 3 : 11)));
+    INFO->parent = located(get3(tail + (INFO->is_new ? 3 : 11)));
     tail += INFO->is_new ? 25 : 1;
     for (i = 0; i < NAME && (tail[i] & 0x7F) > ' '; i++) INFO->name[i] = tail[i] & 0x7F;
     INFO->name[i] = 0;
@@ -190,7 +223,11 @@ static int drop(u8 *e)
     mem_set(end - ENTRY, 0, ENTRY);
     return write_dir(INFO->sector);
 }
-static u32 start(const u8 *e) { return DRIVE(INFO->sector) | get3(e + 22); }
+static u32 start(const u8 *e)
+{
+    u32 v = get3(e + 22);
+    return INFO->mapped ? new_number(INFO->sector, v) : DRIVE(INFO->sector) | v;
+}
 
 /* ---- the free space map ---- */
 
@@ -203,7 +240,16 @@ static u32 map_check(const u8 *p)
     }
     return sum & 0xFF;
 }
-static int read_map(u32 drive) { return k_hard(0, drive, MAP, 2); }
+static int read_map(u32 drive)
+{
+    if (!k_hard(0, drive, MAP, 2)) return 0;
+    if (drive >> 29 < 4 && floppy_sectors(drive >> 29) == 3200 && new_map(drive >> 29)) {
+        new_map_as_old(MAP);
+        MAP[0xFF] = map_check(MAP);
+        MAP[0x1FF] = map_check(MAP + 0x100);
+    }
+    return 1;
+}
 static int map_good(void)
 {
     return map_check(MAP) == MAP[0xFF] && map_check(MAP + 0x100) == MAP[0x1FF]
@@ -240,6 +286,8 @@ static u32 whole_blocks(u32 drive, u32 n)
 static u32 allocate(u32 drive, u32 n, u32 at)
 {
     u32 i, s, len;
+    if (n && new_map(drive >> 29))
+        return at ? new_extend(drive | at, n) : new_allocate(drive >> 29, n);
     if (!n || !read_map(drive) || !map_good()) return 0;
     n = whole_blocks(drive, at + n);
     s = whole_blocks(drive, at);
@@ -256,11 +304,26 @@ static u32 allocate(u32 drive, u32 n, u32 at)
     }
     return 0;
 }
+/* Files of the directory at DIR, or it itself, can share an object. */
+static int in_use(u32 sector)
+{
+    const u32 id = new_address(sector) >> 8;
+    u32 i;
+    const u8 *e = DIR + FIRST;
+    if (!INFO->valid || new_address(on_disc(INFO->sector)) >> 8 == id) return 1;
+    for (i = 0; i < INFO->limit && e[0] & 0x7F; i++, e += ENTRY)
+        if (get3(e + 22) >> 8 == id) return 1;
+    return 0;
+}
 static int release(u32 sector, u32 n)
 {
     u32 drive = DRIVE(sector), s = NUMBER(sector), i;
     int before, after;
     if (!n) return 1;
+    if (sector & NEW_OBJECT) {
+        if (!new_map(drive >> 29)) return 0;
+        return (sector & NEW_SHARED && in_use(sector)) || new_release(sector);
+    }
     if (!read_map(drive) || !map_good()) return 0;
     n = whole_blocks(drive, s + n);
     s = whole_blocks(drive, s);
@@ -286,12 +349,20 @@ static int release(u32 sector, u32 n)
     return write_map(drive);
 }
 
-/* A map and an empty root directory on a disc that has none -> 1, or 0. */
+/* A map and an empty root directory on a disc that has none -> 1, or 0.
+ * is_new: 0 = an old directory, 1 = a new one, 2 = that and a new map. */
 int new_disc(u32 d, u32 total, u32 is_new, const char *name)
 {
     u32 drive = ON(d, 0), i, used = is_new ? 12 : 7, size = is_new ? NEW_SIZE : OLD_SIZE;
     u8 *tail;
     INFO->valid = 0;
+    new_map_forget(d);
+    INFO->mapped = is_new == 2;
+    if (is_new == 2) {
+        if (!new_map_create(d, name)) return 0;
+        is_new = 1;
+        goto root;
+    }
     mem_set(MAP, 0, 512);
     for (i = 0; name[i] && i < 10; i++) MAP[(i & 1 ? 0x1F6 : 0xF7) + i / 2] = name[i];
     put3(START(0), used);                       /* after the map and $ */
@@ -301,13 +372,14 @@ int new_disc(u32 d, u32 total, u32 is_new, const char *name)
     MAP[0x1FB] = TICKS;                         /* tells it from others */
     MAP[0x1FC] = TICKS >> 8;
     if (!write_map(drive)) return 0;
+root:
     mem_set(DIR, 0, size);
     mem_copy(DIR + 1, is_new ? "Nick" : "Hugo", 4);
     mem_copy(DIR + size - 5, DIR + 1, 4);
     INFO->is_new = is_new;
     INFO->limit = is_new ? 77 : 47;
     tail = DIR + FIRST + INFO->limit * ENTRY;
-    put3(tail + (is_new ? 3 : 11), is_new ? 4 : 2);     /* its parent, */
+    put3(tail + (is_new ? 3 : 11), address(drive | 2)); /* its parent, */
     set_name(tail + (is_new ? 6 : 14), "$");    /* title */
     set_name(tail + (is_new ? 25 : 1), "$");    /* and name */
     i = write_dir(drive | 2);
@@ -318,6 +390,7 @@ int new_disc(u32 d, u32 total, u32 is_new, const char *name)
 void disc_changed(u32 d)
 {
     INFO->valid = 0;
+    new_map_forget(d);
     discs[d].checked = 0;
     if (CSD >> 29 == d) CSD = ON(d, 2);
     if (LIBRARY && LIBRARY >> 29 == d) LIBRARY = ON(d, 2);
@@ -484,6 +557,16 @@ u32 disc_option(u32 drive)
 {
     return identify(drive) && read_map(ON(drive, 0)) ? MAP[0x1FD] & 3 : 0;
 }
+/* Sets that. */
+u32 k_set_option(u32 sector, u32 option)
+{
+    if (!read_map(DRIVE(sector)) || !map_good()) return 0;
+    if (new_map(sector >> 29)) return new_option(option);
+    MAP[0x1FD] = option;
+    return write_map(DRIVE(sector));
+}
+/* The map of the disc that sector is on -> MAP */
+u32 k_disc_map(u32 sector) { return read_map(DRIVE(sector)); }
 /* The name of the disc that sector is on. */
 u32 k_disc_name(u32 sector, char *to)
 {
@@ -566,6 +649,7 @@ u32 k_resolve(const char *s, u32 *r)
 }
 u32 k_read_dir(u32 sector) { return read_dir(sector); }
 u32 k_write_dir(u32 sector) { return write_dir(sector); }
+u32 k_address(u32 sector) { return sector ? address(sector) : 0; }  /* as in the directory at DIR */
 u32 k_allocate(u32 n, u32 dir) { return allocate(DRIVE(dir), n, 0); }
 u32 k_extend(u32 n, u32 at) { return allocate(DRIVE(at), n, NUMBER(at)); }
 u32 k_release(u32 sector, u32 n) { return release(sector, n); }
@@ -581,8 +665,9 @@ static int add(u32 dir, const char *name, u32 load, u32 exec, u32 len, u32 secto
     put4(e + 10, load);
     put4(e + 14, exec);
     put4(e + 18, len);
-    put3(e + 22, sector);
-    return read_dir(dir) && insert(e);
+    if (!read_dir(dir)) return 0;
+    put3(e + 22, address(sector));
+    return insert(e);
 }
 /* Saves range[0] to range[1] as name in the current directory. */
 u32 k_save(const char *name, u32 load, u32 exec, const u32 *range)
@@ -629,7 +714,7 @@ u32 k_mkdir(const char *name)
     set_name(tail + (INFO->is_new ? 25 : 1), name);
     title = tail + (INFO->is_new ? 6 : 14);
     set_name(title, name);
-    put3(tail + (INFO->is_new ? 3 : 11), on_disc(dir));
+    put3(tail + (INFO->is_new ? 3 : 11), address(dir));
     if (write_dir(at)) {
         INFO->valid = 0;
         if (add(dir, name, 0, 0, size, at, 1)) return 1;
@@ -646,7 +731,7 @@ static int set_place(u32 s, const char *name, u32 parent)
     INFO->valid = 0;                            /* until it is read again */
     tail = DIR + FIRST + INFO->limit * ENTRY;
     set_name(tail + (INFO->is_new ? 25 : 1), name);
-    put3(tail + (INFO->is_new ? 3 : 11), on_disc(parent));
+    put3(tail + (INFO->is_new ? 3 : 11), address(parent));
     return write_dir(s) && !(INFO->valid = 0);
 }
 /* Is directory s the directory top or in it? */
@@ -748,7 +833,9 @@ static int compact(u32 dir, u32 depth, u8 *room)
 u32 k_compact(u32 drive)
 {
     int n;
-    u8 *room = get_room(1024);                  /* or a sector at a time */
+    u8 *room;
+    if (new_map(drive >> 29)) return 1;         /* files need not be in one piece */
+    room = get_room(1024);                      /* or a sector at a time */
     do n = compact(drive | 2, 0, room); while (n > 0);
     if (room) give_back(room);
     return n == 0;

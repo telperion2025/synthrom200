@@ -26,9 +26,10 @@ a_commands:
         .word   0
 h_format:
         .ascii  "*Format makes a floppy disc ready for use.  All that was on it is lost.\r"
-        .ascii  "L: 640K, 47 files in a directory; D: 800K, 77 files (D if not given).\r"
+        .ascii  "L: 640K, 47 files in a directory; D: 800K, 77 files; E: the same, and files\r"
+        .ascii  "need not be in one piece.  Without a letter it is E.\r"
         .ascii  "Y at the end: do not ask first.\r"
-s_format: .asciz "Syntax: *Format <drive> [L|D [<name>]] [Y]"
+s_format: .asciz "Syntax: *Format <drive> [L|D|E [<name>]] [Y]"
 h_verify:
         .ascii  "*Verify reads all of a disc, and tells where it is damaged.\r"
 s_verify: .asciz "Syntax: *Verify [<disc>]"

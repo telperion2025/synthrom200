@@ -89,8 +89,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   (`rom/c/path.c`). ADFS files can be opened for
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
   3 extend a file, moving it when the space after it is used. Up to
-  16 files can be open. `OS_FSControl` 25 renames. Only old-map discs (ADFS L, D and hard
-  discs) are understood, not E format.
+  16 files can be open. `OS_FSControl` 25 renames. Discs in ADFS L, D and E format and
+  old-map hard discs are understood.
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
@@ -147,14 +147,21 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   changed. Files and directories can be renamed into another directory. Boot
   only reads the disc in drive 0; it does not write to it.
 - **Floppy discs** (`rom/c/floppy.c`): 640K (L, 16 sectors of 256 bytes on a
-  track) and 800K (D, 5 sectors of 1024). The driver finds out by reading
-  which of them a disc is. `*Format <drive> [L|D [<name>]] [Y]` writes all
+  track) and 800K (D and E, 5 sectors of 1024). The driver finds out by reading
+  which of them a disc is. `*Format <drive> [L|D|E [<name>]] [Y]` writes all
   tracks of a disc anew, reads each again and gives it an empty root directory;
-  without a format it is D, without a name the time is its name, and without
+  without a format it is E, without a name the time is its name, and without
   `Y` it asks first. `*Verify` reads all of a disc, floppy or hard, and
-  lists the places that are damaged. Files on an 800K disc take whole blocks of
-  1024 bytes. E format, the other one of RISC OS 2, is missing: it needs the
-  new kind of map. None of this has been tried on a real machine.
+  lists the places that are damaged. None of this has been tried on a real
+  machine.
+- **E format** (`rom/c/newmap.c`), with the new kind of map, written from the
+  RISC OS 3 Programmer's Reference Manual: files can be in several pieces, and
+  small ones can share a block. The second copy of the map is used if the first
+  is damaged. Not done: formatting a disc that has damaged places, sharing by
+  the files that this ROM makes (each takes 2K at least), `*Compact` (it does
+  nothing there), and hard discs with such a map. Images that RISC OS itself
+  made have not been tried yet, only those of `mkadfs.py`, which was written
+  from the same book.
 - **RAM disc** (`rom/c/ramdisc.c`): `RAM::RamDisc0.$`, or `RAM:` for its current
   directory. `*Configure RamFsSize <size>K` gives its size from the next hard
   reset on; without K the number is that of memory pages. At first there is

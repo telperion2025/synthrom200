@@ -17,6 +17,7 @@
  * How a disc is divided is in the disc record in its boot block, at &C00.
  */
 #include "kernel.h"
+#include "newmap.h"
 
 #define HDC(off)   WORD(0x032D0000 + (off))
 #define COMMAND    HDC(0x00)
@@ -234,7 +235,7 @@ u32 k_hard(u32 write, u32 sector, u8 *p, u32 n)
 {
     u32 d = (sector >> 29) - 4, s = sector & 0x1FFFFFFF, per, cylinder, first, count;
     unit *u = &H.unit[d];
-    if (sector >> 29 < 4) return k_floppy(write, sector, p, n);
+    if (sector >> 29 < 4) return (sector & NEW_OBJECT ? k_mapped : k_floppy)(write, sector, p, n);
     write = !!write;
     if (d == 3) return ram_disc_sectors(write, s, p, n);
     if (!hard_ready(d + 4)) return 0;           /* it may have started late */

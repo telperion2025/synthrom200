@@ -26,7 +26,8 @@ static const char *const kernel_calls[] = {
     "kc_delete", "kc_mkdir", "kc_rename", "kc_compact",
     "kc_hard", "kc_sound", "kc_sound_word", "kc_bell",
     "kc_config", "kc_configure", "kc_boot",
-    "kc_ram_area", "kc_filing_system" };
+    "kc_ram_area", "kc_filing_system",
+    "kc_disc_map", "kc_address", "kc_set_option" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -129,6 +130,9 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
         { "x_delete", "kc_delete", 1, 1 },      /* r1 = name */
         { "x_mkdir", "kc_mkdir", 1, 1 },
         { "x_rename", "kc_rename", 1, 2 },      /* r1 = old, r2 = new name */
+        { "x_disc_map", "kc_disc_map", 5, 1 },  /* r5 = sector */
+        { "x_address", "kc_address", 0, 1 },    /* r0 = sector -> as in OC_DIR */
+        { "x_set_option", "kc_set_option", 5, 6 },  /* r5 = sector, r6 = *Opt 4 */
         { "x_compact", "kc_compact", 5, 1 },    /* r5 = drive */
         { "x_copy_name", "kc_name", 1, 0 },     /* r1 = name, r0 = to */
         { "x_drive", "kc_drive", 1, 1 },        /* r1 = name of a drive */

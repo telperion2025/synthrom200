@@ -736,7 +736,9 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("cm_readdir");
     POP(0x0020u);
     I(A_ADD_IMM(8, 7, 5));
-    I(A_BIC_IMM(9, 9, 0xE0000000u));
+    I(A_MOV_REG(0, 9));
+    CALL("x_address");
+    I(A_MOV_REG(9, 0));
     DINFO(6, DI_LIMIT);
     L("cm_dirpath_entry");
     I(A_LDRB(1, 8, 22));
@@ -798,20 +800,11 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     POP(0x8000u);
     /* Free space map of the disc that sector r5 is on -> 0x3D00 and 0x3E00. */
     L("cm_readmap");
-    PUSH(0x4FF0u);
-    I(A_LSR_IMM(5, 5, 29));
-    I(A_MOV_LSL(5, 5, 29));
-    I(A_MOV_IMM(7, 0x3D00));
-    for (uint32_t i = 0; i < 2; i++) {
-        PUSH(0x0020u);
-        CALL("x_read");
-        POP(0x0020u);
-        I(A_CMP_IMM(0, 0));
-        STOP_IF(IF_EQ, E_DISC);
-        I(A_ADD_IMM(5, 5, 1));
-    }
-    POP(0x4FF0u);
-    RET();
+    PUSH(0x4000u);
+    CALL("x_disc_map");
+    I(A_CMP_IMM(0, 0));
+    STOP_IF(IF_EQ, E_DISC);
+    POP(0x8000u);
     /* The argument at r4, a drive or the name of a disc, or that of the current
      * directory -> r5 = its sector 0 and the map as above.  Nothing may follow. */
     L("cm_on_drive");
