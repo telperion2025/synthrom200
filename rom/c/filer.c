@@ -633,6 +633,7 @@ static void disc_menu(int x)
         menu_start(&s, F->access, 64, "Format");
         menu_item(&s, 0, 0, "640K (L)");
         menu_item(&s, 0, 0, "800K (D)");
+        menu_item(&s, 0, 0, "800K (E)");
         menu_item(&m, 0, F->access, "Format");
     }
     wimp(0x14, 0, F->menu, x, 96 + m.n * 44);
@@ -709,7 +710,7 @@ static void menu_choice(const u32 *b)
         if (b[0] == 4) task_command("Verify", name);
         if (b[0] == 5 && (int)b[1] >= 0) {
             name[0] = '0' + F->drive;           /* it asks before it starts */
-            add(name + 1, b[1] ? " D" : " L");
+            add(name + 1, b[1] == 2 ? " E" : b[1] ? " D" : " L");
             task_command("Format ", name);
         }
         return;

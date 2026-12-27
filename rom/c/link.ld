@@ -16,6 +16,7 @@ SECTIONS
         */graphmod.o(.text .text.* .rodata .rodata.*)
         */colour.o(.text .text.* .rodata .rodata.*)
         */draw.o(.text .text.* .rodata .rodata.*)
+        */newmap.o(.text .text.* .rodata .rodata.*)
         */floppy.o(.text .text.* .rodata .rodata.*)
         */hourglass.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);

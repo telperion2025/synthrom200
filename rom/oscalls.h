@@ -552,6 +552,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LSR_IMM(5, 5, 1));
     I(A_ADD_IMM(5, 5, OC_STARTS));
     I(A_LDR(0, 5, 0));
+    CALL("x_address");
     for (uint32_t i = 0; i < 3; i++) {
         I(A_STRB(0, 8, 22 + i));
         I(A_LSR_IMM(0, 0, 8));

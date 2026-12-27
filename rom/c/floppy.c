@@ -3,7 +3,8 @@
  *
  * Written from the data sheet of the WD1772 and the public descriptions of the
  * ADFS disc formats only.  A disc has 80 tracks on each of 2 sides, with 16
- * sectors of 256 bytes (L, 640K) or 5 of 1024 (D, 800K).  Which of them it is
+ * sectors of 256 bytes (L, 640K) or 5 of 1024 (D and E, 800K; see newmap.c for
+ * how they differ).  Which of them it is
  * shows from what is read: every read has room for 1024 bytes.
  *
  * The bytes come and go by FIQ (fdc_start in calls.S).  The controller works on
@@ -303,12 +304,12 @@ static void timely(char *name)
     if (swi(0xC1, r)) mem_copy(name, "Unnamed", 8);
     name[10] = 0;
 }
-/* *Format <drive> [L|D [<name>]] [Y] */
+/* *Format <drive> [L|D|E [<name>]] [Y] */
 err format_command(const char *s)
 {
     static const char text[] = "This will take all from the disc in drive ";
     char name[12], line[16];
-    u32 d, kind = 1, i, track, r[11], sure = 0;
+    u32 d, kind = 1, map = 1, i, track, r[11], sure = 0;
     const char *p;
     u8 *room;
     err e = 0;
@@ -322,13 +323,14 @@ err format_command(const char *s)
         for (p = s; !word_end((u8)*p); p++) ;
         if (p == s + 1 && c == 'Y' && *spaces(p) < ' ') sure = 1;
         else if (!i && p == s + 1) {
-            if (c == 'E') return problem(0x108C8, "E format is not known here: use D");
-            if (c != 'L' && c != 'D') return problem(0x108C8, "The format is L (640K) or D (800K)");
-            kind = c == 'D';
+            if (c != 'L' && c != 'D' && c != 'E')
+                return problem(0x108C8, "The format is L (640K), D or E (800K)");
+            kind = c != 'L';
+            map = c == 'E';
         } else if (!name[0] && p - s <= 10) {
             mem_copy(name, s, p - s);
             name[p - s] = 0;
-        } else return problem(0xDC, "Syntax: *Format <drive> [L|D [<name>]] [Y]");
+        } else return problem(0xDC, "Syntax: *Format <drive> [L|D|E [<name>]] [Y]");
     }
     if (disc_in_use(d)) return problem(0x108C2, "Files on the disc are open");
     if (!sure) {
@@ -364,7 +366,7 @@ err format_command(const char *s)
     if (e) return e;
     S.kind[d] = kind;
     S.good |= 1u << d;
-    if (!new_disc(d, shapes[kind].total, kind, name)) return trouble();
+    if (!new_disc(d, shapes[kind].total, kind + map, name)) return trouble();
     print("The disc is formatted: ");
     print(name);
     print("\n\r");

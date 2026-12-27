@@ -38,8 +38,47 @@ def put3(buf, off, v):
 next_free = 2  # sector allocator
 block = 1      # what a file starts at a multiple of, in sectors
 
-def alloc(nbytes):
+# An E disc has a new map: objects of blocks of 1024 bytes, in up to several
+# fragments.  An address is then the id of an object << 8 and, if files share
+# it, the block in it, from 1 on.
+objects = None  # of an E disc: {id: [(first block, count), ...]}
+holder = None   # [id, blocks in use] of the object that small files share now
+
+def new_object(blocks):
+    """Every third long one is in two pieces, with a free one between."""
     global next_free
+    n = max(blocks, 2)
+    i = len(objects) + 2        # 1 is for defects, 2 there from the start
+    cut = [n // 2, n - n // 2] if n >= 6 and i % 3 == 0 else [n]
+    objects[i] = []
+    for c in cut:
+        if objects[i]:
+            next_free += 2 * 4
+        objects[i].append((next_free // 4, c))
+        next_free += c * 4
+    return i
+
+def blocks_of(address):
+    """The blocks of the disc from that address to the end of the object."""
+    found = [b for at, n in objects[address >> 8 & 0x7FFF] for b in range(at, at + n)]
+    return found[max(address & 255, 1) - 1:]
+
+def store(sector, data):
+    if objects is None:
+        img[sector * SECT:sector * SECT + len(data)] = data
+        return
+    for b, i in zip(blocks_of(sector) if data else [], range(0, len(data), 1024)):
+        img[b * 1024:b * 1024 + len(data[i:i + 1024])] = data[i:i + 1024]
+
+def alloc(nbytes, small=False):
+    global next_free, holder
+    if objects is not None:
+        if small and 0 < nbytes <= 1024:
+            if not holder or holder[1] == 8:
+                holder = [new_object(8), 0]
+            holder[1] += 1
+            return holder[0] << 8 | holder[1]
+        return new_object((nbytes + 1023) // 1024) << 8 if nbytes else 0
     n = (nbytes + SECT - 1) // SECT or 1
     n = (n + block - 1) // block * block
     s = next_free
@@ -99,7 +138,7 @@ def make_dir(sector, parent, name, title, entries):
         d[2032:2042] = (name.encode() + b'\r' + b'\0' * 10)[:10]
         d[2042:2047] = d[:5]
         d[2047] = dir_check(d)
-        img[sector * SECT:sector * SECT + 2048] = d
+        store(sector, d)
         return
     d[off] = 0  # end of entries
     tail = 1280 - 53
@@ -113,8 +152,8 @@ def make_dir(sector, parent, name, title, entries):
     img[sector * SECT:sector * SECT + 1280] = d
 
 def file_entry(name, data, filetype=None, load=None, exe=None):
-    s = alloc(len(data))
-    img[s * SECT:s * SECT + len(data)] = data
+    s = alloc(len(data), True)
+    store(s, data)
     if filetype is not None:
         load, exe = typed(filetype)
     return dict(name=name, load=load, exec=exe, len=len(data), sector=s)
@@ -131,16 +170,60 @@ def boot_block(cylinders):
     b[511] = (s & 255) + (s >> 8) & 255
     return b
 
-def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False):
+BITS, FIRST_BIT, END_BIT = 15, 64 * 8, 64 * 8 + 800 * 8       # a bit: 128 bytes
+
+def zone_check(m):
+    """The sum of all words but the byte itself, from the last on, with the carry
+    of each going into the next, one byte."""
+    s = carry = 0
+    for i in range(1020, -4, -4):
+        s += int.from_bytes(m[i:i + 4], 'little') - (0 if i else m[0]) + carry
+        s, carry = s & 0xFFFFFFFF, s >> 32
+    return (s ^ s >> 8 ^ s >> 16 ^ s >> 24) & 255
+
+def new_map(disc, option):
+    """Writes both copies of the map of an E disc."""
+    m = bytearray(1024)
+    m[4:24] = bytes([10, 5, 2, 2, BITS, 7, 1, option, 0, 1]) + struct.pack('<HII', 1312, 0x203, BIG * SECT)
+    m[24:26], m[26:36] = b'\x34\x12', disc.encode().ljust(10, b'\0')
+    pieces = sorted((at, n, i) for i, o in objects.items() for at, n in o)
+    at, free = 0, []
+    for p in pieces + [(800, 0, 0)]:
+        if p[0] > at:
+            free.append((at, p[0] - at))
+        at = p[0] + p[1]
+    bits = 0
+    def fragment(at, n, i):
+        nonlocal bits
+        at = FIRST_BIT + at * 8
+        bits |= i << at | 1 << at + n * 8 - 1
+    for at, n, i in pieces:
+        fragment(at, n, i)
+    for (at, n), (after, _) in zip(free, free[1:] + [(None, 0)]):
+        fragment(at, n, (after - at) * 8 if after else 0)
+    bits |= (FIRST_BIT + free[0][0] * 8 - 8 | 0x8000) << 8 if free else 0x800000
+    for i, v in enumerate(bits.to_bytes(1024, 'little')):
+        m[i] |= v
+    m[3] = 0xFF
+    m[0] = zone_check(m)
+    img[0:1024] = img[1024:2048] = m
+
+def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False, new=False):
     """programs: extra Absolute files for the root directory, {name: bytes}, or
     (type, bytes), or a directory of such things.
-    cylinders: of a hard disc.  big: an 800K floppy disc.  option: what to do with !Boot, as *Opt 4."""
-    global next_free, new_dirs, block
+    cylinders: of a hard disc.  big: an 800K floppy disc.
+    new: that, in E format.  option: what to do with !Boot, as *Opt 4."""
+    global next_free, new_dirs, block, objects, holder
+    big = big or new
+    objects, holder = {2: [(0, 4)]} if new else None, None
     new_dirs = cylinders > 0 or big
     total = cylinders * HEADS * SPT or (BIG if big else TOTAL)
     block = 4 if big else 1
     img[:] = bytes(total * SECT)
-    if big:
+    if new:
+        next_free = 16
+        root = 0x203
+    elif big:
         next_free = 12
         root = 4
     elif new_dirs:
@@ -160,6 +243,7 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False
     readme = b'This disc was made for the synthrom200 boot camp.\nSecond line.\n'
     docs = alloc(dir_size())
     note = file_entry('Note', b'A note inside Docs.\n', filetype=0xFFF)
+    holder = None
     make_dir(docs, root, 'Docs', 'Docs', [note])
     entries = [
         file_entry('ReadMe', readme, filetype=0xFFF),
@@ -169,10 +253,12 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False
         dict(name='Docs', load=0, exec=0, len=dir_size(), sector=docs, dir=True, attrs='DL'),
     ]
     def add(entries, parent, contents):
+        global holder
         for n, d in contents.items():
             if isinstance(d, dict):
-                at, inside = alloc(dir_size()), []
+                at, inside, holder = alloc(dir_size()), [], None
                 add(inside, at, d)
+                holder = None
                 make_dir(at, parent, n, n, inside)
                 entries.append(dict(name=n, load=0, exec=0, len=dir_size(), sector=at, dir=True, attrs='DL'))
             else:
@@ -180,6 +266,11 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False
                 entries.append(file_entry(n, d, filetype=t))
     add(entries, root, programs or {})
     make_dir(root, root, '$', disc, entries)
+
+    if new:
+        new_map(disc, option)
+        open(path, 'wb').write(img)
+        return next_free
 
     # old free-space map: one free run from next_free to the end of the disc
     s0, s1 = bytearray(SECT), bytearray(SECT)
@@ -203,8 +294,48 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False
 def get3(b, off):
     return int.from_bytes(b[off:off + 3], 'little')
 
+def read_new_map(data):
+    """An E disc -> its objects, {id: [(block, count)]}, and what is free."""
+    m = data[:1024]
+    bits = int.from_bytes(m, 'little')
+    bit = lambda a, n: bits >> a & (1 << n) - 1
+    free, at = [], 8
+    while bit(at, BITS):
+        at += bit(at, BITS)
+        free.append(at)
+    found, spaces, at = {}, [], FIRST_BIT
+    while at < END_BIT:
+        n = BITS + 1
+        while not bit(at + n - 1, 1):
+            n += 1
+        assert at % 8 == n % 8 == 0 and at + n <= END_BIT
+        piece = (at - FIRST_BIT) // 8, n // 8
+        if at in free:
+            spaces.append(piece)
+        else:
+            found.setdefault(bit(at, BITS), []).append(piece)
+        at += n
+    assert len(spaces) == len(free)
+    return found, spaces
+
+def is_new(data):
+    return len(data) == BIG * SECT and data[3:6] == b'\xff\x0a\x05'
+
+def contents(data, sector, length):
+    """What is at that address of any disc."""
+    if is_new(data):
+        if not length:
+            return b''
+        found = [b for at, n in read_new_map(data)[0][sector >> 8] for b in range(at, at + n)]
+        found = found[max(sector & 255, 1) - 1:][:(length + 1023) // 1024]
+        assert len(found) == (length + 1023) // 1024
+        return b''.join(data[b * 1024:b * 1024 + 1024] for b in found)[:length]
+    return data[sector * SECT:sector * SECT + length]
+
 def dir_bytes(data, sector):
     """The directory at `sector`; 2 is any root."""
+    if is_new(data):
+        return contents(data, 0x203 if sector == 2 else sector, 2048)
     if sector == 2 and data[0x201:0x205] not in (b'Hugo', b'Nick'):
         sector = 4
     d = data[sector * SECT:sector * SECT + 2048]
@@ -237,14 +368,54 @@ def read_file(path, name):
     """Contents of the file with that path."""
     data = open(path, 'rb').read()
     e = find_file(data, name)
-    return data[e['sector'] * SECT:e['sector'] * SECT + e['len']]
+    return contents(data, e['sector'], e['len'])
 
 def file_type(path, name):
     return find_file(open(path, 'rb').read(), name)['load'] >> 8 & 0xFFF
 
+def check_new(data):
+    """check_disc for an E disc; all in sectors of 256 bytes, as there."""
+    objects, spaces = read_new_map(data)
+    broken = [] if data[0] == zone_check(data[:1024]) and data[:1024] == data[1024:2048] else ['map']
+    names, unsorted, users, shared = {}, [], {2: [(0, 4, '$', False)]}, []
+    def use(e, path):
+        if e['len']:
+            i, k = e['sector'] >> 8, e['sector'] & 255
+            users.setdefault(i, []).append((max(k, 1) - 1, (e['len'] + 1023) // 1024, path, k > 0))
+    def walk(sector, path, parent):
+        d = dir_bytes(data, sector)
+        name = d[2032:2042].split(b'\r')[0].split(b'\0')[0].decode('latin-1')
+        if (d[:5] != d[-6:-1] or d[1:5] != b'Nick' or get3(d, 2010) != parent
+                or name.lower() != path.split('.')[-1].lower() or d[-1] != dir_check(d)):
+            broken.append(path)
+        ents = list_dir(data, sector)
+        names[path] = [e['name'] for e in ents]
+        keys = [e['name'].lower() for e in ents]
+        if keys != sorted(keys):
+            unsorted.append(path)
+        for e in ents:
+            use(e, path + '.' + e['name'])
+            if 'D' in e['attrs']:
+                walk(e['sector'], path + '.' + e['name'], sector)
+    walk(0x203, '$', 0x203)
+    for i, u in users.items():
+        size = sum(n for _, n in objects.get(i, []))
+        end = 0
+        for at, n, path, share in sorted(u):
+            if at < end or at + n > size or (len(u) > 1 and not share):
+                shared.append(path)
+            end = at + n
+    count = lambda pieces: sum(n for _, n in pieces) * 4
+    return dict(names=names, unsorted=unsorted, broken=broken, total=BIG, free=count(spaces),
+                used=sum(count(objects.get(i, [])) for i in users), overlap=len(shared),
+                lost=sum(count(o) for i, o in objects.items() if i not in users),
+                pieces=max(len(o) for o in objects.values()), spaces=len(spaces))
+
 def check_disc(path):
     """Directory order and free-space accounting for an image."""
     data = open(path, 'rb').read()
+    if is_new(data):
+        return check_new(data)
     s0, s1 = data[0:SECT], data[SECT:2 * SECT]
     total = get3(s0, 0xFC)
     nfree = s1[0xFE] // 3

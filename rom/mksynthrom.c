@@ -1342,6 +1342,7 @@ static void check_layout(void)
         { "CSD",             0x1F90u, 0x04u },
         { "boot scratch",    0x5000u, 0x100u },
         { "floppy block",    0x5500u, 0x400u },
+        { "new map",         0x5900u, 0x400u },
         { "USR stack",       0x6000u, 0x1000u },
         { "error text",      R2_ERRBLK, 0x100u },
         { "command tail",    R2_ENVSTR, 0x100u },

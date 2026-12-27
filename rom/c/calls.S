@@ -17,6 +17,7 @@
         .word   k_hard, k_sound, k_sound_word, k_bell
         .word   k_config, k_configure, k_boot
         .word   k_ram_area, k_filing_system
+        .word   k_disc_map, k_address, k_set_option
 
 @ void fdc_start(u32 write, u32 command, u8 *p, u32 n): gives the floppy disc
 @ controller a command, and its bytes come or go by FIQ (fq_fiq of ../irq.h).

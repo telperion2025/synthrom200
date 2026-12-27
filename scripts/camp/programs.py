@@ -15,9 +15,9 @@ scripts/arculator-test.sh.
 import array, math, os, re, sys, time, camp, mkadfs, mkfont, progs
 from PIL import Image
 
-DISC, WDISC, SDISC, BDISC, CDISC, HDISC, FDISC, *HARD = (
-    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'drive0', 'format',
-                                   'drive1', 'drive4', 'drive5'))
+DISC, WDISC, SDISC, BDISC, CDISC, HDISC, *HARD = (
+    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'drive0', 'drive1', 'drive4', 'drive5'))
+FDISC = f'{camp.OUT}/format.adf'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
@@ -294,7 +294,8 @@ HARD_CHECKS = [
     ('Hello', HELLO),
 ]
 
-# Two floppy discs full of something else are formatted, one in each way.
+# The programs are on a disc in E format.  Two others full of something else are
+# formatted, one with 640K and one with 800K.
 SOME = {n: d for n, d in MANY.items() if n < 'F16'}
 ASKED = 'This will take all from the disc in drive 2. Go on (Y/N)? '
 FORMAT_CHECKS = [
@@ -307,7 +308,7 @@ FORMAT_CHECKS = [
         'F08        WR/      F09        WR/      Sprites    WR/']),
     ('verify 1', ['The disc is good']),
     ('format 4', ['Only the discs in drives 0 to 3 can be formatted']),
-    ('format 2 e y', ['E format is not known here: use D']),
+    ('format 2 f y', ['The format is L (640K), D or E (800K)']),
     (['format 2', 'n<Stop>'], [ASKED + 'N']),
     (['format 2 D Second', 'y<Stop>'], [ASKED + 'Y', 'Track 79', 'The disc is formatted: Second']),
     ('cdir :2.In', []),
@@ -324,8 +325,34 @@ FORMAT_CHECKS = [
     ('rename F15 ^.Last', []),
     ('verify', ['The disc is good']),
     ('free', [re.compile(r'Bytes free &[0-9A-F]{8} = +\d+'), re.compile(r'Bytes used &[0-9A-F]{8} = +\d+')]),
+    ('delete :0.ReadMe', []),                           # shares its place with others
+    ('copy :0.SpriteFile :0.Extra ~c~v', []),
+    ('dismount :1', []),
     ('dismount', []),
     ('Hello', HELLO),
+]
+# The one in drive 2 again, in E format.  Big, a part of the
+# ROM, has to go into two pieces.
+E_CHECKS = [
+    ('format 2 E Third y', ['Track 79', 'The disc is formatted: Third']),
+    ('copy Many :2.Many ~cr~v', []),
+    ('dir :2', []),
+    ('save One 3800000 +2F000', []),
+    ('save Two 3800000 +2F000', []),
+    ('save Three 3800000 +2F000', []),
+    ('save Four 3800000 +20000', []),
+    ('delete One', []),
+    ('delete Three', []),
+    ('save Big 3800000 +5B123', []),
+    (':0.WriteTest', ['Writing passed']),
+    ('wipe Many.F0* ~cf~v', []),
+    ('copy :0.SpriteFile Many.Sprites ~c~v', []),
+    ('opt 4 2', []),
+    ('rename Many.F15 Last', []),
+    ('compact', []),
+    ('verify', ['The disc is good']),
+    ('dir :0', []),
+    ('SwiTest one two', ['==', '== SWI tests passed SwiTest one two']),
 ]
 
 def spare_discs(names):
@@ -335,6 +362,28 @@ def spare_discs(names):
             f.write(bytes(i * 7 & 255 for i in range(256)) * size)
     return (1, names[0], 0), (2, names[1], 0)
 
+def sound(d):
+    """Is all right in what check_disc says?"""
+    return not d['unsorted'] and not d['broken'] and d['overlap'] == 0 and d['lost'] == 0
+
+def e_result(floppy, others):
+    """The same after the session with E_CHECKS"""
+    three = others[1][1]
+    d = [mkadfs.check_disc(f) for f in (floppy, three)]
+    kept = [n for n in SOME if n[1] == '1' and n != 'F15']
+    two, big = mkadfs.read_file(three, 'Two'), mkadfs.read_file(three, 'Big')
+    with open(camp.ROM, 'rb') as f:
+        rom = f.read()
+    ok = (all(sound(x) for x in d) and d[1]['pieces'] == 2
+          and 'ReadMe' not in d[0]['names']['$'] and 'Extra' in d[0]['names']['$']
+          and set(d[1]['names']['$']) >= {'Big', 'Four', 'Last', 'Many', 'NewDir', 'Two'}
+          and d[1]['names']['$.Many'] == kept + ['Sprites']
+          and all(mkadfs.read_file(three, 'Many.' + n) == SOME[n] for n in kept)
+          and mkadfs.read_file(three, 'Last') == SOME['F15']
+          and (two, big) == (rom[:0x2F000], rom[:0x5B123])
+          and open(three, 'rb').read()[11] == 2)
+    return ok, [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
+
 def format_result(others):
     """What must have come of it -> whether it has, and what is on the discs."""
     one, two = (o[1] for o in others)
@@ -342,7 +391,7 @@ def format_result(others):
     made = progs.build()['SpriteFile']
     made = made if isinstance(made, bytes) else made[1]
     kept = [n for n in SOME if n[1] == '1' and n != 'F15']
-    ok = (all(not x['unsorted'] and not x['broken'] and x['overlap'] == 0 and x['lost'] == 0 for x in d)
+    ok = (all(sound(x) for x in d)
           and [x['total'] for x in d] == [mkadfs.TOTAL, mkadfs.BIG]
           and d[1]['names'].get('$.Many') == kept + ['Memory']
           and all(mkadfs.read_file(two, 'Many.' + n) == SOME[n] for n in kept)
@@ -739,11 +788,16 @@ def discs():
     res.append(dict(cmd='four discs after writing', ok=ok, out=d))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
 
-    mkadfs.build(FDISC, {**progs.build(), 'Many': SOME})
+    mkadfs.build(FDISC, {**progs.build(), 'Many': SOME}, new=True)
     others = spare_discs(SPARE)
     res += session('a3000_1m', FDISC, 'format', FORMAT_CHECKS, others)
     ok, d = format_result(others)
     res.append(dict(cmd='two discs after formatting', ok=ok, out=d))
+    print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
+
+    res += session('a3000_1m', FDISC, 'eformat', E_CHECKS, others)
+    ok, d = e_result(FDISC, others)
+    res.append(dict(cmd='two discs in E format', ok=ok, out=d))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
 
     return res

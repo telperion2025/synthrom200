@@ -12,7 +12,7 @@ the top-level [NOTICE](../NOTICE)).
   map and patterns of the kernel (`kernel.c`), `*Configure` and what is
   started after a reset (`config.c`), paths (`path.c`), discs and
   directories (`disc.c`), floppy discs (`floppy.c`, commands in
-  `adfsmod.S`) and hard discs (`hard.c`), the sound
+  `adfsmod.S`) with the map of E format (`newmap.c`) and hard discs (`hard.c`), the sound
   system (`sound.c`, `voices.c`), the font manager (`font*.c`), `ColourTrans`
   (`colour.c`), `Draw` (`draw.c`) and the hourglass (`hourglass.c`), the window manager (`wimp*.c`), the
   desktop (`manager.c`, `filer.c`), the Shared C Library (`clib*`) and the
