@@ -23,6 +23,8 @@ enum { MOST = 128, LEAST_LEFT = 0x20000 };  /* pages, bytes */
 
 /* The current directory of the filing system that is not the current one. */
 static u32 other __attribute__((section(".kernel_bss")));
+/* No filing system is selected while CSD is 0 and this is not: 1 + CSD then. */
+static u32 none __attribute__((section(".kernel_bss")));
 
 static u32 page_size(void) { return 1u << k_page_shift(); }
 u32 ram_disc_size(void) { return DISC_SIZE; }
@@ -44,7 +46,8 @@ static void put(u32 i) { k_put_page(DISC_PAGE[i], RAM_DISC + (i << k_page_shift(
 void ram_disc_reset(u32 soft, u32 pages)
 {
     u32 size = page_size(), top = APP_END, to, i, n;
-    other = 0;
+    other = none = 0;
+    fs_selected();
     if (soft) pages = DISC_SIZE >> k_page_shift();
     n = (top - 0x8000 - LEAST_LEFT) / size;
     if (pages > n) pages = n;
@@ -141,13 +144,25 @@ const oserror *k_ram_area(swi_frame *f)
  * there is none. */
 u32 k_filing_system(u32 ram)
 {
-    u32 was = CSD;
+    u32 was;
     if (ram && !DISC_SIZE) return 0;
+    if (fs_is_none()) CSD = none - 1;
+    none = 0;
+    was = CSD;
+    fs_selected();
     if ((was >> 29 == 7) == ram) return 1;
     CSD = other_directory(ram);
     other = was;
     return 1;
 }
+/* OS_FSControl 14 with 0: names without a filing system are errors until one
+ * is selected, or a directory. */
+void fs_none(void)
+{
+    if (!fs_is_none()) none = 1 + CSD;
+    CSD = 0;
+}
+int fs_is_none(void) { return none && !CSD; }
 /* Where names of that filing system start if it is not the current one. */
 u32 other_directory(u32 ram)
 {

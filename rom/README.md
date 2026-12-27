@@ -10,7 +10,7 @@ the top-level [NOTICE](../NOTICE)).
   overlapping fixed ROM/RAM ranges and ARM2-illegal `MUL` forms.
 - `c/` holds the parts written in C: BBC BASIC, the mouse, pointer, memory
   map and patterns of the kernel (`kernel.c`), `*Configure` and what is
-  started after a reset (`config.c`), paths (`path.c`), discs and
+  started after a reset (`config.c`), paths (`path.c`), `OS_FSControl` (`fscontrol.c`), discs and
   directories (`disc.c`), floppy discs (`floppy.c`, commands in
   `adfsmod.S`) with the map of E format (`newmap.c`) and hard discs (`hard.c`), the sound
   system (`sound.c`, `voices.c`), the font manager (`font*.c`), `ColourTrans`

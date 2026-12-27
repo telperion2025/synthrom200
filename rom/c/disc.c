@@ -538,6 +538,10 @@ void k_name(const char *s, char *to)
             *to++ = '@';
         s = p;
     }
+    else if (fs_is_none()) {
+        mem_copy(to, ":?.", 3);
+        to += 3;
+    }
     while ((u8)*s > ' ' && to < end) *to++ = *s++;
     *to = 0;
 }
@@ -746,6 +750,18 @@ static int inside(u32 s, u32 top)
         if (NUMBER(s) == 2) return 0;
         else if (depth++ == 100 || !read_dir(s)) break;
     return 1;
+}
+/* Are a and b names of the same object?  into: or is the directory b in a? */
+int disc_same(const char *a, const char *b, int into)
+{
+    u32 p[3], q[3], in;
+    char name[0x84];
+    k_name(a, name);
+    if (!k_resolve(name, p)) return 0;
+    in = INFO->sector;
+    k_name(b, name);
+    if (!k_resolve(name, q)) return 0;
+    return into ? inside(q[0], p[0]) : in == INFO->sector && p[2] == q[2];
 }
 /* Gives an object a new name, which can be in another directory of the same
  * disc. */

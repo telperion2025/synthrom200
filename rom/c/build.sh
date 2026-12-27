@@ -33,7 +33,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config path
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \
-            graphmod colour draw hourglass adfsmod; do
+            graphmod colour draw hourglass adfsmod fscontrol; do
     if [ -f "$name.S" ]; then
         ${TOOLS}as -mcpu=arm2 -o "$tmp/$name.o" "$name.S"
     elif [ "${name#clib}" != "$name" ]; then
@@ -49,7 +49,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config path
         } &
         jobs="$jobs $!"
     else
-        case $name in fp|real|realfn) more=-ffixed-r10 ;; font|manager|filer|wimp|wimpwin|wimpin) more=-Os ;; *) more= ;; esac
+        case $name in fp|real|realfn) more=-ffixed-r10 ;; font|manager|filer|wimp|wimpwin|wimpin|fscontrol) more=-Os ;; *) more= ;; esac
         # shellcheck disable=SC2086
         $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"

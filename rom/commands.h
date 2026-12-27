@@ -116,6 +116,7 @@
     X(show,     "Show",     "[<name>]") \
     X(time,     "Time",     "") \
     X(unset,    "Unset",    "<name>") \
+    X(shutdown, "ShutDown", "") \
     X(ram,      "RAM",      "") \
     X(adfs,     "ADFS",     "")
 #define CM_FIRST_OS cm_n_echo   /* the first that needs no filing system */
@@ -2072,6 +2073,11 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(0, 0));
     I(A_MOV_IMM(1, 0));
     TRY(OS_Find);
+    B("cm_exit");
+    L("cm_shutdown");
+    CALL("cm_last");
+    I(A_MOV_IMM(0, 23));
+    TRY(OS_FSControl);
     B("cm_exit");
     /* *Drive, *Mount: the root of a disc becomes the current directory. */
     L("cm_drive");

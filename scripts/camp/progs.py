@@ -13,6 +13,7 @@ X = 0x20000
 (WriteC, WriteS, Write0, NewLine) = range(4)
 GetEnv, Exit, ReadUnsigned, GenerateError = 0x10, 0x11, 0x21, 0x2B
 File, Args, BGet, BPut, GBPB, Find, ReadLine, Control = range(0x08, 0x10)
+FSControl = 0x29
 ReadVarVal, SetVarVal, ChangeEnvironment, WriteN = 0x23, 0x24, 0x40, 0x46
 WriteI = 0x100
 Byte, Word, ReadC, IntOn, IntOff, SetCallBack = 0x06, 0x07, 0x04, 0x13, 0x14, 0x1B
@@ -1475,6 +1476,245 @@ def heaptest(steps=300):
     for v in plan + [-1]: a.w(v)
     return a.done()
 
+def fsctest():
+    """OS_FSControl, the calls that write nothing.  It ends by running Hello."""
+    a = Checks('FSControl')
+    def fs(why, r1=None, r2=None, r3=None, bad=None):    # text: a label
+        for reg, v in ((1, r1), (2, r2), (3, r3)):
+            if isinstance(v, str): a.lea(reg, v)
+            elif v is not None: a.ldrv(reg, v)
+        a.mov(0, why); a.swi(X | FSControl)
+        if bad: a.check(bad[0], VC); a.ldrr(10, 0); a.eq(bad[0], 10, bad[1])
+    def ok(letter, why, *r):
+        fs(why, *r); a.check(letter, VS); a.eq(letter, 0, why)
+    # A: reasons that do not exist
+    fs(3, bad=('A', 2)); fs(99, bad=('A', 2))
+    # B: is there such a filing system?
+    ok('B', 13, 'adfs', 0); a.eq('B', 1, 8); a.cmp(2, 0); a.check('B', EQ)
+    ok('B', 13, 'ram', 1); a.eq('B', 1, 23)
+    ok('B', 13, 'nofs', 1); a.eq('B', 2, 0)
+    ok('B', 13, 77); a.eq('B', 1, 77); a.eq('B', 2, 0)
+    fs(13, 'adfs', 1, bad=('B', 0xF9)); fs(13, 'star', 0, bad=('B', 0xF9))
+    # C: number to name
+    ok('C', 33, 8, 'buf', 20); a.eq('C', 1, 8); a.eq('C', 3, 20); a.same('C', 'buf', 'name')
+    ok('C', 33, 77, 'buf', 20); a.lea(5, 'buf'); a.ldrb(4, 5, 0); a.eq('C', 4, 0)
+    fs(33, 8, 'buf', 4, bad=('C', 0x1E4))
+    a.pool_here()
+    # D: file types to text, and back
+    word = lambda s: int.from_bytes(s.encode(), 'little')
+    for t, s in ((0xFFFFF, 'Text    '), (0xFF8, 'Absolute'), (0x123, '&123    ')):
+        ok('D', 18, 0, t); a.eq('D', 2, word(s[:4])); a.eq('D', 3, word(s[4:]))
+    a.lea(0, 'typevar'); a.lea(1, 'fred'); a.mov(2, 4); a.mov(3, 0); a.mov(4, 0); a.swi(SetVarVal)
+    ok('D', 18, 0, 0x123); a.eq('D', 2, word('Fred')); a.eq('D', 3, word('    '))
+    for s, t in (('text', 0xFFF), ('fred', 0x123), ('feb', 0xFEB), ('base4', 0xFFF), ('bbc', 0xFF7)):
+        ok('E', 31, s); a.eq('E', 2, t)
+    fs(31, 'nofs', bad=('E', 0xFC))
+    a.lea(0, 'typevar'); a.w(0xE3E02000); a.mov(3, 0); a.mov(4, 0); a.swi(SetVarVal)
+    a.pool_here()
+    # F: the temporary filing system, and the handles below those of programs
+    ok('F', 20); a.cmp(1, 0); a.check('F', EQ)
+    a.mov(0, 0x40); a.lea(1, 'data'); a.swi(Find); a.movr(1, 0); a.movr(10, 0)
+    fs(21); a.check('F', VS); a.cmp(1, 0); a.check('F', EQ); a.eq('F', 2, 0x1008)
+    ok('F', 21, 99); a.eq('F', 1, 0)
+    # G: filing systems before names
+    ok('G', 11, 'full'); a.eq('G', 2, 8); a.eq('G', 3, 0); a.lea(4, 'data'); a.movr(6, 1)
+    a.lea(7, 'data'); a.equal('G')
+    ok('G', 11, 'dashes'); a.eq('G', 2, 8); a.movr(6, 1); a.ldrb(5, 3, 0); a.eq('G', 5, ord('X'))
+    a.lea(7, 'data'); a.equal('G')
+    ok('G', 11, 'data'); a.eq('G', 2, 0xFFFFFFFF)
+    fs(11, 'nosuch', bad=('G', 0xF8))
+    ok('G', 19)
+    a.pool_here()
+    # H: all files are closed
+    a.mov(0, 0x40); a.lea(1, 'data'); a.swi(Find); a.movr(10, 0)
+    ok('H', 22); a.movr(1, 10); a.swi(X | BGet); a.check('H', VC); a.ldrr(2, 0); a.eq('H', 2, 0xDE)
+    # I: count
+    ok('I', 28, 'docs', None, 1); a.eq('I', 2, 20); a.eq('I', 3, 1)
+    ok('I', 28, 'docs', None, 0); a.eq('I', 3, 0)
+    ok('I', 28, 'dstar', None, 0); a.eq('I', 2, 1024); a.eq('I', 3, 1)
+    for start, n in ((0, 1), (0x40, 0)):
+        a.mov(4, 0); a.mov(5, start); a.mov(6, 0); a.mov(7, 255)
+        ok('I', 28, 'note', None, 4); a.eq('I', 3, n); a.eq('I', 5, start)
+    fs(28, 'nofile', None, 0, bad=('I', 0xD6)); fs(28, 'empty', None, 0, bad=('I', 0xCC))
+    a.pool_here()
+    # J: directories
+    def there(letter, name, typ):
+        a.mov(0, 5); a.lea(1, name); a.swi(X | File); a.check(letter, VS); a.eq(letter, 0, typ)
+    ok('J', 0, 'docs'); there('J', 'leaf', 1)
+    ok('J', 0, 'empty'); there('J', 'leaf', 0); there('J', 'data', 1)
+    ok('J', 1, 'docs'); there('J', 'liblea', 1)
+    ok('J', 1, 'empty'); there('J', 'liblea', 0)
+    fs(0, 'nofile', bad=('J', 0xD6)); there('J', 'data', 1)
+    ok('J', 0, 'adfsdocs'); there('J', 'leaf', 1); ok('J', 0, 'empty')
+    # K: which filing system
+    ok('K', 14, 0); ok('K', 20); a.eq('K', 1, 0)
+    a.mov(0, 0x4F); a.lea(1, 'data'); a.swi(X | Find); a.check('K', VC)
+    there('K', 'fulldata', 1)
+    ok('K', 14, 8); there('K', 'data', 1)
+    ok('K', 14, 'adfs'); there('K', 'data', 1)
+    fs(14, 'nofs', bad=('K', 0xF8)); fs(14, 23, bad=('K', 0x1C4))
+    a.pool_here()
+    # L: one in a module
+    ok('L', 12, 'module', 16, 0)
+    ok('L', 13, 'testfs', 1); a.eq('L', 1, 99); a.cmp(2, 0); a.check('L', EQ)
+    ok('L', 33, 99, 'buf', 20); a.same('L', 'buf', 'testfs')
+    ok('L', 17, 'testfs', 'fred', 0); fs(17, 'nofs', 'fred', 0, bad=('L', 0xF8))
+    fs(14, 'testfs', bad=('L', 0xFA)); fs(16, 99, bad=('L', 0xF9))
+    ok('L', 16, 'testfs'); ok('L', 16, 'testfs')
+    ok('L', 13, 'testfs', 1); a.eq('L', 2, 0)
+    # M: a new application
+    ok('M', 2, 'fred', 0, 'name'); a.swi(GetEnv); a.movr(6, 0); a.lea(7, 'envstring'); a.equal('M')
+    # N: options
+    ok('N', 10, 1, 1); ok('N', 10, 0, 0); fs(10, 3, 0, bad=('N', 2))
+    # the lists, and the program goes on in another one
+    a.swi(WriteS); a.text('FSControl passed'); a.swi(NewLine)
+    for why, name in ((5, 'docs'), (9, 'note'), (32, 'note')):
+        ok('O', why, name)
+    ok('O', 1, 'docs')
+    for why, name in ((7, 'empty'), (8, 'empty')): ok('O', why, name)
+    ok('O', 1, 'empty')
+    fs(4, 'hello'); a.check('P', VC); a.check('P', VS)
+    a.finish()
+    for n, t in (('adfs', 'adfs:'), ('ram', 'RAM'), ('nofs', 'nofs'), ('star', 'ad*'), ('name', 'adfs'),
+                 ('typevar', 'File$Type_123'), ('fred', 'Fred'), ('text', ' text '), ('feb', 'feb'),
+                 ('base4', '4_333333'), ('bbc', 'BBC FONT'), ('data', 'Data'), ('full', 'ADFS:Data'),
+                 ('dashes', '-adfs#X-Data'), ('nosuch', 'nosuch:Data'), ('docs', 'Docs'),
+                 ('dstar', 'D*'), ('note', '$.Docs.Note'), ('nofile', 'NoFile'), ('empty', ''),
+                 ('leaf', 'Note'), ('liblea', '%.Note'), ('adfsdocs', 'adfs:Docs'),
+                 ('fulldata', 'ADFS:$.Data'), ('testfs', 'TestFS'), ('envstring', 'adfs Fred'),
+                 ('hello', 'Hello')):
+        a.label(n); a.text(t)
+    a.label('module'); a.b += bytes(16)
+    a.label('block'); a.w(16 + 40); a.b += bytes(28); a.w(99 | 16 << 8); a.w(0); a.text('TestFS')
+    a.label('buf'); a.b += bytes(24)
+    return a.done()
+
+def fscwrite():
+    """OS_FSControl, the calls that change the disc.  Needs $.Docs.Out."""
+    a = Checks('FSControl')
+    def fs(why, r1=None, r2=None, r3=None, bad=None, letter=None):
+        for reg, v in ((1, r1), (2, r2), (3, r3)):
+            if isinstance(v, str): a.lea(reg, v)
+            elif v is not None: a.ldrv(reg, v)
+        a.mov(0, why); a.swi(X | FSControl)
+        if bad: a.check(letter, VC); a.ldrr(10, 0); a.eq(letter, 10, bad)
+        else: a.check(letter, VS); a.eq(letter, 0, why)
+    def info(letter, name, typ):
+        a.mov(0, 5); a.lea(1, name); a.swi(X | File); a.check(letter, VS); a.eq(letter, 0, typ)
+    def count(letter, name, n, size=None):
+        fs(28, name, None, 1, letter=letter); a.eq(letter, 3, n)
+        if size is not None: a.eq(letter, 2, size)
+    def crc(name):              # -> r0
+        a.mov(0, 255); a.lea(1, name); a.lea(2, 'buf'); a.mov(3, 0); a.swi(File)
+        a.lea(1, 'buf'); a.w(0xE0812004); a.mov(0, 0); a.mov(3, 1); a.swi(CRC)
+    # A: a directory and all in it, with their attributes and times
+    fs(24, 'out', 'locked', letter='A')
+    fs(26, 'docs', 'copy', 1 | 2, letter='A'); count('A', 'copy', 2)
+    info('A', 'copyout', 1); a.eq('A', 4, 12050); a.eq('A', 5, 0x0B)
+    fs(24, 'out', 'usual', letter='A')
+    # B: not over a file that is there, or locked; then it is
+    fs(26, 'out', 'copyout', 256, bad=0xC4, letter='B')
+    fs(26, 'out', 'copyout', 2, letter='B'); info('B', 'copyout', 1); a.eq('B', 5, 3)
+    a.pool_here()
+    # C: in small pieces, with the caller's memory; a new time stamp
+    a.lea(8, 'room'); a.movr(11, 8)
+    a.lea(1, 'out'); a.lea(2, 'part'); a.ldrv(3, 0x2000 | 0x400); a.movr(8, 11); a.mov(0, 26)
+    a.swi(X | FSControl); a.check('C', VS); a.cmpr(8, 11); a.check('C', NE)
+    crc('out'); a.movr(11, 0); crc('part'); a.cmpr(0, 11); a.check('C', NE)
+    # D: newer than the other one: the copy with the new time, not the old one
+    fs(26, 'memo', 'copymemo', 4096 | 2 | 1024, letter='D'); info('D', 'copymemo', 1); a.eq('D', 3, 0)
+    fs(26, 'memo', 'new', 1024, letter='D'); info('D', 'new', 1); a.w(0xE1A02422)
+    a.eq('D', 2, 0xFFFFFF)
+    fs(26, 'memo', 'new', 4096 | 2 | 256, letter='D'); info('D', 'new', 1)
+    a.cmp(3, 0); a.check('D', EQ)
+    # E: moved, and renamed
+    fs(26, 'part', 'moved', 128, letter='E'); info('E', 'part', 0); info('E', 'moved', 1)
+    fs(25, 'moved', 'part', letter='E'); info('E', 'moved', 0); info('E', 'part', 1)
+    fs(25, 'moved', 'part', bad=0xD6, letter='E')
+    a.pool_here()
+    # F: only the directories; a whole tree to a name with *
+    fs(26, 'docs', 'instar', 1 | 2048, bad=0xD6, letter='F')
+    a.mov(0, 8); a.lea(1, 'in'); a.mov(4, 0); a.swi(File)
+    fs(26, 'docs', 'instar', 1 | 2048, letter='F'); info('F', 'indocs', 2); count('F', 'in', 0)
+    fs(26, 'dstar', 'instar', 1 | 2, letter='F'); count('F', 'indocs', 2)
+    # G: not into itself
+    fs(26, 'in', 'indocsx', 1, bad=0x1C1, letter='G'); info('G', 'indocsx', 0)
+    fs(26, 'memo', 'memo', 2, bad=0x1C1, letter='G'); info('G', 'memo', 1)
+    # H: wiped
+    fs(27, 'instar', None, 0, letter='H'); count('H', 'in', 2)
+    fs(24, 'inout', 'locked', letter='H')
+    fs(27, 'in', None, 1, bad=0xC3, letter='H'); fs(27, 'in', None, 3, letter='H'); info('H', 'in', 0)
+    for n in ('copy', 'part', 'new'): fs(27, n, None, 3, letter='H'); info('H', n, 0)
+    # I: nothing stays open, and discs can still be read
+    fs(23, letter='I'); info('I', 'memo', 1); fs(15, letter='I')
+    a.finish()
+    for n, t in (('docs', 'Docs'), ('out', 'Docs.Out'), ('memo', 'Docs.Note'), ('copy', 'Copy'),
+                 ('copyout', 'Copy.Out'), ('copymemo', 'Copy.Note'), ('locked', 'LWR'),
+                 ('usual', 'WR'), ('part', 'Part'), ('new', 'New'), ('moved', 'Moved'),
+                 ('in', 'In'), ('instar', 'In.*'), ('indocs', 'In.Docs'), ('dstar', 'Doc*'),
+                 ('indocsx', 'In.Docs.X'), ('inout', 'In.Docs.Out')):
+        a.label(n); a.text(t)
+    a.label('room'); a.at('small', 0x8000); a.w(700)
+    a.label('small'); a.b += bytes(700)
+    a.label('buf'); a.w(0)
+    return a.done()
+
+def fscram():
+    """The RAM disc, with a file Kept, as the temporary and the current filing
+    system.  It is the temporary one when the program ends."""
+    a = Checks('FSControl')
+    def fs(letter, why, r1=0, r2=None, r3=None):
+        for reg, v in ((1, r1), (2, r2), (3, r3)):
+            if isinstance(v, str): a.lea(reg, v)
+            elif v is not None: a.ldrv(reg, v)
+        a.mov(0, why); a.swi(X | FSControl); a.check(letter, VS)
+    def there(letter, name, typ):
+        a.mov(0, 5); a.lea(1, name); a.swi(X | File); a.check(letter, VS); a.eq(letter, 0, typ)
+    # A: temporary, and back
+    there('A', 'kept', 0); fs('A', 11, 'ramkept'); a.eq('A', 2, 8)
+    a.movr(6, 1); a.lea(7, 'kept'); a.equal('A'); there('A', 'kept', 1)
+    fs('A', 19); there('A', 'kept', 0)
+    # B: from one to the other
+    fs('B', 26, 'ramkept', 'ramtwo', 2); fs('B', 26, 'hello', 'ramstar', 2)
+    fs('B', 28, 'rampat', None, 0); a.eq('B', 3, 3)
+    # C: the current one
+    fs('C', 14, 23); there('C', 'two', 1); fs('C', 11, 'adfs'); a.eq('C', 2, 23)
+    there('C', 'two', 0); fs('C', 19); there('C', 'two', 1); fs('C', 14, 8); there('C', 'two', 0)
+    # D: with its directory; its files stay when everything is closed
+    fs('D', 0, 'ramroot'); there('D', 'two', 1)
+    a.mov(0, 0x40); a.lea(1, 'two'); a.swi(Find); a.movr(1, 0)
+    a.mov(0, 21); a.swi(FSControl); a.eq('D', 2, 0x1017)
+    fs('D', 23); there('D', 'two', 1); fs('D', 14, 8)
+    fs('E', 11, 'ramkept')
+    a.finish()
+    for n, t in (('kept', 'Kept'), ('two', 'Two'), ('ramkept', 'RAM:Kept'), ('ramtwo', 'RAM:Two'),
+                 ('hello', 'Hello'), ('ramstar', 'RAM:$.*'), ('rampat', 'RAM:*'), ('adfs', 'ADFS:'),
+                 ('ramroot', 'RAM:$')):
+        a.label(n); a.text(t)
+    return a.done()
+
+def fscask():
+    """Copies with questions, all in Docs to Asked."""
+    a = Checks('Copy')
+    a.mov(0, 26); a.lea(1, 'from'); a.lea(2, 'to'); a.mov(3, 1 | 8 | 16); a.swi(X | FSControl)
+    a.check('A', VS)
+    a.finish()
+    a.label('from'); a.text('Docs.*'); a.label('to'); a.text('Asked.*')
+    return a.done()
+
+def fscapp():
+    """Fills the module area, so that the copy is made with the memory of this
+    program, which then ends."""
+    a = Checks('Copy')
+    a.movi(5, 0x100000)
+    a.label('claim'); a.mov(0, 6); a.movr(3, 5); a.swi(X | Module); a.b_('claim', VC)
+    a.w(0xE1A050A5); a.cmpi(5, 0x800); a.b_('claim', CS)    # half of it
+    a.mov(0, 26); a.lea(1, 'from'); a.lea(2, 'to'); a.mov(3, 32); a.swi(FSControl)
+    a.check('A', AL)
+    a.finish()
+    a.label('from'); a.text('Docs.Out'); a.label('to'); a.text('Large')
+    return a.done()
+
 def build():
     return {'SwiTest': switest(), 'GenErr': generr(), 'BadSwi': badswi(),
             'Returns': returns(), 'Fault': fault(), 'Undef': undef(),
@@ -1482,7 +1722,8 @@ def build():
             'CtrlTest': handler(), 'ExitTest': exittest(), 'MemTest': bigprog(),
             'WriteTest': writetest(), 'OutTest': outtest(), 'IrqTest': irqtest(), 'VecTest': vectest(), 'KernelTest': kerneltest(),
             'EscTest': esctest(), 'ClockTest': clocktest(), 'TextTest': texttest(),
-            'ModTest': modtest(), 'ConvTest': convtest(), 'HeapTest': heaptest(),
+            'ModTest': modtest(), 'FscTest': fsctest(), 'FscWrite': fscwrite(),
+            'FscAsk': fscask(), 'FscApp': fscapp(), 'ConvTest': convtest(), 'HeapTest': heaptest(),
             'VduTest': vdutest(), 'SpriteTest': spritetest(),
             'SpriteFile': spritefile(), 'Screens': screens(),
             'TestMod': (0xFFA, testmodule())}

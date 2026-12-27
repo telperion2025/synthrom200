@@ -27,7 +27,7 @@ def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None,
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
     return [f'Dir. {of or d}{path}  Option {option}', f'CSD  {d}{csd}',
-            f'Lib. ADFS::{lib or disc}.$', f'URD  ADFS::{urd or disc}.$']
+            f'Lib. ADFS::{lib or disc}' + '.$' * ('$' not in (lib or disc)), f'URD  ADFS::{urd or disc}.$']
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
@@ -107,6 +107,11 @@ CHECKS = [
     ('rmkill TestMod', ['Module not found']),
     ('rmload Hello', ['Not a relocatable module']),
     ('params a', ['Unknown command']),
+    # the filing system control call; the last lines are of the lists it makes
+    ('FscTest', ['FSControl passed'] + where('$.Docs') + ['Note       WR/', NOTE,
+                 'Note        WR/     Text     00:00:00.00 01-Jan-1900 00000014 bytes']
+     + where('$.Docs', lib='BootCamp.$.Docs') + ['Note       WR/']
+     + where('$.Docs', lib='BootCamp.$.Docs') + [NOTE] + HELLO),
     # commands that need no filing system
     ('echo |<Who> is <Who><33>', ['<Who> is SwiTest!']),
     ('setmacro Twice <Who><Who>', []),
@@ -179,6 +184,23 @@ WRITE_CHECKS = [
     ('WriteTest', ['Writing passed']),                  # replaces what it made
     ('OutTest', ['Output passed']),
     ('OutTest', ['Output passed']),
+    ('FscWrite', ['FSControl passed']),
+    ('cdir Asked', []),
+    (['FscAsk', 'y<Stop>', 'q<Stop>'], [
+        'Copy file Docs.Note as Asked.Note (Yes/No/Quiet/Abandon) ? Yes',
+        'File Docs.Note copied as Asked.Note, 20 bytes',
+        'Copy file Docs.Out as Asked.Out (Yes/No/Quiet/Abandon) ? Quiet',
+        'File Docs.Out copied as Asked.Out, 12050 bytes',
+        '2 files copied, total 12070 bytes', 'Copy passed']),
+    (['FscAsk', 'q<Stop>', 'n<Stop>', 'y<Stop>'], [
+        'Copy file Docs.Note as Asked.Note (Yes/No/Quiet/Abandon) ? Quiet',
+        'File Asked.Note already exists. Overwrite (Y/N) ? No',
+        'File Asked.Out already exists. Overwrite (Y/N) ? Yes',
+        'File Docs.Out copied as Asked.Out, 12050 bytes',
+        '1 file copied, total 12050 bytes', 'Copy passed']),
+    (['FscAsk', 'a<Stop>'], ['Copy file Docs.Note as Asked.Note (Yes/No/Quiet/Abandon) ? Abandon',
+                             '0 files copied, total 0 bytes', 'Copy passed']),
+    ('wipe Asked r~c~v', []),
     ('cdir NewDir.Sub', []),
     ('rename Docs.Note Docs.Memo', []),
     ('rename Docs.Memo Memo', []),                      # to another directory
@@ -251,6 +273,9 @@ WRITE_CHECKS = [
     ('delete Data', ['File not found']),
     ('remove Data', []),
     ('Hello', HELLO),
+    ('shutdown', []),
+    ('FscApp', []),                                     # it takes all of the module area
+    ('count Large', ['1 file counted, total 12050 bytes']),
 ]
 
 # On a machine with two floppy drives and two hard discs: the programs on :4,
@@ -671,6 +696,9 @@ def starts(cfg, disc):
         ram, disc = where('$', of='RAM::RamDisc0.'), ['* cat ram:']
         command('cat ram:')
         check('it is there after a soft reset', disc + ram + ['Kept       WR/'])
+        command('FscRam'); time.sleep(5); command('info Kept')
+        check('it can be the temporary filing system', disc + ram + [
+            'Kept       WR/', '* FscRam', 'FSControl passed', '* info Kept', 'File not found'])
         reset('Control_L'); command('cat ram:')
         check('and not after a hard reset', BOOT + disc + ram)
         command('configure ramfssize 0')
@@ -746,7 +774,8 @@ def reading():
     res += pictures('a3000_1m', DISC)
 
     mkadfs.build(SDISC, {'!Boot': (0xFEB, b'Echo from the boot file\n'),
-                         'TestMod': (0xFFA, progs.testmodule()), 'Kind': (0xFFF, KIND)}, option=2)
+                         'TestMod': (0xFFA, progs.testmodule()), 'Kind': (0xFFF, KIND),
+                         'FscRam': progs.fscram()}, option=2)
     res += starts('a3000_1m', SDISC)
 
     mkadfs.build(BDISC, basic_disc())

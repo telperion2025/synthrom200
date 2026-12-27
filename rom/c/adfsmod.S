@@ -9,6 +9,7 @@
 
         .text
         .align  2
+        .global adfs_module
 adfs_module:
         .word   0, 0, 0, 0
         .word   a_title - adfs_module, a_help - adfs_module

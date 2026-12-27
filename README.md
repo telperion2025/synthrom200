@@ -36,7 +36,7 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
 - runs with interrupts on, so the clock ticks and Escape works while a program
   runs, and reads the date and time from the real-time clock;
 - runs kernel commands (`*Set`, `*Show`, `*Eval`, `*If`, `*Key`, `*Exec`,
-  `*Spool`, `*Time`, ...) and 36 filing commands on ADFS floppies (`*Cat`,
+  `*Spool`, `*Time`, ...) and 37 filing commands on ADFS floppies (`*Cat`,
   `*Copy`, `*Type`, `*Build`, `*Wipe`, ...), and reports errors such as
   `Unknown command`;
 - draws text with outline fonts from a disc, smoothed, also in the desktop;

@@ -61,6 +61,12 @@ void ram_disc_reset(u32 soft, u32 pages);       /* ramdisc.c */
 u32 ram_disc_size(void);                        /* bytes */
 u32 ram_disc_sectors(u32 write, u32 sector, u8 *p, u32 n);
 u32 other_directory(u32 ram);
+u32 k_filing_system(u32 ram);
+void fs_none(void);
+int fs_is_none(void);
+void fs_selected(void);                         /* fscontrol.c: by a command */
+void fs_restore(void);                          /* no temporary one */
+extern const struct file_type { u32 type; char name[9]; } file_types[];     /* ends with 0 */
 void disc_in_memory(u32 sectors, int make);     /* disc.c */
 u32 disc_least(u32 drive);
 u32 k_page_shift(void);                         /* kernel.c */
@@ -75,4 +81,9 @@ void disc_changed(u32 d);
 int disc_in_use(u32 d);
 u32 disc_size(u32 d);
 u32 k_drive(const char *s);
+void k_name(const char *s, char *to);
+u32 k_resolve(const char *s, u32 *r);
+int disc_same(const char *a, const char *b, int into);
+void *get_room(u32 n);                          /* wimp.c: in the module area */
+void give_back(void *p);
 #endif
