@@ -47,7 +47,7 @@ void ram_disc_reset(u32 soft, u32 pages)
 {
     u32 size = page_size(), top = APP_END, to, i, n;
     other = none = 0;
-    fs_selected();
+    fs_reset(soft);
     if (soft) pages = DISC_SIZE >> k_page_shift();
     n = (top - 0x8000 - LEAST_LEFT) / size;
     if (pages > n) pages = n;

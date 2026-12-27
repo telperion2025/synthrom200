@@ -122,10 +122,11 @@ static const oserror *along_path(swi_frame *f)
 const oserror *k_path(swi_frame *f)
 {
     const oserror *e;
-    if (depth > 3) return 0;
+    if (depth > 3 || ((f->number & 0xFF) == OS_Find && !f->r0)) return k_fs_call(f);
     depth++;
     e = along_path(f);
     depth--;
+    if (!e) return k_fs_call(f);
     /* The dispatcher counts errors, and those here do not matter. */
     if ((u32)e <= 1) WORD(0x1A08) = f->r11;
     return e;

@@ -15,8 +15,8 @@ scripts/arculator-test.sh.
 import array, math, os, re, sys, time, camp, mkadfs, mkfont, progs
 from PIL import Image
 
-DISC, WDISC, SDISC, BDISC, CDISC, HDISC, *HARD = (
-    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'drive0', 'drive1', 'drive4', 'drive5'))
+DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
+    f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'fs', 'drive0', 'drive1', 'drive4', 'drive5'))
 FDISC = f'{camp.OUT}/format.adf'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELLO = ['Hello from a program', '*']
@@ -514,8 +514,91 @@ C_CHECKS = [
     ('modules', ROM_MODULES),
 ]
 
-def c_disc():
-    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'clib', 'bin')
+# On a disc with the programs in fs/bin: the filing system of the module MemFS,
+# which has a line for each command that reaches it.
+RIGHT = ['00000000 mistakes, the first 00000000, open 00000000']
+FS_CHECKS = [
+    ('rmload MemFS', []),
+    ('FsTest', ['Files of modules: 313 right, 0 wrong']),
+    ('memcheck', RIGHT + ['Shut down 00000000, special Field']),
+    ('rmkill MemFS', []),
+    ('rmload MemFS', []),
+    ('free', [re.compile('Bytes free .*'), re.compile('Bytes used .*')]),
+    ('mem', []),
+    ('free', ['00000000 objects in memory']),
+    ('map', ['Unknown command']),
+    ('save A 8000 +10', []),
+    ('save B 8000 +20 0 0', []),
+    ('cdir Dir', []),
+    ('save Dir.LongNameHere 8000 +30', []),
+    ('cat', ['Dir. Mem:$', 'A B Dir']),
+    ('ex', ['Dir. Mem:$', 'A 00008000 00000010', 'B 00000000 00000020', 'Dir D 00000000 00000000']),
+    ('fileinfo B', ['Full: B 00000000 00000020']),
+    ('access A LR', []),
+    ('delete A', ['Locked']),
+    ('info A', ['A 00008000 00000010 L']),
+    ('access A WR', []),
+    ('rename A C', []),
+    ('rename C B', ['Already exists']),
+    ('settype B Text', []),
+    ('info B', [re.compile('B FFFFFF.. 00000020')]),
+    ('dir Dir', []),
+    ('cat', ['Dir. Mem:Dir', 'LongNameHere']),
+    ('up', []),
+    ('lib Dir', []),
+    ('cat %', ['Dir. Mem:Dir', 'LongNameHere']),
+    ('cat Nope', ['Not found in memory']),
+    ('opt 4,2', []),
+    ('opt 5', ['MemFS cannot do that']),
+    ('info adfs:SwiTest', [re.compile('SwiTest .*')]),
+    # copy, count and wipe; the module has the names in no order
+    ('copy adfs:SwiTest %.* ~c~v', []),
+    ('copy Dir Twin r~c', ['File Dir.LongNameHere copied as Twin.LongNameHere, 48 bytes',
+                           'File Dir.SwiTest copied as Twin.SwiTest, 308 bytes', '2 files copied, total 356 bytes']),
+    ('count *', [re.compile(r'6 files counted, total \d+ bytes')]),
+    ('wipe Twin r~c~v', []),
+    ('cat Twin', ['Not found in memory']),
+    # programs, by their name, from the library and from another filing system
+    ('SwiTest one', ['==', '== SWI tests passed SwiTest one']),
+    ('copy adfs:!App !App r~c~v', []),
+    ('adfs', []),
+    ('mem:Dir.SwiTest two', ['==', '== SWI tests passed mem:Dir.SwiTest two']),
+    ('mem:!App', ['mem:!App', '==', '== SWI tests passed mem:!App.SwiTest three']),
+    ('copy mem:C Back ~c~v', []),
+    ('info Back', [re.compile('Back .* 16 bytes')]),
+    ('SwiTest four', ['==', '== SWI tests passed SwiTest four']),
+    ('mem', []),
+    # text files
+    ('copy adfs:ReadMe Text ~c~v', []),
+    ('type Text', ['This disc was made for the synthrom200 boot camp.', 'Second line.']),
+    ('Text', ['This disc was made for the synthrom200 boot camp.', 'Second line.']),
+    ('enumdir @ Names', []),
+    ('type Names', ['C', 'B', 'Dir', '!App', 'Text', 'Names']),
+    ('spool Log', []),
+    ('echo to the log', ['to the log']),
+    ('spool', []),
+    ('type Log', ['* echo to the log', 'to the log', '* spool']),
+    ('memcheck', RIGHT + [re.compile('Shut down .*')]),
+    ('shutdown', []),
+    ('memcheck', RIGHT + ['Shut down 00000001, special']),
+    ('rmkill MemFS', []),
+    # nothing is selected now; it is again when the module comes back
+    ('cat', ['Disc not found']),
+    ('rmload adfs:MemFS', []),
+    ('cat', ['Dir. Mem:$']),
+    ('adfs', []),
+    ('cat mem:', ['Dir. Mem:$']),
+    ('rmkill MemFS', []),
+    ('info mem:F', ['File not found']),
+]
+
+def fs_disc():
+    run = b'Echo <Obey$Dir>\n<Obey$Dir>.SwiTest three\n'
+    return {**compiled('fs'), 'SwiTest': progs.switest(),
+            '!App': {'!Run': (0xFEB, run), 'SwiTest': progs.switest()}}
+
+def compiled(where):
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), where, 'bin')
     return {n[:-4]: (int(n[-3:], 16), open(os.path.join(d, n), 'rb').read())
             for n in sorted(os.listdir(d))}
 
@@ -785,7 +868,7 @@ def reading():
     res.append(dict(cmd='two notes heard from Arculator', ok=ok, out=got))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {got}', flush=True)
 
-    mkadfs.build(CDISC, c_disc())
+    mkadfs.build(CDISC, compiled('clib'))
     res += session('a3000_1m', CDISC, 'clib', C_CHECKS)
     d = mkadfs.check_disc(CDISC)
     ok = not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
@@ -795,9 +878,12 @@ def reading():
     return res
 
 def discs():
-    """The sessions that are about writing to discs."""
+    """The sessions that are about writing to discs, and the filing system of a module."""
+    mkadfs.build(MDISC, fs_disc())
+    res = session('a3000_1m', MDISC, 'modules', FS_CHECKS)
+
     mkadfs.build(WDISC, progs.writers())
-    res = session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)
+    res += session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)
     d = mkadfs.check_disc(WDISC)
     ok = (not d['unsorted'] and d['overlap'] == 0 and d['lost'] == 0
           and d['names'].get('$.Docs') == ['Memo', 'Out', 'Sub']

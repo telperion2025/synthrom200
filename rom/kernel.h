@@ -27,7 +27,8 @@ static const char *const kernel_calls[] = {
     "kc_hard", "kc_sound", "kc_sound_word", "kc_bell",
     "kc_config", "kc_configure", "kc_boot",
     "kc_ram_area", "kc_filing_system",
-    "kc_disc_map", "kc_address", "kc_set_option" };
+    "kc_disc_map", "kc_address", "kc_set_option",
+    "kc_fs_call", "kc_fs_command", "kc_fs_look", "kc_fs_whole", "kc_fs_base" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {

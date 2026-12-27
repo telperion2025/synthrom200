@@ -96,11 +96,20 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   and the temporary filing system, file types and their names
   (`File$Type_xxx`), attributes, closing and shutting down everything, and
   copying, wiping and counting with all their options. `*Copy`, `*Wipe` and
-  `*Count` do not use it and know fewer options. A module can add its filing
-  system, which then has a name and a number, but selecting it gives an error:
-  the ROM does not call the entry points of filing systems in modules yet.
+  `*Count` do not use it for ADFS and the RAM disc, and know fewer options there.
   Shutting down does not park the heads of hard discs, and the currently
   active object is not kept for an application.
+- **Filing systems of modules** (`rom/c/fsmodule.c`): a module can add its own
+  with `OS_FSControl` 12. It can be selected, or named in front of a file
+  (`Name:File`, `Name#Special:File`, `-Name-File`), and then the ROM calls its
+  `FSEntry_*` routines for `OS_File`, `OS_Find`, `OS_BGet`, `OS_BPut`,
+  `OS_GBPB`, `OS_Args`, `OS_FSControl` and the filing commands, buffers its
+  files as the module asks, and runs programs from it. The commands of `*Copy`,
+  `*Wipe` and `*Count` go through `OS_FSControl` there. Module commands with
+  bit 31 of the information word, such as a `*Free` of its own, work only while
+  it is selected. Directories are listed in the order that the module gives.
+  The filing system's startup text is not printed after a reset.
+  `*Cat` and `*Dir` still ignore a filing system name that nothing knows.
 - **System variables:** 32 variables of up to 255 bytes: strings and
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,

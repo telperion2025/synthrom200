@@ -5,7 +5,8 @@
  *
  * Included by mksynthrom.c.  OS_CLI calls cm_try with the command in r4.  A
  * command here is matched whole, or cut short with a dot ("*FileI."), in any
- * case; "*." is *Cat.  They need ADFS to be the current filing system.
+ * case; "*." is *Cat.  They are for ADFS and RAM; those for a filing system in
+ * a module go to c/fsmodule.c.
  * The table also holds the commands of oscommands.h, which do not; OS_CLI
  * looks for those with cm_try_os before it translates the line.
  *
@@ -246,6 +247,27 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_ADD_IMM(7, 7, 1));
     L("cm_found");
     I(A_ADD_REG(4, 4, 7));                      /* the arguments */
+    /* For a filing system in a module?  r0 = 3 if there is no such command
+     * while one is selected; another module may have it. */
+    I(A_CMP_IMM(6, cm_n_opt));
+    BEQ("cm_try_module");
+    I(A_CMP_IMM(6, CM_FIRST_OS));
+    BHS("cm_do");
+    L("cm_try_module");
+    I(A_MOV_REG(0, 5));
+    I(A_MOV_REG(1, 4));
+    CALL("kc_fs_command");
+    I(A_CMP_IMM(0, 0));
+    BEQ("cm_do");
+    I(A_CMP_IMM(0, 2));
+    I(COND_EQ(A_MOV_IMM(0, 3)));
+    I(COND_LO(A_MOV_IMM(0, 1)));
+    BLS("cm_module_done");
+    CALL("md_raise");
+    I(A_MOV_IMM(0, 1));
+    L("cm_module_done");
+    POP(0x8FF0u);
+    L("cm_do");
     WORK(0, W_VARS);
     I(A_MOV_IMM(1, 0));
     for (uint32_t v = 0; v <= V_ENTRY; v += 4)

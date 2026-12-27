@@ -363,14 +363,31 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* Without a readable disc the other places are not there either, and
      * waiting for the drive again would only take longer. */
     DINFO(0, DI_VALID);
+    I(A_CMN_IMM(5, 1));                         /* it was not on a disc */
+    I(COND_EQ(A_MOV_IMM(0, 1)));
     I(A_CMP_IMM(0, 0));
     I(COND_NE(A_CMP_IMM(10, 0)));
     BNE("st_run_try");
     OW(12, 0);
     I(A_LDR(11, 12, OW_EXPLICIT));
     B("run_none");
-    L("st_run_look");                           /* as oc_resolve, for W_B */
+    /* As oc_resolve, for W_B; in a filing system of a module, r5 and r11 are ~0
+     * and r8 is no more than what a directory has there. */
+    L("st_run_look");
     PUSH(0x4410u);
+    WORK(0, W_B);
+    WORK(1, W_BUF);
+    CALL("kc_fs_look");
+    I(A_CMP_IMM(0, 0));
+    BEQ("st_run_disc");
+    I(A_MOV_IMM(5, 0));
+    I(A_SUB_IMM(5, 5, 1));
+    I(A_MOV_REG(11, 5));
+    WORK(8, W_BUF);
+    I(A_LDR(6, 8, 28));
+    I(A_SUBS_IMM(9, 0, 1));
+    POP(0x8410u);
+    L("st_run_disc");
     WORK(1, W_B);
     CALL("oc_resolve");
     POP(0x8410u);
@@ -476,6 +493,15 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * r11 to r4, which moves on; r8 = 0: of the directory only.  Uses r0-r11. */
     L("st_path");
     PUSH(0x4000u);
+    I(A_CMN_IMM(11, 1));                        /* st_run_look's name */
+    BNE("st_path_entry");
+    WORK(0, W_B);
+    I(A_MOV_REG(1, 4));
+    I(A_MOV_IMM(2, 0));
+    CALL("kc_fs_whole");
+    I(A_MOV_REG(4, 0));
+    POP(0x8000u);
+    L("st_path_entry");
     I(A_SUB_IMM(13, 13, 12));                   /* its name */
     I(A_MOV_REG(2, 13));
     I(A_CMP_IMM(8, 0));
@@ -598,11 +624,19 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BVS("cm_obey_free");
     /* Obey$Dir is where the file is. */
     PUSH(0x0040u);
+    WORK(0, W_A);
+    OW(1, OW_ARENA);
+    I(A_MOV_IMM(2, 1));
+    CALL("kc_fs_whole");
+    I(A_MOV_REG(4, 0));
+    I(A_CMP_IMM(0, 0));
+    BNE("cm_obey_where");
     WORK(1, W_A);
     CALL("oc_resolve");
     OW(4, OW_ARENA);
     I(A_MOV_IMM(8, 0));
     CALL("st_path");
+    L("cm_obey_where");
     OW(1, OW_ARENA);
     I(A_SUB_REG(2, 4, 1));
     OW(5, OW_NAME);

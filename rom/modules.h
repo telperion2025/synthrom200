@@ -1146,6 +1146,13 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BEQ("md_cli_name");
     I(A_TST_IMM(10, 0x40000000u));              /* for *Configure */
     BNE("md_cli_name");
+    I(A_TST_IMM(10, 0x80000000u));              /* only while its own filing */
+    BEQ("md_cli_always");                       /* system is selected? */
+    CALL("kc_fs_base");
+    I(A_LDR(1, 7, MN_BASE));
+    I(A_CMP_R(0, 1));
+    BNE("md_cli_name");
+    L("md_cli_always");
     /* The parameters go on the stack: the command may do others. */
     I(A_SUB_IMM(13, 13, 0x100));
     I(A_MOV_IMM(1, 0));                         /* how many */
