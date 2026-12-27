@@ -85,6 +85,7 @@
 #define VD_COLOURS (VD_MODES + 0x300u)  /* default palettes, 4 x 16 words */
 #define VD_VARS    (VD_COLOURS + 0x100u)        /* where OS_ReadVduVariables 128 to
                                  * 170 are, IN_* below */
+#define VD_MORE    0x79650u     /* struct vdu_mode of modes 16 to 28 */
 #define VD_MASKS   0x79A00u     /* like the table at R2_FONT_EXP_OFF, but with
                                  * all bits of a pixel set */
 #define VD_DOUBLE  0x7BA00u     /* 8 pixels -> 16, 2 bytes */
@@ -108,6 +109,22 @@ static const struct vdu_mode vdu_modes[16] = {
     { 40, 32, 320, 256, 320, 3, 3,  81920, 2, 2,  8, 0 },
     { 80, 25, 640, 250, 320, 2, 2,  80000, 1, 2, 10, 1 },
     { 80, 32, 640, 256, 640, 3, 3, 163840, 1, 2,  8, 1 } };
+/* Those of RISC OS 2 that this ROM cannot show: only OS_ReadModeVariable knows
+ * them, so that sprites made for them are drawn in the right size. */
+static const struct vdu_mode vdu_more[13] = {
+    { 132, 32, 1056, 256,  528, 2, 2, 135168, 1, 2,  8, 0 },
+    { 132, 25, 1056, 250,  528, 2, 2, 132000, 1, 2, 10, 0 },
+    {  80, 64,  640, 512,   80, 0, 0,  40960, 1, 1,  8, 0 },
+    {  80, 64,  640, 512,  160, 1, 1,  81920, 1, 1,  8, 0 },
+    {  80, 64,  640, 512,  320, 2, 2, 163840, 1, 1,  8, 0 },
+    {  80, 64,  640, 512,  640, 3, 3, 327680, 1, 1,  8, 0 },
+    {  96, 36,  768, 288,  384, 2, 2, 110592, 0, 1,  8, 0 },
+    { 144, 56, 1152, 896,  144, 0, 0, 129024, 1, 1, 16, 0 },
+    { 132, 32, 1056, 256, 1056, 3, 3, 270336, 1, 2,  8, 0 },
+    {  80, 60,  640, 480,   80, 0, 0,  38400, 1, 1,  8, 0 },
+    {  80, 60,  640, 480,  160, 1, 1,  76800, 1, 1,  8, 0 },
+    {  80, 60,  640, 480,  320, 2, 2, 153600, 1, 1,  8, 0 },
+    {  80, 60,  640, 480,  640, 3, 3, 307200, 1, 1,  8, 0 } };
 
 #define VD(rd) do { I(A_MOV_IMM(rd, RMA_BASE)); \
                     I(A_ADD_IMM(rd, rd, VD_BASE - RMA_BASE)); } while (0)
@@ -163,6 +180,8 @@ static void vdu_tables(uint8_t *data)
         0, 1, 2, 5, 0, 0, 1, 9, 8, 5, 0, 0, 4, 4, 0, 2 };
     memcpy(data + VD_ROM, extra, sizeof extra);
     memcpy(data + VD_MODES, vdu_modes, sizeof vdu_modes);
+    _Static_assert(VD_VARS + sizeof vars <= VD_MORE && VD_MORE + sizeof vdu_more <= VD_MASKS, "tables overlap");
+    memcpy(data + VD_MORE, vdu_more, sizeof vdu_more);
     /* &BGR, 4 bits each */
     static const uint16_t bbc[8] = { 0x000, 0x00F, 0x0F0, 0x0FF, 0xF00, 0xF0F, 0xFF0, 0xFFF };
     for (unsigned i = 0; i < 64; i++) {
@@ -985,6 +1004,11 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_REG_LSL(4, 4, 0, 5));
     I(A_ADD_REG_LSL(4, 4, 0, 4));
     I(A_CMP_IMM(0, 16));
+    RET();
+    /* The same for modes 16 to 28, after a call of that. */
+    L("vd_more_entry");
+    I(A_ADD_IMM(4, 4, VD_MORE - VD_MODES - sizeof vdu_modes));
+    I(A_CMP_IMM(0, 16 + sizeof vdu_more / sizeof vdu_more[0]));
     RET();
     /* 22: mode */
     L("vd_22");

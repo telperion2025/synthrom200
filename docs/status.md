@@ -132,8 +132,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Other calls** (`rom/calls.h`): `OS_Heap` 0-6, `OS_HeapSort`,
   `OS_ReadArgs`, `OS_PrettyPrint` (no built-in dictionary),
   `OS_ConvertDateAndTime` and the number and file size conversions,
-  `OS_BinaryToDecimal`, `OS_ReadModeVariable` and `OS_CheckModeValid` for modes
-  0-15, `OS_ReadPalette`, `OS_Mouse`, `OS_ValidateAddress`, `OS_UpdateMEMC`.
+  `OS_BinaryToDecimal`, `OS_CheckModeValid` for modes 0-15,
+  `OS_ReadModeVariable` for modes 0-28 (so sprites made for those that cannot
+  be shown have the right size), `OS_ReadPalette`, `OS_Mouse`, `OS_ValidateAddress`, `OS_UpdateMEMC`.
   Memory areas cannot change their size, and key handlers are not called.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,

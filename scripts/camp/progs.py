@@ -1031,13 +1031,16 @@ def convtest():
     # mode variables: columns, colours, scale, row size, depth, height
     for mode, var, want in ((0, 1, 79), (12, 3, 15), (13, 3, 63), (15, 4, 1), (13, 4, 2),
                             (12, 5, 2), (12, 6, 320), (12, 7, 81920), (12, 8, 6),
-                            (15, 9, 3), (3, 0, 5), (8, 11, 639), (8, 12, 255)):
+                            (15, 9, 3), (3, 0, 5), (8, 11, 639), (8, 12, 255),
+                            (16, 11, 1055), (20, 5, 1), (20, 9, 2), (22, 4, 0), (23, 0, 16),
+                            (27, 5, 1), (27, 12, 479), (28, 3, 63)):
         a.mov(0, mode); a.mov(1, var); a.swi(X | ReadModeVariable); a.check('L', CS)
         a.eq('L', 2, want)
     a.ldrv(0, -1); a.mov(1, 2); a.swi(X | ReadModeVariable); a.check('L', CS); a.eq('L', 2, 31)
     a.mov(0, 99); a.mov(1, 2); a.mov(2, 9); a.swi(X | ReadModeVariable); a.check('L', CC)
     a.mov(0, 12); a.swi(X | CheckModeValid); a.check('M', CS)
     a.mov(0, 99); a.swi(X | CheckModeValid); a.check('M', CC)
+    a.mov(0, 27); a.swi(X | CheckModeValid); a.check('M', CC)
     a.movi(0, 0x8000); a.movi(1, 0x9000); a.swi(X | ValidateAddress); a.check('N', CS)
     a.movi(1, 0x1000000); a.swi(X | ValidateAddress); a.check('N', CC)
     a.mov(0, 0); a.mov(1, 16); a.swi(X | ReadPalette); a.check('O', VS); a.eq('O', 2, 0x10)
