@@ -1029,11 +1029,12 @@ def convtest():
     a.ldri(5, 6, 4); a.ldrb(1, 5, 1); a.eq('K', 1, 0xF9); a.ldrb(1, 5, 4); a.eq('K', 1, 0xFF)
     a.ldri(5, 6, 8); a.ldrb(1, 5, 0); a.eq('K', 1, 3); a.ldrb(1, 5, 1); a.eq('K', 1, 0)
     a.ldrb(1, 5, 3); a.eq('K', 1, 7)
+    a.pool_here()
     # mode variables: columns, colours, scale, row size, depth, height
     for mode, var, want in ((0, 1, 79), (12, 3, 15), (13, 3, 63), (15, 4, 1), (13, 4, 2),
                             (12, 5, 2), (12, 6, 320), (12, 7, 81920), (12, 8, 6),
                             (15, 9, 3), (3, 0, 5), (8, 11, 639), (8, 12, 255),
-                            (16, 11, 1055), (20, 5, 1), (20, 9, 2), (22, 4, 0), (23, 0, 16),
+                            (16, 11, 1055), (20, 5, 1), (20, 9, 2), (22, 4, 0), (23, 0, 48),
                             (27, 5, 1), (27, 12, 479), (28, 3, 63)):
         a.mov(0, mode); a.mov(1, var); a.swi(X | ReadModeVariable); a.check('L', CS)
         a.eq('L', 2, want)
@@ -1041,7 +1042,10 @@ def convtest():
     a.mov(0, 99); a.mov(1, 2); a.mov(2, 9); a.swi(X | ReadModeVariable); a.check('L', CC)
     a.mov(0, 12); a.swi(X | CheckModeValid); a.check('M', CS)
     a.mov(0, 99); a.swi(X | CheckModeValid); a.check('M', CC)
-    a.mov(0, 27); a.swi(X | CheckModeValid); a.check('M', CC)
+    # r1 = the mode that this monitor gets instead; 24 needs more memory than 1 MB has
+    for mode, why, other in ((99, -1, 0), (18, -1, 0), (22, -1, 12), (27, -1, 12), (28, -1, 15), (24, -2, -2)):
+        a.mov(0, mode); a.swi(X | CheckModeValid); a.check('M', CC); a.eq('M', 0, why); a.eq('M', 1, other)
+    a.mov(0, 16); a.swi(X | CheckModeValid); a.check('M', CS); a.eq('M', 0, 16)
     a.movi(0, 0x8000); a.movi(1, 0x9000); a.swi(X | ValidateAddress); a.check('N', CS)
     a.movi(1, 0x1000000); a.swi(X | ValidateAddress); a.check('N', CC)
     a.mov(0, 0); a.mov(1, 16); a.swi(X | ReadPalette); a.check('O', VS); a.eq('O', 2, 0x10)
@@ -1086,6 +1090,21 @@ class ScreenChecks(Checks):
         self.lea(0, self.table(*(n for n, _ in pairs), -1)); self.lea(1, 'values')
         self.swi(X | 0x31); self.check(letter, VS)
         self.lea(6, 'values'); self.values(letter, [v for _, v in pairs])
+    def shapes(self, mode, most):   # selects a mode, draws and looks; most: highest colour
+        tint = 192 if most == 63 else 0
+        self.vdu(22, mode, 18, 0, 1,
+                 plot(4, 96, 96), plot(101, 192, 192),              # rectangle
+                 plot(4, 400, 96), plot(4, 600, 96), plot(85, 400, 296),    # triangle
+                 plot(4, 900, 200), plot(157, 996, 200),            # disc
+                 plot(4, 96, 400), plot(5, 400, 400),               # line
+                 plot(69, 800, 600))                                # point
+        self.variables('B', *([(0, 0)] if mode not in (3, 6, 7, 23) else []), (3, most))
+        self.points('C', *((x, y, want, tint if want else 0) for x, y, want in (
+                            (96, 96, 1), (192, 192, 1), (144, 144, 1), (80, 144, 0),
+                            (208, 144, 0), (144, 208, 0), (408, 280, 1), (592, 100, 1),
+                            (560, 240, 0), (900, 200, 1), (900, 296, 1), (900, 304, 0),
+                            (992, 200, 1), (1008, 200, 0), (968, 268, 1), (984, 284, 0),
+                            (240, 400, 1), (240, 404, 0), (800, 600, 1), (816, 600, 0))))
     def finish(self):
         a = self; super().finish()
         a.label('points'); a.w(0xE8B5000F); a.movr(7, 2); a.movr(8, 3)      # LDMIA r5!,{r0-r3}
@@ -1105,23 +1124,9 @@ class ScreenChecks(Checks):
 def vdutest():
     """Modes, colours, windows, plotting and what the screen then holds."""
     a = ScreenChecks('VDU', b'VduTest'); vdu, points, variables = a.vdu, a.points, a.variables
-    shapes = (plot(4, 96, 96) + plot(101, 192, 192) +           # rectangle
-              plot(4, 400, 96) + plot(4, 600, 96) + plot(85, 400, 296) +    # triangle
-              plot(4, 900, 200) + plot(157, 996, 200) +         # disc
-              plot(4, 96, 400) + plot(5, 400, 400) +            # line
-              plot(69, 800, 600))                               # point
     for mode in range(16):
-        most = {0: 1, 1: 3, 2: 15, 3: 63}[(0, 1, 2, 0, 0, 1, 0, 2, 1, 2, 3, 1, 2, 3, 2, 3)[mode]]
-        tint = 192 if most == 63 else 0
-        vdu(22, mode, 18, 0, 1, shapes)
-        variables('B', (0, 0), (3, most)) if mode not in (3, 6, 7) else variables('B', (3, most))
-        points('C', *((x, y, want, tint if want else 0) for x, y, want in (
-                           (96, 96, 1), (192, 192, 1), (144, 144, 1), (80, 144, 0),
-                           (208, 144, 0), (144, 208, 0), (408, 280, 1), (592, 100, 1),
-                           (560, 240, 0), (900, 200, 1), (900, 296, 1), (900, 304, 0),
-                           (992, 200, 1), (1008, 200, 0), (968, 268, 1), (984, 284, 0),
-                           (240, 400, 1), (240, 404, 0), (800, 600, 1), (816, 600, 0))),
-               (1280, 0, -1), (0, -4, -1))
+        a.shapes(mode, {0: 1, 1: 3, 2: 15, 3: 63}[(0, 1, 2, 0, 0, 1, 0, 2, 1, 2, 3, 1, 2, 3, 2, 3)[mode]])
+        points('C', (1280, 0, -1), (0, -4, -1))
     # actions, outlines, fills, windows, the origin, relative points and copies
     vdu(22, 12, 18, 0, 6, plot(4, 0, 0), plot(101, 200, 200), 18, 3, 3, plot(4, 100, 0),
         plot(101, 300, 200), 18, 1, 1, plot(69, 50, 50), 18, 2, 3, plot(69, 60, 60),
@@ -1223,6 +1228,53 @@ class SpriteChecks(ScreenChecks):
         self.ldrv(1, address or self.AREA); self.ldrv(2, size); self.w(0xE5812000)
         self.mov(2, 16); self.w(0xE5812008); self.ldrv(0, 256 + 9); self.swi(X | 0x2E)
         self.check(letter, VS)
+
+# number: columns, rows, highest colour, shifts for x and y, bytes in a row, pixel rows, flags
+MODES = {16: (132, 32, 15, 1, 2, 528, 256, 0), 17: (132, 25, 15, 1, 2, 528, 250, None),
+         18: (80, 64, 1, 1, 1, 80, 512, 0), 19: (80, 64, 3, 1, 1, 160, 512, 0),
+         20: (80, 64, 15, 1, 1, 320, 512, 0), 21: (80, 64, 63, 1, 1, 640, 512, 0),
+         23: (144, 56, 1, 1, 1, 144, 896, 48), 24: (132, 32, 63, 1, 2, 1056, 256, 0),
+         25: (80, 60, 1, 1, 1, 80, 480, 0), 26: (80, 60, 3, 1, 1, 160, 480, 0),
+         27: (80, 60, 15, 1, 1, 320, 480, 0), 28: (80, 60, 63, 1, 1, 640, 480, 0)}
+
+def modetest(mode, screen=327680):
+    """Mode16 to Mode28: a mode that a 50 Hz monitor does not show, or a wide one."""
+    a = ScreenChecks(f'Mode {mode}', f'Mode{mode}'.encode()); vdu, points = a.vdu, a.points
+    cols, rows, most, xe, ye, row, high, flags = MODES[mode]
+    wide = row * 8 // {1: 1, 3: 2, 15: 4, 63: 8}[most]
+    w, h, px, py = wide << xe, high << ye, 1 << xe, 1 << ye
+    tint = 192 if most == 63 else 0
+    def look(letter, *checks): points(letter, *((x, y, c, tint if c > 0 else c) for x, y, c in checks))
+    a.mov(0, mode); a.swi(X | CheckModeValid); a.check('D', CS); a.eq('D', 0, mode)
+    for v, want in enumerate((flags, cols - 1, rows - 1, most, xe, ye, row, row * high)):
+        if want is not None:
+            a.mov(0, mode); a.mov(1, v); a.swi(X | ReadModeVariable)
+            a.check('D', CS); a.eq('D', 2, want)
+    a.shapes(mode, most)
+    a.variables('E', (1, cols - 1), (2, rows - 1), (4, xe), (5, ye), (6, row), (7, row * high),
+                (11, wide - 1), (12, high - 1), (150, screen), (256, cols), (257, rows))
+    a.mov(0, 135); a.swi(X | Byte); a.eq('E', 2, mode)
+    # the corners, and a triangle over all of the screen
+    vdu(12, plot(69, w - px, h - py), plot(69, 0, h - py), plot(69, w - px, 0))
+    look('F', (w - px, h - py, 1), (0, h - py, 1), (w - px, 0, 1), (0, 0, 0), (w, 0, -1), (0, h, -1),
+         (w - 2 * px, h - py, 0), (w - px, h - 2 * py, 0))
+    vdu(16, plot(4, 0, 0), plot(4, w - px, 0), plot(85, 0, h - py))
+    look('G', (0, 0, 1), (0, h - 16, 1), (w - 16, 0, 1), (w // 4, h // 2, 1), (w // 2 - 16, h // 2 - 16, 1),
+         (w // 2 + 16, h // 2 + 16, 0), (w // 4, 3 * h // 4 + 16, 0), (3 * w // 4 + 16, h // 4, 0))
+    # a parallelogram as high as the screen, and copies up and down of a high block
+    vdu(16, plot(4, 100, 0), plot(4, 300, 0), plot(117, w - px, h - py))
+    look('H', (104, 0, 1), (w - 8, h - py, 1), (90, 0, 0), (w - 220, h - py, 0),
+         ((w + 200) // 2, h // 2, 1), (w // 2 - 120, h // 2, 0))
+    vdu(16, plot(4, 40, 40), plot(101, 80, h - 200), plot(4, 40, 40), plot(4, w // 2, h - 200),
+        plot(190, 40, 80), plot(4, 40, 40), plot(4, w // 2, 78), plot(190, w // 2 - 20, 40))
+    look('I', (40, 40, 1), (40, h - 160, 1), (80, h - 160, 1), (84, h - 160, 0), (40, h - 156, 0),
+         (w // 2 - 20, 40, 1), (w // 2 + 20, 76, 1), (w // 2 + 24, 60, 0), (w // 2, 100, 0))
+    # text at the end of the last row, which scrolls
+    vdu(12, 31, cols - 2, rows - 1, 'Q', 31, 3, rows - 1, 'R', 10)
+    vdu(31, cols - 2, rows - 2)
+    a.mov(0, 135); a.swi(X | Byte); a.eq('K', 1, ord('Q'))
+    vdu(30, 11, 31, 3, rows - 1); a.mov(0, 135); a.swi(X | Byte); a.eq('K', 1, ord('R'))
+    a.finish(); return a.done()
 
 def spritetest():
     """OS_SpriteOp: areas, making, changing and plotting sprites, and drawing
@@ -1368,24 +1420,28 @@ MANY = [(1, RED), (2, GREEN), (4, BLUE), (7, WHITE)]
 MOST = [(3, RED), (12, GREEN), (48, BLUE), (63, WHITE)]
 SCREENS = [(0, TWO), (1, FOUR), (2, MANY), (4, TWO), (5, FOUR), (8, FOUR), (9, MANY), (10, MOST),
            (12, MANY), (13, MOST), (15, MOST)]
+NEW_SCREENS = [(16, MANY), (17, MANY), (18, TWO), (19, FOUR), (20, MANY), (21, MOST), (24, MOST),
+               (25, TWO), (26, FOUR), (27, MANY), (28, MOST)]
 
 LONG = 2 + 4 * 15
 
-def screens():
-    """Fills the screen in each of SCREENS and waits for a key after each."""
+def screens(shown=SCREENS):
+    """Fills the screen in each of these modes and waits for a key after each."""
     a = Asm()
-    a.adr(4, 'data'); a.mov(6, len(SCREENS))
+    a.adr(4, 'data'); a.mov(6, len(shown))
     a.label('screen'); a.mov(5, LONG)
     a.label('next'); a.w(0xE4D40001); a.swi(WriteC); a.w(0xE2555001); a.b_('next', NE)
     a.swi(ReadC); a.w(0xE2566001); a.b_('screen', NE)
     a.swi(WriteI + 22); a.swi(WriteI + 0); a.swi(Exit)
     a.label('data')
-    for mode, quarters in SCREENS:
+    for mode, quarters in shown:
         codes = bytes([22, mode])
+        w, h = 640, 512                 # of a quarter
+        if mode in MODES:
+            w, h = {528: 1056, 1056: 1056}.get(MODES[mode][5], 640), MODES[mode][6] << MODES[mode][4] >> 1
         for i, (colour, _) in enumerate(quarters):
-            x, y = i % 2 * 640, i // 2 * 512
-            codes += bytes([18, 0, colour, 25, 4]) + struct.pack('<hh', x, y)
-            codes += bytes([25, 101]) + struct.pack('<hh', x + 639, y + 511)
+            x, y = i % 2 * w, i // 2 * h
+            codes += bytes([18, 0, colour]) + plot(4, x, y) + plot(101, x + w - 1, y + h - 1)
         a.b += codes.ljust(LONG, b'\x06')
     a.b += bytes(-len(a.b) % 4)
     return a.done()

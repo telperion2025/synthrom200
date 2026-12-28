@@ -228,7 +228,8 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(7, 10, 48));
     I(A_MUL(8, 7, 6));                          /* its offset */
     I(A_ADD_REG(7, 7, 8));
-    I(A_CMP_IMM(7, VIDEO_SIZE));
+    VIDEO_LIMIT(12);
+    I(A_CMP_R(7, 12));
     BHI("by_bank_end");
     I(A_STRB(1, 4, BY(250)));
     I(A_CMP_IMM(0, 113));
@@ -294,6 +295,8 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     V(2, VD_CELLH);
     I(A_MUL(3, 1, 2));
     I(A_ADD_REG(3, 3, 8));
+    I(A_CMP_IMM(2, 16));                        /* each row is there twice */
+    I(COND_EQ(A_ADD_REG(3, 3, 8)));
     V(1, VD_YMAX);
     I(A_SUB_REG(1, 1, 3));
     CALL("gp_address");

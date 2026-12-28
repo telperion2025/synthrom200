@@ -47,6 +47,7 @@ CFG = {
     'a540_8m_arm3':      ('a540',   4, 2, 8192,  'standard', 0, 0),
     'a540_16m_arm3':     ('a540',   4, 2, 16384, 'standard', 0, 0),
     'a3000_1m_multisync':('a3000',  0, 1, 1024,  'multisync',0, 0),
+    'a3000_4m_multisync':('a3000',  0, 1, 4096,  'multisync',0, 0),
     'a3000_1m_vga':      ('a3000',  0, 1, 1024,  'vga',      0, 0),
     'a440_4m_mono':      ('a440/1', 0, 1, 4096,  'mono',     0, 1),
     'a3010_1m_arm250':   ('a3010',  1, 2, 1024,  'standard', 1, 0),
@@ -84,17 +85,18 @@ def save(name, obj):
     json.dump(obj, open(f'{OUT}/{name}.json', 'w'), indent=1)
 
 def screen_text(png):
-    """Decode a 640x512 (line-doubled 640x256 1bpp) capture into 32 text rows."""
+    """Decode a capture of 8x8 cells into text rows.  Each of their rows is two in
+    the picture, as in mode 0 (640x256) and mode 23, but not at a height of 480."""
     im = Image.open(png).convert('L')
     w, h = im.size
     px = im.load()
-    rows = []
-    for cy in range(h // 16):
+    rows, tall = [], 1 if h == 480 else 2
+    for cy in range(h // (8 * tall)):
         line = ''
         for cx in range(w // 8):
-            cell = tuple(''.join('#' if px[cx * 8 + 1 + k, (cy * 8 + r) * 2] > 128 else '.'
+            cell = tuple(''.join('#' if px[cx * 8 + 1 + k, (cy * 8 + r) * tall] > 128 else '.'
                                  for k in range(5)) for r in range(8))
-            if all(px[cx * 8 + k, (cy * 8 + 7) * 2] > 128 for k in range(8)):
+            if all(px[cx * 8 + k, (cy * 8 + 7) * tall] > 128 for k in range(8)):
                 cell = cell[:7] + ('.....',)    # the text cursor
             line += FONTMAP.get(cell, '\x7f')
         rows.append(line.rstrip())
@@ -141,7 +143,8 @@ class Hang(Exception):
 
 class Session:
     def __init__(self, cfg='a3000_1m', disc=None, tag=None, display=None, extra_env=None, rom=None,
-                 others=(), cmos=PROMPT):
+                 others=(), cmos=PROMPT, area='1280x1024'):
+        self.area = area            # a window takes at most 4/5 of it
         self.cfg, self.rom, self.disc, self.others = cfg, rom or ROM, disc, others
         self.cmos = cmos
         self.tag = tag or cfg
@@ -161,7 +164,7 @@ class Session:
         shutil.copy(self.rom, f'{ARC}/roms/riscos200/rom')
         cfgname = write_cfg(self.cfg, self.disc, self.others)
         write_cmos(cfgname, self.cmos)
-        self.xvfb = subprocess.Popen(['Xvfb', self.display, '-screen', '0', '1280x1024x24'],
+        self.xvfb = subprocess.Popen(['Xvfb', self.display, '-screen', '0', self.area + 'x24'],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(1)
         self.logf = open(self.log, 'w')

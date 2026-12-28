@@ -142,7 +142,8 @@ int text_length(const char *s)
     for (n = 0; (u8)s[n] >= ' '; n++) ;
     return n;
 }
-/* x, y = the top left corner of n characters of 16 by 32. */
+/* x, y = the top left corner of n characters of 16 by 32.  In modes with square
+ * pixels they are only 16 high, in the middle of that. */
 void text_at(int x, int y, const char *s, int n, u32 colour)
 {
     int skip = (W->clip.x0 - x) / 16, most;
@@ -151,7 +152,7 @@ void text_at(int x, int y, const char *s, int n, u32 colour)
     if (n > most) n = most;
     if (n <= 0 || y <= W->clip.y0 || y - 32 >= W->clip.y1) return;
     set_colour(colour);
-    os(OS_Plot, 4, x, y - W->dy, 0);
+    os(OS_Plot, 4, x, y - (W->dy == 2 ? 10 : W->dy), 0);
     os(OS_WriteN, (u32)s, n, 0, 0);
 }
 
@@ -624,13 +625,20 @@ void wimp_pointer(int on)
         "122221          " "1222221         " "12222221        " "122222221       "
         "1222222221      " "122222111111    " "12212221        " "121 12221       "
         "11  12221       " "     12221      " "     12221      " "      111       ";
-    u8 image[64], block[12] = { 0, 1, 4, 16, 0, 0 };
+    u8 image[128], block[12] = { 0, 1, 4, 16, 0, 0 };
     if (on) {
-        for (int i = 0; i < 64; i++) {
-            image[i] = 0;
-            for (int j = 0; j < 4; j++)
-                image[i] |= (arrow[i * 4 + j] == ' ' ? 0 : arrow[i * 4 + j] == '1' ? 1 : 2) << 2 * j;
+        /* Mode 23 has pointers of black (1) and white (3), and their pixels are
+         * four of its own wide: half of the columns, and each row twice. */
+        int mono = (BLOCK(36) & 0x7F) == 23;
+        mem_set(image, 0, sizeof image);
+        for (int i = 0; i < 256; i++) {
+            u32 c = arrow[i] == ' ' ? 0 : arrow[i] == '1' ? 1 : mono ? 3 : 2;
+            int x = i & 15, y = i >> 4;
+            if (!mono) image[y * 4 + x / 4] |= c << 2 * (x & 3);
+            else if (!(x & 1))
+                image[y * 8 + x / 8] |= c << (x & 6), image[y * 8 + 4 + x / 8] |= c << (x & 6);
         }
+        if (mono) block[3] = 32;
         u32 a = (u32)image;
         for (int i = 0; i < 4; i++) block[6 + i] = a >> 8 * i;
         os(OS_Word, 21, (u32)block, 0, 0);

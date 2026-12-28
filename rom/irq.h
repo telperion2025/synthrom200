@@ -177,6 +177,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 0x82));
     I(A_STRB(0, 12, 0x28));                     /* keyboard receive, sound */
     CALL("ck_memory");
+    CALL("vd_monitor");
     CALL("ck_read");
     CALL("ck_var_make");
     OW(0, OW_MODULES);

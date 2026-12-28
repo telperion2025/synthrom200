@@ -21,7 +21,7 @@ enum { SIZE = 240, YEAR = 128 };                /* bytes; two for the year */
 enum { NUMBER = 0xFF };                         /* the option takes one */
 enum { FLAGS = 15, ALL = 2 };                   /* a byte; its bit: Ignore without a number */
 
-static const struct option { char name[10]; u8 at, shift, bits, value; } options[] = {
+static const struct option { char name[12]; u8 at, shift, bits, value; } options[] = {
     { "Boot", 16, 4, 1, 1 },
     { "Caps", 11, 3, 3, 4 },
     { "Delay", 12, 0, 8, NUMBER },
@@ -30,12 +30,13 @@ static const struct option { char name[10]; u8 at, shift, bits, value; } options
     { "FontSize", 134, 0, 8, NUMBER },          /* the font cache, in 4K */
     { "Ignore", 14, 0, 8, NUMBER },             /* not printed */
     { "Language", 185, 0, 8, NUMBER },
+    { "MonitorType", 133, 2, 2, NUMBER },       /* for the next change of mode */
     { "NoBoot", 16, 4, 1, 0 },
     { "NoCaps", 11, 3, 3, 2 },
     { "Print", 15, 5, 3, NUMBER },              /* the kind of printer */
     { "RamFsSize", 144, 0, 8, NUMBER },         /* the RAM disc, in pages */
     { "Repeat", 13, 0, 8, NUMBER } };
-enum { BOOT, CAPS, DELAY, DRIVE, FLOPPIES, FONTSIZE, IGNORE, LANGUAGE, NOBOOT, NOCAPS,
+enum { BOOT, CAPS, DELAY, DRIVE, FLOPPIES, FONTSIZE, IGNORE, LANGUAGE, MONITOR, NOBOOT, NOCAPS,
        PRINT, RAMSIZE, REPEAT, OPTIONS };
 
 enum { BOOT_FILE, START, PROMPT };              /* what k_boot does next */
@@ -122,7 +123,7 @@ static void show(u32 n)
     if (n == IGNORE && CMOS[FLAGS] & ALL) text("No");
     text(options[n].name);
     if (options[n].value == NUMBER && !(n == IGNORE && CMOS[FLAGS] & ALL)) {
-        text(gap + str_len(options[n].name));
+        text(n == MONITOR ? " " : gap + str_len(options[n].name));
         digits[4] = unit(n) ? 'K' : 0;
         digits[5] = 0;
         do digits[--i] = '0' + v % 10; while (v /= 10);

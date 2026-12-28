@@ -939,7 +939,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_SUB_IMM(7, 7, 1));                      /* the top row */
     I(A_LDR(0, 12, SP_FLAGS));
     I(A_TST_IMM(0, 16));
-    I(COND_NE(A_ADD_IMM(5, 11, VD_ROW)));
+    I(COND_NE(A_MOV_IMM(5, ROW_BUF)));
     L("sp_draw_row");
     SP(12);
     I(A_MOV_REG(0, 5));
@@ -966,8 +966,8 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     /* A row of the graphics background colour.  Uses r0-r2. */
     L("sp_fill");
     V(0, VD_GBW);
-    I(A_ADD_IMM(1, 11, VD_ROW));
-    I(A_MOV_IMM(2, 164));
+    I(A_MOV_IMM(1, ROW_BUF));
+    I(A_MOV_IMM(2, ROW_SIZE / 4));
     L("sp_fill_word");
     I(A_STR_POST(0, 1, 4));
     I(A_SUBS_IMM(2, 2, 1));
@@ -1062,8 +1062,8 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     SP(12);
     I(A_LDR(8, 12, SP_MASK));
     I(A_CMP_IMM(8, 0));
-    I(COND_NE(A_ADD_IMM(8, 11, VD_EDGE)));
-    I(A_ADD_IMM(0, 11, VD_ROW));
+    I(COND_NE(A_MOV_IMM(8, ROW_BUF + ROW_SIZE)));
+    I(A_MOV_IMM(0, ROW_BUF));
     I(A_MOV_IMM(1, 0));
     I(A_LDR(2, 12, SP_X0));
     I(A_MOV_REG(3, 7));
@@ -1072,11 +1072,11 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     L("sp_slow_next");
     I(A_ADD_IMM(4, 4, 1));
     B("sp_slow_row");
-    /* The visible part of row r5, as it will be on the screen -> VD_ROW, its
-     * mask -> VD_EDGE.  Uses r0-r3, r12. */
+    /* The visible part of row r5, as it will be on the screen -> ROW_BUF, its
+     * mask after it.  Uses r0-r3, r12. */
     L("sp_line");
     PUSH(0x4FF0u);
-    I(A_ADD_IMM(10, 11, VD_ROW));
+    I(A_MOV_IMM(10, ROW_BUF));
     SP(11);
     I(A_LDR(0, 11, SP_ROWLEN));
     I(A_MUL(1, 5, 0));
@@ -1119,7 +1119,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_CMP_IMM(0, 0));
     BNE("sp_line_shift");
     I(A_CMP_IMM(7, 32));
-    I(COND_EQ(A_STR(9, 10, VD_EDGE - VD_ROW)));
+    I(COND_EQ(A_STR(9, 10, ROW_SIZE)));
     I(COND_EQ(A_STR_POST(8, 10, 4)));
     I(COND_EQ(A_MOV_IMM(7, 0)));
     I(COND_EQ(A_MOV_IMM(8, 0)));
@@ -1134,7 +1134,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BHS("sp_line_step");
     I(A_SUBS_IMM(2, 2, 1));
     BNE("sp_line_pixel");
-    I(A_STR(9, 10, VD_EDGE - VD_ROW));
+    I(A_STR(9, 10, ROW_SIZE));
     I(A_STR(8, 10, 0));
     POP(0x4FF0u);
     SPV(0, SP_FLAGS);
@@ -1155,7 +1155,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     TO(0x0B000000u, "sp_need");
     CALL("sp_look");
     SPV(0, SP_ROWLEN);
-    I(A_CMP_IMM(0, 656));                       /* room in VD_ROW */
+    I(A_CMP_IMM(0, ROW_BYTES));                 /* room in ROW_BUF */
     SP_FAIL_ON(IF_HI, E_SPRITESIZE);
     I(A_CMP_IMM(6, 61));
     SPV(7, SP_IMAGE);
@@ -1272,25 +1272,17 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_LDR(0, 8, S_MODE));
     SV(0, VD_MODE);
     I(A_STR(0, 10, B_MODE));
-    I(A_CMP_IMM(0, 16));                        /* higher modes: one like it */
-    BLO("sp_begin_mode");
-    CALL("sp_mode");
-    I(A_CMP_IMM(0, 1));
-    I(COND_LO(A_MOV_IMM(0, 0)));
-    I(COND_EQ(A_MOV_IMM(0, 8)));
-    I(COND_HI(A_ADD_IMM(0, 0, 10)));            /* 2, 3 -> 12, 13 */
-    I(A_CMP_IMM(0, 13));
-    I(COND_EQ(A_MOV_IMM(0, 15)));
-    L("sp_begin_mode");
     CALL("vd_mode_entry");
     static const uint8_t kept[][2] = { { 20, VD_BPP }, { 24, VD_BPC }, { 32, VD_XEIG },
-        { 36, VD_YEIG }, { 40, VD_CELLH } };
+        { 36, VD_YEIG } };
     for (unsigned i = 0; i < sizeof kept / sizeof kept[0]; i++) {
         I(A_LDR(0, 4, kept[i][0]));
         SV(0, kept[i][1]);
     }
     V(1, VD_BPC);
     I(A_STR(1, 10, 44));
+    I(A_MOV_IMM(0, 8));                         /* the height of a character */
+    SV(0, VD_CELLH);
     SP(12);
     I(A_LDR(2, 12, SP_W));
     I(A_STR(2, 10, 52));
@@ -1300,9 +1292,6 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     SV(2, VD_XMAX);
     I(A_LDR(2, 12, SP_H));
     I(A_STR(2, 10, 56));
-    I(A_CMP_IMM(0, 10));                        /* the height of a character */
-    I(COND_EQ(A_MOV_IMM(0, 8)));
-    SV(0, VD_CELLH);
     I(A_LSR_IMM(3, 2, 3));
     I(A_STR(3, 10, B_ROWS));
     I(A_SUB_IMM(2, 2, 1));
@@ -1361,7 +1350,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     /* r3 = not 0: with the palette */
     L("sp_screen_save");
     CALL("sp_screen");
-    I(A_ADD_IMM(1, 11, VD_ROW));                /* the header */
+    I(A_MOV_IMM(1, ROW_BUF));                    /* the header */
     I(A_MOV_IMM(0, 0));
     for (unsigned i = 0; i < 14; i++) I(A_STR(0, 1, 4 * i));
     I(A_MOV_IMM(0, 1));
@@ -1411,7 +1400,8 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_ADD_REG_LSL(0, 0, 3, 2));
     I(A_STR(0, 1, S_NEXT));
     I(A_ADD_IMM(0, 0, 16));
-    I(A_STR(0, 11, VD_ROW + 8));                /* the end of the file */
+    I(A_MOV_IMM(2, ROW_BUF));
+    I(A_STR(0, 2, 8));                          /* the end of the file */
     PUSH(0x0010u);
     I(A_ADD_IMM(1, 1, S_HEADER));
     I(A_MOV_REG(0, 9));
@@ -1419,7 +1409,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     POP(0x0010u);
     I(A_MOV_IMM(0, 0x80));
     CALL("sp_file_open");
-    I(A_ADD_IMM(2, 11, VD_ROW));
+    I(A_MOV_IMM(2, ROW_BUF));
     I(A_ADD_IMM(3, 9, S_HEADER + 12));
     I(A_MOV_IMM(0, 2));
     CALL("sp_file_bytes");
@@ -1447,20 +1437,21 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     L("sp_screen_load");
     I(A_MOV_IMM(0, 0x40));
     CALL("sp_file_open");
-    I(A_ADD_IMM(2, 11, VD_ROW));
+    I(A_MOV_IMM(2, ROW_BUF));
     I(A_MOV_IMM(3, 12));
     I(A_MOV_IMM(0, 4));
     CALL("sp_file_bytes");
-    V(4, VD_ROW);
+    I(A_MOV_IMM(5, ROW_BUF));
+    I(A_LDR(4, 5, 0));
     I(A_CMP_IMM(4, 0));
-    V(4, VD_ROW + 4);
+    I(A_LDR(4, 5, 4));
     I(COND_NE(A_CMP_IMM(4, 16)));               /* one at the start of it */
     BNE("sp_file_short");
-    I(A_ADD_IMM(2, 11, VD_ROW));
+    I(A_MOV_IMM(2, ROW_BUF));
     I(A_MOV_IMM(3, S_HEADER));
     I(A_MOV_IMM(0, 4));
     CALL("sp_file_bytes");
-    I(A_ADD_IMM(8, 11, VD_ROW));
+    I(A_MOV_IMM(8, ROW_BUF));
     CALL("sp_look");
     I(A_LDR(4, 8, S_IMAGE));
     I(A_SUBS_IMM(4, 4, S_HEADER));              /* bytes of palette */
@@ -1469,7 +1460,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     V(1, VD_BPC);
     SPV(5, SP_ROWLEN);
     I(A_CMP_R(0, 1));
-    I(COND_EQ(A_CMP_IMM(5, 656)));
+    I(COND_EQ(A_CMP_IMM(5, ROW_BYTES)));
     BHI("sp_screen_load_bad");
     I(A_CMP_R(0, 1));
     BNE("sp_screen_load_bad");
@@ -1478,12 +1469,12 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_CMP_IMM(4, 0));
     I(A_MOV_REG(3, 4));
     BEQ("sp_screen_load_rows");
-    I(A_ADD_IMM(2, 11, VD_ROW));
+    I(A_MOV_IMM(2, ROW_BUF));
     I(A_MOV_IMM(0, 4));
     CALL("sp_file_bytes");
     I(A_MOV_IMM(6, 0));
     L("sp_screen_load_colour");
-    I(A_ADD_IMM(0, 11, VD_ROW));
+    I(A_MOV_IMM(0, ROW_BUF));
     I(A_ADD_REG_LSL(0, 0, 6, 3));
     I(A_LDR(1, 0, 0));                          /* &BBGGRR00 -> &BGR */
     I(A_LSR_IMM(2, 1, 12));
@@ -1506,12 +1497,12 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_ADD_REG(7, 7, 6));
     L("sp_screen_load_row");
     I(A_SUB_IMM(7, 7, 1));
-    I(A_ADD_IMM(2, 11, VD_ROW));
+    I(A_MOV_IMM(2, ROW_BUF));
     I(A_MOV_REG(3, 5));
     I(A_MOV_IMM(0, 4));
     CALL("sp_file_bytes");
     PUSH(0x0040u);
-    I(A_ADD_IMM(0, 11, VD_ROW));
+    I(A_MOV_IMM(0, ROW_BUF));
     SPV(1, SP_FIRST);
     V(2, VD_WL);
     I(A_MOV_REG(3, 7));

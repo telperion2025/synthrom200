@@ -16,6 +16,7 @@
  *
  * r11 = VD_BASE throughout; routines keep r4-r11 unless they say otherwise.
  */
+#include <stddef.h>
 #ifndef ROM_VDU_H
 #define ROM_VDU_H
 
@@ -66,11 +67,17 @@
 #define VD_ELL     0x0D0u       /* ellipse: cx, cy, a, b, shear, filled, ... */
 #define VD_ACTION  0x0F0u       /* gp_blit: as in GCOL */
 #define VD_SPRITE  0x0F4u       /* not 0: drawing into a sprite, see sprites.h */
-#define VD_ROW     0x100u       /* part of a pixel row, for copies: 164 words */
+#define VD_POINTX  0x100u       /* where the pointer is for pixel 0, 0 of the */
+#define VD_POINTY  0x104u       /* screen, for the VIDC; see c/kernel.c */
+#define VD_MONO    0x108u       /* not 0: mode 23, 4 pixels in one of the VIDC */
+#define VD_EDGEY   0x10Cu       /* the first row of those at VD_EDGE */
 #define VD_CURSOR  0x0F8u       /* not 0: the text cursor is on the screen; see
                                  * c/kernel.c, and VD_APPEND in oscalls.h */
 #define VD_ECF     0x3F8u       /* 0, or drawing with this pattern of ECF_TABLE;
                                  * bits 0-2: the action */
+#define ROW_BUF    0x2200u      /* part of a pixel row, for copies, and as much */
+#define ROW_SIZE   0x440u       /* for the mask of sprites: a row of mode 24 and */
+#define ROW_BYTES  1056u        /* what there is before it in its first word */
 #define VD_ARC     0x400u       /* the part of an ellipse to draw, see el_span */
 #define VD_EDGE    0x400u       /* leftmost and rightmost x of 256 rows; or the
                                  * points of a flood fill */
@@ -82,17 +89,19 @@
 
 #define VD_ROM     0x79200u     /* ROM offsets: bytes after each code */
 #define VD_MODES   (VD_ROM + 0x20u)     /* struct vdu_mode */
-#define VD_COLOURS (VD_MODES + 0x300u)  /* default palettes, 4 x 16 words */
+#define VD_COLOURS (VD_MODES + 0x570u)  /* default palettes, 4 x 16 words */
 #define VD_VARS    (VD_COLOURS + 0x100u)        /* where OS_ReadVduVariables 128 to
                                  * 170 are, IN_* below */
-#define VD_MORE    0x79650u     /* struct vdu_mode of modes 16 to 28 */
+#define VD_TIMES   (VD_VARS + 0x30u)    /* struct vdu_times */
 #define VD_MASKS   0x79A00u     /* like the table at R2_FONT_EXP_OFF, but with
                                  * all bits of a pixel set */
 #define VD_DOUBLE  0x7BA00u     /* 8 pixels -> 16, 2 bytes */
 #define VD_ROMEND  0x7BC00u
 
-struct vdu_mode { uint32_t cols, rows, x, y, bpr, bpp, bpc, size, xeig, yeig, cellh, fast; };
-static const struct vdu_mode vdu_modes[16] = {
+/* times: which of vdu_times.  c/kernel.c knows which monitors show a mode, and
+ * reads bpp and size here. */
+struct vdu_mode { uint32_t cols, rows, x, y, bpr, bpp, bpc, size, xeig, yeig, cellh, times; };
+static const struct vdu_mode vdu_modes[29] = {
     { 80, 32, 640, 256,  80, 0, 0,  20480, 1, 2,  8, 1 },
     { 40, 32, 320, 256,  80, 1, 1,  20480, 2, 2,  8, 0 },
     { 20, 32, 160, 256, 160, 2, 3,  40960, 3, 2,  8, 0 },
@@ -108,23 +117,38 @@ static const struct vdu_mode vdu_modes[16] = {
     { 80, 32, 640, 256, 320, 2, 2,  81920, 1, 2,  8, 1 },
     { 40, 32, 320, 256, 320, 3, 3,  81920, 2, 2,  8, 0 },
     { 80, 25, 640, 250, 320, 2, 2,  80000, 1, 2, 10, 1 },
-    { 80, 32, 640, 256, 640, 3, 3, 163840, 1, 2,  8, 1 } };
-/* Those of RISC OS 2 that this ROM cannot show: only OS_ReadModeVariable knows
- * them, so that sprites made for them are drawn in the right size. */
-static const struct vdu_mode vdu_more[13] = {
-    { 132, 32, 1056, 256,  528, 2, 2, 135168, 1, 2,  8, 0 },
-    { 132, 25, 1056, 250,  528, 2, 2, 132000, 1, 2, 10, 0 },
-    {  80, 64,  640, 512,   80, 0, 0,  40960, 1, 1,  8, 0 },
-    {  80, 64,  640, 512,  160, 1, 1,  81920, 1, 1,  8, 0 },
-    {  80, 64,  640, 512,  320, 2, 2, 163840, 1, 1,  8, 0 },
-    {  80, 64,  640, 512,  640, 3, 3, 327680, 1, 1,  8, 0 },
-    {  96, 36,  768, 288,  384, 2, 2, 110592, 0, 1,  8, 0 },
-    { 144, 56, 1152, 896,  144, 0, 0, 129024, 1, 1, 16, 0 },
-    { 132, 32, 1056, 256, 1056, 3, 3, 270336, 1, 2,  8, 0 },
-    {  80, 60,  640, 480,   80, 0, 0,  38400, 1, 1,  8, 0 },
-    {  80, 60,  640, 480,  160, 1, 1,  76800, 1, 1,  8, 0 },
-    {  80, 60,  640, 480,  320, 2, 2, 153600, 1, 1,  8, 0 },
-    {  80, 60,  640, 480,  640, 3, 3, 307200, 1, 1,  8, 0 } };
+    { 80, 32, 640, 256, 640, 3, 3, 163840, 1, 2,  8, 1 },
+    { 132, 32, 1056, 256,  528, 2, 2, 135168, 1, 2,  8, 2 },
+    { 132, 25, 1056, 250,  528, 2, 2, 132000, 1, 2, 10, 2 },
+    {  80, 64,  640, 512,   80, 0, 0,  40960, 1, 1,  8, 3 },
+    {  80, 64,  640, 512,  160, 1, 1,  81920, 1, 1,  8, 3 },
+    {  80, 64,  640, 512,  320, 2, 2, 163840, 1, 1,  8, 3 },
+    {  80, 64,  640, 512,  640, 3, 3, 327680, 1, 1,  8, 3 },
+    {  96, 36,  768, 288,  384, 2, 2, 110592, 0, 1,  8, 0 },     /* not shown: later than RISC OS 2 */
+    { 144, 56, 1152, 896,  144, 0, 0, 129024, 1, 1, 16, 5 },
+    { 132, 32, 1056, 256, 1056, 3, 3, 270336, 1, 2,  8, 2 },
+    {  80, 60,  640, 480,   80, 0, 0,  38400, 1, 1,  8, 4 },
+    {  80, 60,  640, 480,  160, 1, 1,  76800, 1, 1,  8, 4 },
+    {  80, 60,  640, 480,  320, 2, 2, 153600, 1, 1,  8, 4 },
+    {  80, 60,  640, 480,  640, 3, 3, 307200, 1, 1,  8, 4 } };
+/* What the VIDC gets.  Horizontal times are in pairs of its pixels, but start,
+ * the first pixel shown, in pixels; vertical ones are in rows.  All less one,
+ * as its data sheet says.  rate: 0 8, 2 16, 3 24 MHz.
+ *
+ * Those for 24 MHz are the frequencies, pulses and porches that Acorn published
+ * for its monitor types (Application Note 226): 15.625 kHz and 50.08 Hz; 26.79
+ * kHz and 50.16 Hz; 31.5 kHz and 60 Hz, which need shorter porches here, as
+ * they were meant for 25.175 MHz; and 61.2 kHz and 64.4 Hz for mode 23, where
+ * four pixels are one of the VIDC, with 4 bits. */
+struct vdu_times { uint16_t cycle, sync, border, end, half, start,
+                   rows, vsync, vborder, vstart, vend, rate; };
+static const struct vdu_times vdu_times[6] = {
+    { 255, 17,  54, 238, 128, 139, 312, 9, 20, 38, 312, 0 },
+    { 511, 35, 108, 476, 256, 279, 312, 9, 20, 38, 312, 2 },
+    { 767, 53,  90, 724, 384, 287, 312, 9, 20, 38, 312, 3 },
+    { 447, 27,  83, 405, 224, 169, 533, 2, 17, 17, 529, 3 },
+    { 380, 35,  53, 373, 190, 107, 524, 1, 34, 34, 514, 3 },
+    { 195, 25,  49, 195,  98, 101, 949, 2, 46, 46, 942, 3 } };
 
 #define VD(rd) do { I(A_MOV_IMM(rd, RMA_BASE)); \
                     I(A_ADD_IMM(rd, rd, VD_BASE - RMA_BASE)); } while (0)
@@ -180,8 +204,8 @@ static void vdu_tables(uint8_t *data)
         0, 1, 2, 5, 0, 0, 1, 9, 8, 5, 0, 0, 4, 4, 0, 2 };
     memcpy(data + VD_ROM, extra, sizeof extra);
     memcpy(data + VD_MODES, vdu_modes, sizeof vdu_modes);
-    _Static_assert(VD_VARS + sizeof vars <= VD_MORE && VD_MORE + sizeof vdu_more <= VD_MASKS, "tables overlap");
-    memcpy(data + VD_MORE, vdu_more, sizeof vdu_more);
+    _Static_assert(VD_VARS + sizeof vars <= VD_TIMES && VD_TIMES + sizeof vdu_times <= VD_MASKS, "tables overlap");
+    memcpy(data + VD_TIMES, vdu_times, sizeof vdu_times);
     /* &BGR, 4 bits each */
     static const uint16_t bbc[8] = { 0x000, 0x00F, 0x0F0, 0x0FF, 0xF00, 0xF0F, 0xFF0, 0xFFF };
     for (unsigned i = 0; i < 64; i++) {
@@ -210,7 +234,7 @@ static void vdu_tables(uint8_t *data)
 static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
     uint32_t *c = *cp, pc = *pcp;
-    _Static_assert(sizeof vdu_modes == 0x300, "mode table size");
+    _Static_assert(sizeof vdu_modes == VD_COLOURS - VD_MODES, "mode table size");
     vdu_tables((uint8_t *)rom);
 
     /* ---- codes ---- */
@@ -624,9 +648,13 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     V(7, VD_TFW);
     I(A_EOR_REG(7, 7, 6));
     V(8, VD_CELLH);
+    I(A_CMP_IMM(8, 16));                        /* mode 23: each row twice */
+    I(COND_EQ(A_ORR_IMM(8, 8, 0x10000)));
+    BEQ("vd_draw_rows");
     I(A_SUB_IMM(8, 8, 8));                      /* rows below it */
     I(A_MOV_LSL(8, 8, 8));
     I(A_ADD_IMM(8, 8, 8));
+    L("vd_draw_rows");
     V(1, VD_BPP);
     ROMADDR(9, VD_MASKS);
     I(A_ADD_REG_LSL(9, 9, 1, 11));
@@ -636,7 +664,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_REG(12, 12, 1));                    /* 1: draw them double */
     V(11, VD_BPR);
     L("vd_draw_row");
-    I(A_LDRB_POST(0, 4, 1));
+    I(A_LDRB(0, 4, 0));
     I(A_MOV_REG(3, 5));
     I(A_CMP_IMM(12, 0));
     BEQ("vd_draw_single");
@@ -651,8 +679,12 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_draw_byte");
     I(A_ADD_REG(5, 5, 11));
     I(A_SUB_IMM(8, 8, 1));
+    I(A_TST_IMM(8, 0x10000));
+    I(COND_NE(A_TST_IMM(8, 1)));
+    I(COND_EQ(A_ADD_IMM(4, 4, 1)));
     I(A_TST_IMM(8, 0xFF));
     BNE("vd_draw_row");
+    I(A_BIC_IMM(8, 8, 0x10000));
     ROMADDR(4, VD_DOUBLE);                      /* 0, 0 */
     I(A_LSR_IMM(8, 8, 8));
     I(A_CMP_IMM(8, 0));
@@ -970,9 +1002,43 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_NE(A_MOV_REG(15, 14)));
     I(A_MOV_IMM(2, 0x1B00));                    /* 16: the border */
     I(A_STR_INDEX(1, 2, 0));
+    V(3, VD_MONO);
+    I(A_CMP_IMM(3, 0));
+    I(COND_NE(A_CMP_IMM(0, 17)));
+    BLO("vd_vidc_mono");
+    L("vd_vidc_put");
     I(A_ORR_REG_LSL(1, 1, 0, 26));
     I(A_MOV_IMM(2, R2_VIDC_BASE));
     I(A_STR(1, 2, 0));
+    RET();
+    /* Mode 23: colours 0 and 1 are black or white, and the VIDC has a colour
+     * for each four pixels, one in each bit of red, green and blue.  The border
+     * stays black. */
+    L("vd_vidc_mono");
+    I(A_CMP_IMM(0, 16));
+    I(COND_EQ(A_MOV_IMM(1, 0)));
+    BEQ("vd_vidc_put");
+    PUSH(0x0011u);
+    I(A_LDR(3, 2, 4));
+    I(A_LDR(4, 2, 0));
+    I(A_MOV_IMM(2, 15));
+    L("vd_vidc_four");
+    I(A_MOV_IMM(1, 0));
+    I(A_TST_IMM(3, 0x80));                      /* half of green: white */
+    I(COND_NE(A_MOV_REG(1, 2)));
+    I(A_TST_IMM(4, 0x80));
+    I(COND_NE(A_EOR_IMM(0, 2, 15)));
+    I(COND_NE(A_ORR_REG(1, 1, 0)));
+    I(A_ORR_REG_LSL(1, 1, 1, 4));
+    I(A_ORR_REG_LSL(1, 1, 1, 4));
+    I(A_ORR_REG_LSL(1, 1, 2, 26));
+    PUSH(0x0004u);
+    I(A_MOV_IMM(2, R2_VIDC_BASE));
+    I(A_STR(1, 2, 0));
+    POP(0x0004u);
+    I(A_SUBS_IMM(2, 2, 1));
+    BGE("vd_vidc_four");
+    POP(0x0011u);
     RET();
     /* 19: logical colour, 0-15 = a standard colour or 16 = red, green, blue;
      * 24: the border; 25: colour 1 to 3 of the pointer */
@@ -1080,21 +1146,24 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     ROMADDR(4, VD_MODES);
     I(A_ADD_REG_LSL(4, 4, 0, 5));
     I(A_ADD_REG_LSL(4, 4, 0, 4));
-    I(A_CMP_IMM(0, 16));
+    I(A_CMP_IMM(0, sizeof vdu_modes / sizeof vdu_modes[0]));
     RET();
-    /* The same for modes 16 to 28, after a call of that. */
-    L("vd_more_entry");
-    I(A_ADD_IMM(4, 4, VD_MORE - VD_MODES - sizeof vdu_modes));
-    I(A_CMP_IMM(0, 16 + sizeof vdu_more / sizeof vdu_more[0]));
-    RET();
-    /* 22: mode */
+    /* 22: mode, or another if this monitor does not show it; none if there is
+     * not enough memory */
     L("vd_22");
     PUSH(0x4000u);
     I(A_LDRB(0, 9, 0));
     I(A_BIC_IMM(0, 0, 0x80));
     PUSH(0x0001u);
     CALL("sp_screen");
+    I(A_LDR(0, 13, 0));
+    CALL("kc_mode_check");
+    I(A_CMP_IMM(0, 0));
+    I(COND_NE(A_MOV_REG(2, 1)));
     POP(0x0001u);
+    I(COND_NE(A_MOV_REG(0, 2)));
+    I(A_CMP_IMM(0, 0));
+    I(COND_LT(A_LDMIA(13, 0x8000u)));
     CALL("vd_set");
     SCREEN(0);
     I(A_LDR(1, 10, 48));
@@ -1151,52 +1220,66 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(5, 11, VD_OSB + 250 - 166));
     I(A_STRB(5, 11, VD_OSB + 251 - 166));
     CALL("vd_dots");
-    /* VIDC.  Horizontal times are in pairs of pixels, at 16 or 8 MHz; the
-     * start of the display depends on the depth. */
-    static const struct { uint8_t reg; uint16_t fast, slow; } times[] = {
-        { 0x80, 511, 255 }, { 0x84, 35, 17 }, { 0x88, 108, 54 }, { 0x94, 476, 238 },
-        { 0x98, 150, 75 }, { 0x9C, 256, 128 } };
-    I(A_LDR(6, 4, 44));                         /* 1: 16 MHz */
+    /* The VIDC */
+    I(A_LDR(5, 4, 44));
+    ROMADDR(6, VD_TIMES);
+    I(A_ADD_REG_LSL(6, 6, 5, 4));               /* 24 bytes each */
+    I(A_ADD_REG_LSL(6, 6, 5, 3));
+    I(A_SUB_IMM(5, 5, 5));
+    I(A_CMP_IMM(5, 0));
+    I(A_MOV_IMM(5, 0));
+    I(COND_EQ(A_MOV_IMM(5, 1)));
+    SV(5, VD_MONO);
     I(A_MOV_IMM(7, R2_VIDC_BASE));
 #define VIDC(reg, rs) do { I(A_MOV_LSL(5, rs, 14)); \
                            I(A_ORR_IMM(5, 5, (uint32_t)(reg) << 24)); \
                            I(A_STR(5, 7, 0)); } while (0)
-#define NUMBER(rd, v) do { I(A_MOV_IMM(rd, (v) & 0xFF)); \
-                           if ((v) >> 8) I(A_ORR_IMM(rd, rd, (v) & 0xFF00u)); } while (0)
-    for (unsigned i = 0; i < sizeof times / sizeof times[0]; i++) {
-        NUMBER(8, times[i].fast);
-        NUMBER(9, times[i].slow);
-        I(A_CMP_IMM(6, 0));
-        I(COND_EQ(A_MOV_REG(8, 9)));
-        VIDC(times[i].reg, 8);
-    }
-    /* Start = (279 or 139 - 19, 11, 7 or 5) / 2. */
-    I(A_LDR(0, 4, 20));
-    I(A_MOV_IMM(1, 130));
-    I(A_CMP_IMM(6, 0));
-    I(COND_EQ(A_MOV_IMM(1, 60)));
-    I(A_CMP_IMM(0, 1));
-    I(COND_EQ(A_ADD_IMM(1, 1, 4)));
-    I(COND_HI(A_ADD_IMM(1, 1, 6)));
-    I(A_CMP_IMM(0, 3));
-    I(COND_EQ(A_ADD_IMM(1, 1, 1)));
-    VIDC(0x8C, 1);
-    I(A_CMP_IMM(6, 0));
-    I(COND_NE(A_ADD_IMM(1, 1, 320)));
-    I(COND_EQ(A_ADD_IMM(1, 1, 160)));
-    VIDC(0x90, 1);
-    I(A_MOV_IMM(1, 0x26));
+#define TIME(rd, field) do { \
+        I(A_LDRB(rd, 6, offsetof(struct vdu_times, field))); \
+        I(A_LDRB(5, 6, offsetof(struct vdu_times, field) + 1)); \
+        I(A_ORR_REG_LSL(rd, rd, 5, 8)); } while (0)
+    TIME(8, cycle); VIDC(0x80, 8);
+    TIME(8, sync); VIDC(0x84, 8);
+    TIME(8, border); VIDC(0x88, 8);
+    TIME(8, end); VIDC(0x94, 8);
+    TIME(8, half); VIDC(0x9C, 8);
+    TIME(8, rows); VIDC(0xA0, 8);
+    TIME(8, vsync); VIDC(0xA4, 8);
+    TIME(8, vborder); VIDC(0xA8, 8);
+    TIME(8, vend); VIDC(0xB4, 8);
+    TIME(1, vstart);
+    SV(1, VD_POINTY);
     VIDC(0xAC, 1);
     I(A_LDR(2, 4, 12));
     I(A_ADD_REG(1, 1, 2));
     VIDC(0xB0, 1);
+    /* The display starts 19, 11, 7 or 5 pixels after its register says: 1, 2,
+     * 4 or 8 bits. */
+    TIME(1, start);
+    I(A_SUB_IMM(2, 1, 6));
+    SV(2, VD_POINTX);
     I(A_LDR(0, 4, 20));
-    I(A_MOV_LSL(5, 0, 2));
-    I(A_ORR_IMM(5, 5, 0xB0));
-    I(A_CMP_IMM(6, 0));
-    I(COND_NE(A_ORR_IMM(5, 5, 2)));
-    I(A_ORR_IMM(5, 5, 0xE0000000u));
-    I(A_STR(5, 7, 0));
+    V(3, VD_MONO);
+    I(A_CMP_IMM(3, 0));
+    I(COND_NE(A_MOV_IMM(0, 2)));
+    I(A_SUB_IMM(1, 1, 5));
+    I(A_CMP_IMM(0, 2));
+    I(COND_LE(A_SUB_IMM(1, 1, 2)));
+    I(COND_LO(A_SUB_IMM(1, 1, 4)));
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_SUB_IMM(1, 1, 8)));
+    I(A_LSR_IMM(1, 1, 1));
+    VIDC(0x8C, 1);
+    I(A_LDR(2, 4, 16));                         /* pairs of pixels in a row */
+    I(A_MOV_LSL(2, 2, 2));
+    I(A_LSR_REG(2, 2, 0));
+    I(A_ADD_REG(1, 1, 2));
+    VIDC(0x90, 1);
+    TIME(1, rate);
+    I(A_ORR_IMM(1, 1, 0xB0));
+    I(A_ORR_REG_LSL(1, 1, 0, 2));
+    I(A_ORR_IMM(1, 1, 0xE0000000u));
+    I(A_STR(1, 7, 0));
     I(A_MOV_IMM(8, 0));
     CALL("vd_show");
     CALL("vd_20");
@@ -1214,9 +1297,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(6, 6, 0));                          /* the start, */
     I(A_ADD_IMM(6, 6, 0x20000));
     I(A_LDR(0, 10, 48));
+    I(A_SUB_IMM(0, 0, 16));
     I(A_LSR_IMM(0, 0, 2));
     I(A_ADD_REG(6, 6, 0));
-    I(A_STR(6, 6, 0));                          /* and the end */
+    I(A_STR(6, 6, 0));                          /* and the last 16 bytes */
     RET();
     /* The usual dotted lines.  Uses r5. */
     L("vd_dots");
@@ -1251,6 +1335,24 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(1, 5));
     CALL("vd_put_cursor");
     POP(0x8FF0u);
+    /* When the battery-backed memory has been read: a monitor that does not
+     * show the mode of the start gets one of its own.  Uses r0-r3, r12. */
+    L("vd_monitor");
+    PUSH(0x4000u);
+    I(A_MOV_IMM(0, 0x780));
+    I(A_LDR(0, 0, B_MODE));
+    PUSH(0x0001u);
+    CALL("kc_mode_check");
+    I(A_CMP_IMM(0, 0));
+    POP(0x0001u);
+    BEQ("vd_monitor_end");
+    I(A_SWI(OS_WriteI + 22));
+    SWI_(OS_WriteC);
+    ROMADDR(0, R2_BANNER_OFF);
+    SWI_(OS_Write0);
+    SWI_(OS_NewLine);
+    L("vd_monitor_end");
+    POP(0x8000u);
 
     /* ---- pixels ---- */
 
@@ -1539,10 +1641,12 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     RET();
     /* Pixel r0, r1 is part of the shape.  Uses r2, r3, r12. */
     L("ed_add");
-    I(A_CMP_IMM(1, 0x100));
+    V(2, VD_EDGEY);
+    I(A_SUB_REG(12, 1, 2));
+    I(A_CMP_IMM(12, 0x100));
     I(COND_CS(A_MOV_REG(15, 14)));
     I(A_ADD_IMM(2, 11, VD_EDGE));
-    I(A_ADD_REG_LSL(2, 2, 1, 3));
+    I(A_ADD_REG_LSL(2, 2, 12, 3));
     I(A_LDR(3, 2, 0));
     I(A_CMP_R(0, 3));
     I(COND_LT(A_STR(0, 2, 0)));
@@ -1558,7 +1662,8 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR_POST(0, 4, 4));
     I(A_LDR_POST(1, 4, 4));
     I(A_CMP_IMM(0, 0x40000000u));
-    I(A_MOV_REG(2, 5));
+    V(2, VD_EDGEY);
+    I(A_ADD_REG(2, 2, 5));
     TO(0x1B000000u, "gp_span");                 /* BLNE */
     I(A_ADD_IMM(5, 5, 1));
     I(A_CMP_IMM(5, 0x100));
@@ -2027,6 +2132,26 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_REG(7, 1, 3));
     I(A_ADD_REG(7, 7, 5));
     L("pl_corners");                            /* P0, P1, P2, r6 r7 */
+    I(A_MOV_REG(8, 7));                         /* rows r8 to r9, */
+    I(A_MOV_REG(9, 7));
+    static const uint32_t rows[] = { VD_P0 + 4, VD_P1 + 4, VD_P2 + 4 };
+    for (unsigned i = 0; i < 3; i++) {
+        V(0, rows[i]);
+        I(A_CMP_R(0, 8));
+        I(COND_LT(A_MOV_REG(8, 0)));
+        I(A_CMP_R(0, 9));
+        I(COND_GT(A_MOV_REG(9, 0)));
+    }
+    V(0, VD_WB);                                /* in the window, */
+    I(A_CMP_R(8, 0));
+    I(COND_LT(A_MOV_REG(8, 0)));
+    V(0, VD_WT);
+    I(A_CMP_R(9, 0));
+    I(COND_GT(A_MOV_REG(9, 0)));
+    L("pl_corners_rows");                       /* 256 at a time */
+    I(A_CMP_R(8, 9));
+    BGT("pl_end");
+    SV(8, VD_EDGEY);
     CALL("ed_clear");
     I(A_MOV_IMM(4, WALK_EDGE));
     I(A_MOV_IMM(5, 0));
@@ -2049,7 +2174,8 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     V(3, VD_P0 + 4);
     CALL("gp_walk");
     CALL("ed_fill");
-    B("pl_end");
+    I(A_ADD_IMM(8, 8, 0x100));
+    B("pl_corners_rows");
     /* 72: left and right while there is background, 88: right until there is,
      * 104: left and right until there is foreground, 120: right while there
      * is */
@@ -2308,7 +2434,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(1, 5));
     CALL("gp_address");
     PUSH(0x0042u);                              /* shift, width */
-    I(A_ADD_IMM(2, 11, VD_ROW));
+    I(A_MOV_IMM(2, ROW_BUF));
     V(3, VD_BPC);
     I(A_LSL_BY(3, 6, 3));
     I(A_ADD_REG(3, 3, 1));                      /* bits */
@@ -2329,7 +2455,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("gp_span");
     L("pl_copy_kept");
     POP(0x0042u);
-    I(A_ADD_IMM(0, 11, VD_ROW));
+    I(A_MOV_IMM(0, ROW_BUF));
     I(A_MOV_REG(2, 9));
     I(A_MOV_REG(3, 10));
     PUSH(0x0100u);
@@ -2613,13 +2739,14 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB_REG(3, 7, 1));
     I(A_CMP_IMM(3, IS_SCREEN));
     BLO("vd_vars_simple");
-    I(COND_HI(A_MOV_IMM(2, VIDEO_SIZE)));
+    VIDEO_LIMIT(2);
+    I(A_CMP_IMM(3, IS_SCREEN));
     BHI("vd_vars_got");
+    I(A_RSB_IMM(3, 2, 0x2000000));              /* where it is for programs */
     I(A_LDR(2, 10, B_SCREEN));
     I(A_SUB_IMM(2, 2, 0x2000000));
     I(A_SUB_IMM(2, 2, R2_SCREEN_OFF));
-    I(A_ADD_IMM(2, 2, 0x2000000));
-    I(A_SUB_IMM(2, 2, VIDEO_SIZE));
+    I(A_ADD_REG(2, 2, 3));
     B("vd_vars_got");
     L("vd_vars_simple");
     I(A_ANDS_IMM(2, 3, 0x80));

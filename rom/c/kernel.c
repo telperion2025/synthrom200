@@ -72,6 +72,7 @@ static void read_pages(void)
     u32 ram = RAM, i;
     u32 heap = clamp(ram, 0x100000, 0x400000) >> 3;
     u32 low = heap == 0x20000 ? 0x10000 : 0;
+    u32 end = ram > 0x100000 ? 0x80000 : 0x58000;       /* of the screen */
     k.page_shift = ram > 0x200000 ? 15 : ram > 0x100000 ? 14 : 13;
     k.pages = ram >> k.page_shift;
     if (k.pages > PAGES) k.pages = PAGES;
@@ -80,12 +81,12 @@ static void read_pages(void)
         if (p < 0x8000)                         /* SVC stack, then sound: sound.h */
             l = k.page_shift != 13 ? 0x1C08000 - (1u << k.page_shift) - p
               : p == 0x6000 ? 0x1C00000 : p == 0x4000 ? 0x1C02000 : 0x1C04000 + p;
-        else if (p < 0x40000 - low) l = p - 0x8000;
-        else if (p < 0x40000) l = p - 0x40000 + 0x1840000 + heap;
-        else if (p < 0x68000) l = p - 0x40000 + 0x1FD8000;
-        else if (p < 0x70000) l = p - 0x68000 + 0x1800000;
-        else if (p < 0x70000 + heap - low) l = p - 0x70000 + 0x1840000;
-        else l = p - 0x38000 - heap;
+        else if (p < 0x28000 - low) l = p - 0x8000;
+        else if (p < 0x28000) l = p - 0x28000 + 0x1840000 + heap;
+        else if (p < 0x30000) l = p - 0x28000 + 0x1800000;
+        else if (p < end) l = p - end + 0x2000000;
+        else if (p < end + heap - low) l = p - end + 0x1840000;
+        else l = p - (end - 0x20000) - heap;
         k.map[i] = l >> 12;
     }
 }
@@ -276,20 +277,48 @@ static void show_pointer(void)
     else if (n < SHAPES) { height = k.shape[n].height; px = k.shape[n].x; py = k.shape[n].y; }
     else height = 0;
     if (height) {
-        int fast = VD_XMAX == 639 || (VD_BPC != VD_BPP && VD_XMAX == 319);
         int x = (k.px >> VD_XEIG) - px, y;
         /* In modes 2, 4, 5, 6 and 10 a pixel is two of the hardware. */
         if (VD_BPC != VD_BPP) x = (k.px >> (VD_XEIG - 1)) - px;
         y = VD_YMAX - (k.py >> VD_YEIG) - py;
-        x += (fast ? 279 : 139) - 6;
+        if (VD_MONO) x = (k.px >> VD_XEIG >> 2) - px;   /* four of the screen */
+        x += VD_POINTX;
         if (x < 0) x = 0;
-        start = 0x26 + y;
+        start = VD_POINTY + y;
         end = start + height;
         WORD(VIDC) = 0x98000000u | (x & 0x7FF) << 13;
-        memc(0x03660000 + (((u32)k.image[n] - 0x1800000 + 0x68000) >> 2));
+        memc(0x03660000 + (((u32)k.image[n] - 0x1800000 + 0x28000) >> 2));
     }
     WORD(VIDC) = 0xB8000000u | (start & 0x3FF) << 14;
     WORD(VIDC) = 0xBC000000u | (end & 0x3FF) << 14;
+}
+
+/* ---- modes ---- */
+
+/* The modes that each kind of monitor (*Configure MonitorType) shows, a bit for
+ * each: 50 Hz, multi-sync, high resolution mono, VGA. */
+static const u32 shown[4] = { 0x0103FFFF, 0x1F3FFFFF, 1u << 23, 0x1E000000 };
+#define MONITOR (BYTE(0xD85) >> 2 & 3)
+#define MODES   ((const u32 (*)[12])0x03879220) /* VD_MODES of ../vdu.h */
+
+/* Can VDU 22 select this mode?  Returns r0 and r1 of OS_CheckModeValid: 0 and
+ * the mode if it can; ~0 and the mode it takes instead if this monitor does not
+ * show it, or ~1 if that one is too large; ~1 and ~1 if there is not enough
+ * memory. */
+unsigned long long k_mode_check(u32 mode)
+{
+    static const u8 like[4] = { 0, 8, 12, 15 }; /* with 2 to 256 colours */
+    u32 kind = MONITOR, other = mode, why = 0, depth;
+    if (mode > 28 || !(shown[kind] >> mode & 1)) {
+        why = ~0u;
+        depth = mode > 28 ? 0 : MODES[mode][5];
+        other = kind == 2 ? 23 : kind == 3 ? 25 + depth : like[depth];
+    }
+    if (MODES[other][7] > (RAM > 0x100000 ? 0x50000 : 0x28000)) {
+        if (!why) why = ~1u;
+        other = ~1u;
+    }
+    return (unsigned long long)other << 32 | why;
 }
 
 /* ---- the text cursor ---- */

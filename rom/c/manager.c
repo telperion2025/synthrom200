@@ -219,7 +219,7 @@ static void menu_choice(const u32 *b)
     case 3:
         if (b[1] == 0) {
             u32 r[11] = { 10, (u32)M->mode };
-            if (!swi(OS_ReadUnsigned, r) && r[2] < 28 && r[2] != 3 && r[2] != 6 && r[2] != 7)
+            if (!swi(OS_ReadUnsigned, r) && r[2] <= 28 && r[2] != 3 && r[2] != 6 && r[2] != 7)
                 wimp(0x23, r[2], 0, 0, 0);
         }
         break;

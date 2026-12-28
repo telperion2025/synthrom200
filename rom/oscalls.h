@@ -244,12 +244,21 @@ static void oc_error_table(uint32_t *rom)
         I(A_LDR(rd, rd, 0)); \
         I(A_MOV_REG(rs, rd)); \
         I(A_CMP_IMM(rs, 0x100000)); \
+        I(COND_HI(A_SUB_IMM(rd, rd, VIDEO_MORE))); \
         I(COND_LO(A_MOV_IMM(rs, 0x100000))); \
         I(A_CMP_IMM(rs, 0x400000)); \
         I(COND_HI(A_MOV_IMM(rs, 0x400000))); \
         I(A_LSR_IMM(rs, rs, 3));                /* module area heap */ \
         I(A_SUB_REG(rd, rd, rs)); \
         I(A_SUB_IMM(rd, rd, SYSTEM_RAM)); } while (0)
+
+/* rd = the size of the screen memory. */
+#define VIDEO_LIMIT(rd) do { \
+        I(A_MOV_IMM(rd, 0x20)); \
+        I(A_LDR(rd, rd, 0)); \
+        I(A_CMP_IMM(rd, 0x100000)); \
+        I(A_MOV_IMM(rd, VIDEO_SIZE)); \
+        I(COND_HI(A_ADD_IMM(rd, rd, VIDEO_MORE))); } while (0)
 
 /* Of the screen driver, vdu.h, and OS_Byte, bytes.h */
 #define VD_BASE    (RMA_BASE + 0x400u)
