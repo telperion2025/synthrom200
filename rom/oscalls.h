@@ -217,6 +217,7 @@ static void oc_error_table(uint32_t *rom)
 #define OW_DEPTH   0x02Cu       /* aliases of aliases */
 #define OW_EXPLICIT 0x030u      /* it was *Run */
 #define OW_MODULES 0x034u       /* loaded modules: see modules.h */
+#define OW_PRINTER 0x038u       /* handle of the file for the printer: c/printer.c */
 #define OW_NAME    0x040u       /* name of a variable, 64 bytes */
 #define OW_TIMEBUF 0x080u
 #define OW_DISC    0x0F0u       /* name of the disc */

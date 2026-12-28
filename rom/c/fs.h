@@ -42,6 +42,9 @@ err fs_func_name(fsystem *s, u32 why, const char *name, const char *with);
 fsystem *fs_of(const char *name);               /* 0: ADFS or RAM */
 void fs_close_files(fsystem *s);
 int fs_same(const char *a, const char *b, int into);
+/* printer.c */
+extern const fsystem printer_device;           /* printer: is like one of a module */
+err printer_call(u32 which, u32 *r);
 /* fscontrol.c */
 /* An error takes only as much room as its text. */
 #define ERR(name, number, text) \

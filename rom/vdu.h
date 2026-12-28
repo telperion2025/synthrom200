@@ -23,7 +23,7 @@
 #define VD_COUNT   0x004u       /* and those that came, */
 #define VD_CODE    0x008u
 #define VD_BYTES   0x00Cu       /* 12 bytes */
-#define VD_FLAGS   0x01Cu       /* 1: VDU 5, 2: VDU 21 */
+#define VD_FLAGS   0x01Cu       /* 1: VDU 5, 2: VDU 21, 4: VDU 2 */
 #define VD_BPP     0x020u       /* log2 of the bits in a hardware pixel, */
 #define VD_BPC     0x024u       /* and in a pixel */
 #define VD_XEIG    0x028u
@@ -219,6 +219,12 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_write");
     I(A_AND_IMM(0, 0, 0xFF));
     VD(11);
+    V(1, VD_FLAGS);
+    I(A_LDRB(2, 11, BY(236)));                  /* OS_Byte 3 */
+    I(A_TST_IMM(1, 4));
+    I(COND_EQ(A_CMP_IMM(2, 0)));
+    BNE("vd_streams");
+    L("vd_screen");
     HIDE_CURSOR(1);
     V(1, VD_NEED);
     I(A_CMP_IMM(1, 0));
@@ -247,9 +253,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     B("x_done");
     L("vd_do");
     V(1, VD_FLAGS);
-    I(A_TST_IMM(1, 2));
+    I(A_TST_IMM(1, 2));                         /* 1 to 3 are not about the screen */
     I(COND_NE(A_CMP_IMM(0, 6)));
-    I(COND_NE(A_MOV_IMM(0, 0)));
+    I(COND_NE(A_CMP_IMM(0, 3)));
+    I(COND_HI(A_MOV_IMM(0, 0)));
     I(A_MOV_IMM(10, 0x780));
     I(A_ADD_IMM(9, 11, VD_BYTES));
     I(A_MOV_REG(14, 15));                       /* they return to the B */
@@ -257,7 +264,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_REG_LSL(15, 15, 0, 2));
     B("vd_left_code");
     static const char *const codes[32] = {
-        "vd_ret", "vd_ret", "vd_ret", "vd_ret", "vd_4", "vd_5", "vd_6", "vd_7",
+        "vd_ret", "vd_1", "vd_2", "vd_3", "vd_4", "vd_5", "vd_6", "vd_7",
         "vd_8", "vd_9", "vd_10", "vd_11", "vd_12", "vd_13", "vd_ret", "vd_ret",
         "vd_16", "vd_17", "vd_18", "vd_19", "vd_20", "vd_21", "vd_22", "vd_23",
         "vd_24", "vd_25", "vd_26", "vd_ret", "vd_28", "vd_29", "vd_30", "vd_31" };
@@ -293,6 +300,76 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_draw_graphic");
     CALL("vd_9");
     B("x_done");
+
+    /* To the printer, the screen, or both: r0 = character, r1 = VD_FLAGS, r2 =
+     * OS_Byte 3: 2 not to the screen, 4 and &40 not to the printer, 8 all to the
+     * printer, &20 to VDUXV and not to the screen.  VDU 2 sends 8 to 13 and
+     * characters to the printer, but nothing that belongs to another code. */
+    L("vd_streams");
+    I(A_MOV_REG(4, 0));
+    I(A_MOV_REG(5, 2));
+    I(A_TST_IMM(5, 0x20));
+    BNE("vd_other");
+    I(A_TST_IMM(5, 0x44));
+    BNE("vd_not_printed");
+    I(A_TST_IMM(5, 8));
+    BNE("vd_print");
+    I(A_TST_IMM(5, 2));
+    BNE("x_done");
+    V(3, VD_NEED);                              /* VDU 2 it is */
+    I(A_CMP_IMM(3, 0));
+    BNE("vd_not_printed");
+    I(A_CMP_IMM(4, 127));
+    BEQ("vd_not_printed");
+    I(A_CMP_IMM(4, 32));
+    BHS("vd_print");
+    I(A_SUB_IMM(3, 4, 8));
+    I(A_CMP_IMM(3, 5));
+    BHI("vd_not_printed");
+    L("vd_print");
+    I(A_MOV_IMM(1, 1));
+    CALL("kc_print");
+    I(A_CMP_IMM(0, 0));
+    BNE("ks_end");
+    L("vd_not_printed");
+    I(A_TST_IMM(5, 0x22));
+    BNE("x_done");
+    I(A_MOV_REG(0, 4));
+    B("vd_screen");
+    L("vd_other");                              /* it returns C set to print it */
+    I(A_MOV_IMM(12, 0x1B));
+    CALL("iq_vector");
+    I(COND_LO(A_MOV_IMM(12, 0)));
+    I(A_CMP_IMM(12, 0));
+    BEQ("x_done");
+    I(A_TST_IMM(5, 0x44));
+    BNE("x_done");
+    I(A_MOV_REG(0, 4));
+    B("vd_print");
+    /* 1: the next character is for the printer only, if VDU 2 is on. */
+    L("vd_1");
+    V(1, VD_FLAGS);
+    I(A_TST_IMM(1, 4));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    I(A_LDRB(2, 11, BY(236)));
+    I(A_TST_IMM(2, 0x0C));                      /* not at all, or it has it */
+    BNE("vd_ret");
+    I(A_LDRB(0, 9, 0));
+    I(A_MOV_IMM(1, 0));
+    CALL("kc_print");
+    I(A_CMP_IMM(0, 0));
+    BNE("ks_end");
+    B("x_done");
+    L("vd_2");
+    V(0, VD_FLAGS);
+    I(A_ORR_IMM(0, 0, 4));
+    SV(0, VD_FLAGS);
+    RET();
+    L("vd_3");
+    V(0, VD_FLAGS);
+    I(A_BIC_IMM(0, 0, 4));
+    SV(0, VD_FLAGS);
+    RET();
 
     /* OS_NewLine. */
     L("vd_7");
@@ -1067,7 +1144,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(5, 0));
     I(A_STR(5, 10, 0x60));                      /* banks */
     I(A_STR(5, 10, 0x64));
+    I(A_LDR(5, 11, VD_FLAGS));
+    I(A_AND_IMM(5, 5, 4));
     SV(5, VD_FLAGS);
+    I(A_MOV_IMM(5, 0));
     I(A_STRB(5, 11, VD_OSB + 250 - 166));
     I(A_STRB(5, 11, VD_OSB + 251 - 166));
     CALL("vd_dots");

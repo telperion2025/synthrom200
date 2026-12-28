@@ -207,6 +207,8 @@ def new_map(disc, option):
     m[0] = zone_check(m)
     img[0:1024] = img[1024:2048] = m
 
+README = b'This disc was made for the synthrom200 boot camp.\nSecond line.\n'
+
 def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False, new=False):
     """programs: extra Absolute files for the root directory, {name: bytes}, or
     (type, bytes), or a directory of such things.
@@ -239,13 +241,12 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False
     hello = struct.pack('<7I', 0xE28F0014, 0xEF000002, 0xEF000003, 0xE3A0002A,
                         0xEF000000, 0xEF000003, 0xEF000011) + b'Hello from a program\0'
     hello += bytes(-len(hello) % 4)
-    readme = b'This disc was made for the synthrom200 boot camp.\nSecond line.\n'
     docs = alloc(dir_size())
     note = file_entry('Note', b'A note inside Docs.\n', filetype=0xFFF)
     holder = None
     make_dir(docs, root, 'Docs', 'Docs', [note])
     entries = [
-        file_entry('ReadMe', readme, filetype=0xFFF),
+        file_entry('ReadMe', README, filetype=0xFFF),
         file_entry('Data', bytes(range(256)) * 4, filetype=0xFFD),
         file_entry('Hello', hello, filetype=0xFF8),             # Absolute: load/run at &8000
         file_entry('Untyped', b'load and exec addresses\n', load=0x00009000, exe=0x00009000),

@@ -121,7 +121,14 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         POP(0x5000u);
         RET();
     }
-    /* The user gave up: no more typing from a key or a file.  Keeps all. */
+    /* The user gave up: no more printing.  And no more typing from a key or a
+     * file.  Keep all. */
+    L("in_escaped");
+    PUSH(0x500Fu);
+    BY_LOAD(0, 230);
+    I(A_CMP_IMM(0, 0));                         /* Escape has these effects */
+    TO(0x0B000000u, "kc_print_flush");
+    POP(0x500Fu);
     L("in_give_up");
     PUSH(0x5003u);
     OW(12, 0);
@@ -143,6 +150,10 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_R(0, 6));
     I(COND_EQ(A_MOV_IMM(0, 0)));
     I(COND_EQ(A_STR(0, 1, OW_SPOOL)));
+    I(A_LDR(0, 1, OW_PRINTER));
+    I(A_CMP_R(0, 6));
+    I(COND_EQ(A_MOV_IMM(0, 0)));
+    I(COND_EQ(A_STR(0, 1, OW_PRINTER)));
     POP(0x0003u);
     RET();
 
@@ -234,6 +245,9 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(12, 0));
     I(COND_EQ(A_MOV_REG(15, 14)));
     PUSH(0x4007u);
+    BY_LOAD(1, 236);                            /* OS_Byte 3: not now */
+    I(A_TST_IMM(1, 0x10));
+    I(COND_NE(A_LDMIA(13, 0x8007u)));
     I(A_AND_IMM(0, 0, 0xFF));
     I(A_MOV_REG(1, 12));
     I(A_SWI(OS_BPut | OS_X));

@@ -1315,6 +1315,8 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_STR(0, 10, 48));
     I(A_MOV_IMM(0, 0));
     SV(0, VD_NEED);
+    V(0, VD_FLAGS);
+    I(A_AND_IMM(0, 0, 4));
     SV(0, VD_FLAGS);
     CALL("vd_dots");
     CALL("vd_20");

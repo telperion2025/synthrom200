@@ -104,6 +104,26 @@ static void emit_oscommands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
     TRY(OS_Byte);
     B("cm_exit");
 
+    /* *Ignore [<number>]: the character that is not printed, or none */
+    L("cm_ignore");
+    CALL("om_space");
+    I(A_MOV_IMM(1, 0x80));
+    BLO("cm_ignore_go");
+    CALL("om_number");
+    I(A_MOV_REG(5, 0));
+    CALL("cm_last");
+    I(A_CMP_IMM(5, 255));
+    BHI("cm_syntax");
+    I(A_MOV_IMM(0, 6));
+    I(A_MOV_REG(1, 5));
+    TRY(OS_Byte);
+    I(A_MOV_IMM(1, 0));
+    L("cm_ignore_go");
+    I(A_MOV_IMM(0, 182));
+    I(A_MOV_IMM(2, 0x7F));
+    TRY(OS_Byte);
+    B("cm_exit");
+
     L("cm_time");
     CALL("cm_last");
     OW(1, OW_RESULT);

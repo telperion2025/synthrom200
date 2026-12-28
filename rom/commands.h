@@ -100,6 +100,7 @@
     X(eval,     "Eval",     "<expression>") \
     X(fx,       "FX",       "<reason>[,<r1>[,<r2>]]") \
     X(help,     "Help",     "[<subject>]") \
+    X(ignore,   "Ignore",   "[<number>]") \
     X(if,       "If",       "<expression> Then <command> [Else ..]") \
     X(key,      "Key",      "<key number> [<text>]") \
     X(modules,  "Modules",  "") \

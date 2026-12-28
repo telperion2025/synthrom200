@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# Compiles the filing system module MemFS and the program FsTest, which uses
-# it, with the compiler of rom/c/compiler.sh.  The results are kept, so that
+# Compiles the filing system module MemFS, the program FsTest, which uses it,
+# and PrTest with the compiler of rom/c/compiler.sh.  The results are kept, so that
 # the tests need no compiler.
 #
 #   sh scripts/camp/fs/build.sh [directory for them]
@@ -16,7 +16,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$here"
 arm-none-eabi-as -mcpu=arm2 -o "$tmp/crt.o" "$root/rom/c/crt.S"
-for name in MemFS FsTest; do
+for name in MemFS FsTest PrTest; do
     start=start at=0x8000 type=ff8 more=
     [ $name != MemFS ] || { start=module at=0 type=ffa more=-fpic; }
     arm-none-eabi-as -mcpu=arm2 -o "$tmp/$start.o" $start.S

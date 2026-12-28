@@ -85,7 +85,7 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     VD(11);
     I(A_MOV_IMM(10, 0x780));
     static const struct { uint8_t code; const char *to; } codes[] = {
-        { 0, "by_version" }, { 15, "by_flush_all" }, { 21, "by_flush" }, { 19, "by_sync" },
+        { 0, "by_version" }, { 5, "by_printer" }, { 128, "by_space" }, { 15, "by_flush_all" }, { 21, "by_flush" }, { 19, "by_sync" },
         { 20, "by_font" }, { 25, "by_font" }, { 106, "by_pointer" },
         { 112, "by_bank" }, { 113, "by_shown" },
         { 117, "by_status" }, { 121, "by_scan" }, { 122, "by_scan_most" },
@@ -109,7 +109,7 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(1, 4, 13));
     L("by_sets");
     /* These set a variable and return what it was. */
-    static const uint8_t sets[][2] = { { 2, 177 }, { 3, 236 }, { 4, 237 }, { 5, 245 },
+    static const uint8_t sets[][2] = { { 2, 177 }, { 3, 236 }, { 4, 237 },
         { 6, 246 }, { 9, 195 }, { 10, 194 }, { 11, 196 }, { 12, 197 } };
     for (unsigned i = 0; i < sizeof sets / sizeof sets[0]; i++) {
         I(A_CMP_IMM(0, sets[i][0]));
@@ -153,8 +153,10 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     FAIL(E_VERSION);
 
     /* 15: empty all buffers, or those for input if r1 is 1; 21: buffer r1.
-     * There are those of the keyboard and, 9, the mouse. */
+     * There are those of the keyboard, 3, the printer, and 9, the mouse. */
     L("by_flush");
+    I(A_CMP_IMM(1, 3));
+    BEQ("by_flush_printer");
     I(A_CMP_IMM(1, 9));
     BEQ("by_flush_mouse");
     I(A_CMP_IMM(1, 0));
@@ -167,8 +169,14 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("by_flush_mouse");
     CALL("kc_flush_mouse");
     B("oc_ret");
+    L("by_flush_printer");
+    CALL("kc_print_flush");
+    B("oc_ret");
     L("by_flush_all");
+    I(A_CMP_IMM(1, 0));
+    TO(0x0B000000u, "kc_print_flush");
     CALL("kc_flush_mouse");
+    I(A_MOV_IMM(0, 15));
     OW(4, 0);
     I(A_MOV_IMM(5, 0));
     I(A_STR(5, 4, OW_KEYLEN));
@@ -235,10 +243,12 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(1, 5));
     B("by_return_one");
 
-    /* 117: bit 3 a text window, 5 VDU 5, 7 VDU 21 */
+    /* 117: bit 0 VDU 2, 3 a text window, 5 VDU 5, 7 VDU 21 */
     L("by_status");
     V(0, VD_FLAGS);
     I(A_MOV_IMM(1, 0));
+    I(A_TST_IMM(0, 4));
+    I(COND_NE(A_ORR_IMM(1, 1, 1)));
     I(A_TST_IMM(0, 1));
     I(COND_NE(A_ORR_IMM(1, 1, 0x20)));
     I(A_TST_IMM(0, 2));
@@ -323,8 +333,45 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(2, 10, B_MODE));
     B("by_return");
 
+    /* 5: another printer, when this one has everything */
+    L("by_printer");
+    CALL("kc_print_type");
+    I(A_MOV_IMM(0, 245));
+    I(A_LDR(1, 13, F_R1));
+    I(A_MOV_IMM(2, 0));
+    B("by_variable");
+    /* 128: how many characters there are in a buffer, or can still go into that
+     * of the printer */
+    L("by_space");
+    I(A_AND_IMM(3, 1, 0xFF));
+    I(A_CMP_IMM(3, 255 - 3));
+    BNE("by_old");
+    I(A_MOV_IMM(0, 0));
+    CALL("kc_print_buffer");
+    I(A_LSR_IMM(2, 0, 8));
+    I(A_AND_IMM(1, 0, 0xFF));
+    B("by_return");
+    /* 138, 145 and 152 for the printer: r0 = 1 to 3, as k_print_buffer has it */
+    L("by_put_printer");
+    I(A_MOV_REG(1, 2));
+    I(A_MOV_IMM(0, 1));
+    CALL("kc_print_buffer");
+    I(A_ADD_IMM(3, 13, F_R1));
+    I(A_LDM_NOWB(3, 0x0006u));
+    B("by_buffer_end");
+    L("by_get_printer");
+    CALL("kc_print_buffer");
+    I(A_LDR(1, 13, F_R1));
+    I(A_MOV_REG(2, 0));
+    L("by_buffer_end");
+    I(A_CMN_IMM(0, 1));
+    BEQ("by_return_set");
+    B("by_return_clear");
+
     /* 138: r2 into buffer r1; C set if there is no room */
     L("by_insert");
+    I(A_CMP_IMM(1, 3));
+    BEQ("by_put_printer");
     I(A_CMP_IMM(1, 0));
     BNE("by_return_set");
     I(A_MOV_IMM(4, 0x1680));
@@ -342,6 +389,9 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* 145: the next one of buffer r1 -> r2, 152: without taking it away; C set
      * if there is none */
     L("by_remove");
+    I(A_CMP_IMM(1, 3));
+    I(COND_EQ(A_MOV_IMM(0, 3)));
+    BEQ("by_get_printer");
     I(A_CMP_IMM(1, 0));
     BNE("by_return_set");
     CALL("iq_keys");
@@ -352,6 +402,9 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BEQ("by_return_set");
     B("by_return_clear");
     L("by_next");
+    I(A_CMP_IMM(1, 3));
+    I(COND_EQ(A_MOV_IMM(0, 2)));
+    BEQ("by_get_printer");
     I(A_CMP_IMM(1, 0));
     BNE("by_return_set");
     CALL("iq_keys");

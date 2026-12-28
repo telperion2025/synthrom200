@@ -35,8 +35,8 @@ static err call(fsystem *s, u32 which, u32 *r)
 {
     u32 raised = RAISED;
     err e;
-    if (!s->entry[which]) return E(not_there);
-    e = fs_enter(s->entry[which], s->private, r);
+    if (s == &printer_device ? which == FUNC : !s->entry[which]) return E(not_there);
+    e = s == &printer_device ? printer_call(which, r) : fs_enter(s->entry[which], s->private, r);
     RAISED = raised;                            /* those it has dealt with */
     return e;
 }
@@ -231,6 +231,7 @@ enum { DIRTY = 1, CHANGED = 2, BUSY = 4, OPENED = 1, PAST_END = 3 };
 #define FILES      WORD(0x314)                  /* how many are open */
 #define EXEC_FILE  WORD(0x01807500)             /* OW_EXEC, OW_SPOOL */
 #define SPOOL_FILE WORD(0x01807504)
+#define PRINTER_FILE WORD(0x01807538)           /* OW_PRINTER */
 
 static err on(stream *o, u32 which, u32 *r)
 {
@@ -531,6 +532,7 @@ static err close_stream(u32 i)
     if (o->flags & BUSY) return E(in_use);
     if (EXEC_FILE == i + 1) EXEC_FILE = 0;
     if (SPOOL_FILE == i + 1) SPOOL_FILE = 0;
+    if (PRINTER_FILE == i + 1) PRINTER_FILE = 0;
     if (o->size) {
         first = keep(ERROR, flush(o));
         if (o->flags & CHANGED && (e = args(o, 3, EXTENT(i), 0, r)) && !first)

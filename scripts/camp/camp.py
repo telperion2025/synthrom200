@@ -140,12 +140,12 @@ class Hang(Exception):
     pass
 
 class Session:
-    def __init__(self, cfg='a3000_1m', disc=None, tag=None, display=':97', extra_env=None, rom=None,
+    def __init__(self, cfg='a3000_1m', disc=None, tag=None, display=None, extra_env=None, rom=None,
                  others=(), cmos=PROMPT):
         self.cfg, self.rom, self.disc, self.others = cfg, rom or ROM, disc, others
         self.cmos = cmos
         self.tag = tag or cfg
-        self.display = display
+        self.display = display = display or os.environ.get('CAMP_DISPLAY', ':97')
         self.env = dict(os.environ, DISPLAY=display, SDL_AUDIODRIVER='dummy', ARC_TRACE='1')
         if extra_env:
             self.env.update(extra_env)

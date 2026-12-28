@@ -16,7 +16,8 @@
  * tick or an event may themselves call SWIs.
  *
  * Sources: timer 0 at 100 Hz (IRQ A bit 5), vertical sync (IRQ A bit 3),
- * keyboard receive (IRQ B bit 7) and sound (IRQ B bit 1).  Any other goes to the claimants of IrqV.
+ * printer acknowledge (IRQ A bit 2), keyboard receive (IRQ B bit 7) and sound
+ * (IRQ B bit 1).  Any other goes to the claimants of IrqV.
  */
 #ifndef ROM_IRQ_H
 #define ROM_IRQ_H
@@ -48,7 +49,7 @@
 #define RS_KIND    0x1Cu    /* what OS_Byte 253 returns: 0 after a soft reset, */
 #define RS_POWER   1u       /* switching on, */
 #define RS_HARD    2u       /* or a hard reset */
-#define RS_PRINTER 0x20u    /* OS_Byte 5 and 6, over a soft one */
+#define RS_PRINTER 0x20u    /* OS_Byte 5, 6 and 182, over a soft one */
 #define RS_DISC    0x24u    /* the size of the RAM disc, over a soft one, */
 #define RS_PAGES   0x80u    /* and its pages, a byte for each: c/ramdisc.c */
 #define RS_SIZE    0x100u
@@ -161,6 +162,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_STRB(0, 6, BY(245))));
     I(COND_EQ(A_LDRB(0, 5, RS_PRINTER + 1)));
     I(COND_EQ(A_STRB(0, 6, BY(246))));
+    I(COND_EQ(A_LDRB(0, 5, RS_PRINTER + 2)));
+    I(COND_EQ(A_STRB(0, 6, BY(182))));
     CALL("kc_start");
     I(A_MOV_IMM(12, R2_IOC_BASE));
     I(A_MOV_IMM(0, (20000 - 1) & 0xFF));        /* 2 MHz / 20000 */
@@ -335,7 +338,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(6, 0));
     BNE("iq_device");
     L("iq_no_device");
-    I(A_AND_IMM(4, 4, 0x28));
+    I(A_AND_IMM(4, 4, 0x2C));
     I(A_AND_IMM(5, 5, 0x82));
     I(A_ORR_REG(4, 4, 5));
     I(A_CMP_IMM(4, 0));
@@ -349,6 +352,10 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(7, 4, 8));
     PUSH(0x00F0u);
     CALL("iq_keys");
+    I(A_MOV_IMM(0, R2_IOC_BASE));
+    I(A_LDRB(0, 0, 0x14));
+    I(A_TST_IMM(0, 4));                         /* the printer has a character */
+    TO(0x1B000000u, "kc_print_go");
     I(A_MOV_IMM(0, R2_IOC_BASE));
     I(A_LDRB(0, 0, 0x24));
     I(A_TST_IMM(0, 2));                         /* the sound has a new buffer */
@@ -659,6 +666,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("iq_tick");
     PUSH(0x4010u);
     CALL("ks_repeat");
+    CALL("kc_print_go");
     OW(5, OW_INTERVAL);
     I(A_LDM_NOWB(5, 0x0006u));
     I(A_ADD_IMM(1, 1, 1));
