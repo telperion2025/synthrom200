@@ -96,7 +96,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x56, 0x56, "ks_ecf" },       { 0x57, 0x57, "cs_serial" },
         { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "cs_changed" },
         { 0x5B, 0x5B, "cs_crc" },
-        { 0x5C, 0x5C, "cs_dynamic" },   { 0x5D, 0x5D, "cs_no_printer" },
+        { 0x5C, 0x5C, "cs_dynamic" },   { 0x5D, 0x5D, "ks_print_char" },
         { 0x4F, 0x4F, "cs_sort" },      { 0xC0, 0xC0, "cs_standard" },
         { 0xC1, 0xC1, "cs_date" },      { 0xD0, 0xE8, "cs_convert" },
         { 0xEB, 0xEC, "cs_filesize" } };
@@ -251,8 +251,8 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("cs_handler_set");
     I(A_STR(4, 13, F_R1));
     B("oc_ret");
-    /* OS_SerialOp and OS_PrintChar: there is no such device; C set means that
-     * a byte was not sent or received. */
+    /* OS_SerialOp: there is no such device; C set means that a byte was not
+     * sent or received. */
     L("cs_serial");
     I(A_CMP_IMM(0, 7));
     FAIL_IF(IF_HS, E_REASON);
@@ -263,7 +263,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_NE(A_CMP_IMM(0, 4)));
     I(COND_NE(A_STR(4, 13, F_R1)));
     BNE("oc_ret");
-    L("cs_no_printer");
     CARRY_SET();
     B("oc_ret");
     /* OS_ReadSysInfo: 0: r0 = size of the screen memory */

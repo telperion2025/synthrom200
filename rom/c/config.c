@@ -13,10 +13,13 @@
 #define HELD    BYTE(0x16E2)                    /* key that repeats: ../irq.h */
 #define RESET   BYTE(0x018007E7)                 /* 0: it was a soft one */
 #define KIND    WORD(0x01807F1C)                 /* the same, before that is set */
+#define PRINTER ((u8 *)0x018007DF)              /* OS_Byte 245 and 246, */
+#define NO_IGNORE BYTE(0x018007A0)              /* and 182, bit 7 */
 #define KEYS    BYTE(0x168C)                    /* bit 1: Caps Lock is on */
 
 enum { SIZE = 240, YEAR = 128 };                /* bytes; two for the year */
 enum { NUMBER = 0xFF };                         /* the option takes one */
+enum { FLAGS = 15, ALL = 2 };                   /* a byte; its bit: Ignore without a number */
 
 static const struct option { char name[10]; u8 at, shift, bits, value; } options[] = {
     { "Boot", 16, 4, 1, 1 },
@@ -25,12 +28,15 @@ static const struct option { char name[10]; u8 at, shift, bits, value; } options
     { "Drive", 11, 0, 3, NUMBER },
     { "Floppies", 135, 0, 3, NUMBER },          /* the drives on the icon bar */
     { "FontSize", 134, 0, 8, NUMBER },          /* the font cache, in 4K */
+    { "Ignore", 14, 0, 8, NUMBER },             /* not printed */
     { "Language", 185, 0, 8, NUMBER },
     { "NoBoot", 16, 4, 1, 0 },
     { "NoCaps", 11, 3, 3, 2 },
+    { "Print", 15, 5, 3, NUMBER },              /* the kind of printer */
     { "RamFsSize", 144, 0, 8, NUMBER },         /* the RAM disc, in pages */
     { "Repeat", 13, 0, 8, NUMBER } };
-enum { BOOT, CAPS, DELAY, DRIVE, FLOPPIES, FONTSIZE, LANGUAGE, NOBOOT, NOCAPS, RAMSIZE, REPEAT, OPTIONS };
+enum { BOOT, CAPS, DELAY, DRIVE, FLOPPIES, FONTSIZE, IGNORE, LANGUAGE, NOBOOT, NOCAPS,
+       PRINT, RAMSIZE, REPEAT, OPTIONS };
 
 enum { BOOT_FILE, START, PROMPT };              /* what k_boot does next */
 static u8 step __attribute__((section(".kernel_bss")));
@@ -51,7 +57,7 @@ u32 k_config(u32 there)
 {
     static const struct { u8 at, value; } first[] = {
         { 1, 0xFE }, { 3, 0xEB }, { 5, 8 },     /* file server, printer, ADFS */
-        { 10, 0x10 }, { 11, 0x10 }, { 12, 32 }, { 13, 8 }, { 14, 10 },
+        { 10, 0x10 }, { 11, 0x10 }, { 12, 32 }, { 13, 8 }, { 14, 10 }, { 15, 0x20 },
         { 132, 4 }, { 133, 1 }, { 134, 6 }, { 135, 1 },
         { 148, 0xF0 }, { 185, 3 }, { 186, 1 } };
     u32 r[11], i, blank = 1;
@@ -67,6 +73,11 @@ u32 k_config(u32 there)
         r[1] = value(i ? REPEAT : DELAY);
         r[2] = 0;
         swi(OS_Byte, r);
+    }
+    if (KIND) {                                 /* else they stay as they were */
+        PRINTER[0] = value(PRINT);
+        PRINTER[1] = value(IGNORE);
+        NO_IGNORE = CMOS[FLAGS] & ALL ? 0x80 : 0;
     }
     ram_disc_reset(!KIND, value(RAMSIZE));
     KEYS = (KEYS & ~2) | (value(CAPS) == 2 || !value(CAPS) ? 0 : 2);
@@ -108,8 +119,9 @@ static void show(u32 n)
     static const char gap[] = "           ";
     char digits[6];
     u32 v = value(n) * (unit(n) ? unit(n) : 1), i = 4;
+    if (n == IGNORE && CMOS[FLAGS] & ALL) text("No");
     text(options[n].name);
-    if (options[n].value == NUMBER) {
+    if (options[n].value == NUMBER && !(n == IGNORE && CMOS[FLAGS] & ALL)) {
         text(gap + str_len(options[n].name));
         digits[4] = unit(n) ? 'K' : 0;
         digits[5] = 0;
@@ -123,6 +135,12 @@ static int is_set(u32 n)
 {
     return options[n].value == NUMBER || options[n].value == value(n)
         || (n == NOCAPS && !value(n));
+}
+
+static const oserror *change(u32 at, u32 byte)
+{
+    u32 r[11] = { 162, at, byte };
+    return swi(OS_Byte, r);
 }
 
 /* The rest of the line is s -> 0 or an error. */
@@ -142,7 +160,8 @@ const oserror *k_configure(const char *s, u32 status)
                 if (is_set(n)) show(n);
             } else {
                 text(options[n].name);
-                text(options[n].value != NUMBER ? "\n\r" : unit(n) ? " <size>K\n\r" : " <number>\n\r");
+                text(options[n].value != NUMBER ? "\n\r" : unit(n) ? " <size>K\n\r"
+                     : n == IGNORE ? " [<number>]\n\r" : " <number>\n\r");
             }
         }
         return 0;
@@ -158,6 +177,7 @@ const oserror *k_configure(const char *s, u32 status)
         show(n);
         return 0;
     }
+    if (n == IGNORE && (u8)*s < ' ') return change(FLAGS, CMOS[FLAGS] | ALL);
     if (v == NUMBER) {
         r[0] = 10;
         r[1] = (u32)s;
@@ -173,10 +193,8 @@ const oserror *k_configure(const char *s, u32 status)
         s = spaces(s);
     }
     if ((u8)*s >= ' ') return &more;
-    r[0] = 162;
-    r[1] = o->at;
-    r[2] = (CMOS[o->at] & ~mask(o)) | v << o->shift;
-    return swi(OS_Byte, r);
+    if (n == IGNORE) change(FLAGS, CMOS[FLAGS] & ~ALL);
+    return change(o->at, (CMOS[o->at] & ~mask(o)) | v << o->shift);
 }
 
 /* ---- after a reset ---- */

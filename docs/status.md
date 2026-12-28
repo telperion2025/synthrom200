@@ -80,7 +80,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   IrqV, EventV and TickerV and of devices (`OS_ClaimDeviceVector`) get
   interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
 - **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
-  `OS_SerialOp` and `OS_PrintChar` find no device, `OS_ChangedBox` gives the
+  `OS_SerialOp` finds no device, `OS_ChangedBox` gives the
   whole screen, and `OS_BreakPt` is missing.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. Files are looked for along
@@ -185,6 +185,18 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   that the check byte of a directory leaves out the byte before the tail,
   which the book does not say; until then a real machine would have called
   directories of D, E and hard discs from this ROM broken.
+- **Printing** (`rom/c/printer.c`): `OS_PrintChar`, VDU 1, 2 and 3 (Ctrl-B and
+  Ctrl-C at the prompt), `OS_Byte` 3, 5, 6, 182, 236, 245 and 246 and VDUXV. The
+  characters go through a buffer of 1023 (buffer 3 of `OS_Byte` 15, 21, 128,
+  138, 145 and 152, event 0 when it is empty) to the parallel port, which
+  works from interrupts. `*FX 5` and `*Configure Print` choose the printer: 0
+  is none, 1 the parallel port, and 3 to 255 the file or device that
+  `PrinterType$n` names. 2, the serial port, gives an error. A file system
+  `printer:` takes files, with `printer#parallel:` and other names for one
+  printer. A printer that does not answer holds up a program when the buffer
+  is full; Escape stops that. After an error `VDU 2` is off. The port has been
+  tried only on Arculator with a printer added for the tests, not on a real
+  machine. There are no printer drivers, so nothing prints graphics.
 - **RAM disc** (`rom/c/ramdisc.c`): `RAM::RamDisc0.$`, or `RAM:` for its current
   directory. `*Configure RamFsSize <size>K` gives its size from the next hard
   reset on; without K the number is that of memory pages. At first there is
@@ -261,7 +273,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   2 does, wildcards in the last name; mistakes print the syntax. New files
   get the time of the clock.
 - **Kernel commands** (`rom/oscommands.h`): `*Echo`, `*Error`, `*Eval`,
-  `*Configure`, `*Status`, `*FX`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
+  `*Configure`, `*Status`, `*FX`, `*Ignore`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
   `*SetEval`, `*SetMacro`, `*Show`, `*Time`, `*Unset`.
   Lines that start with `|` are comments.
 - **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`; several are partial, see the backlog.

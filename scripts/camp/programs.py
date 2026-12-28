@@ -21,8 +21,8 @@ FDISC = f'{camp.OUT}/format.adf'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
-# <Stop>: do not press Return.
-KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|F1|F12|Hold-h|Stop)>')
+# <Stop>: do not press Return; <Enter>: press it; <Wait>: for 8 seconds.
+KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|Ctrl-B|Ctrl-C|F1|F12|Hold-h|Enter|Wait|Stop)>')
 def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None, of=None):
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
@@ -45,11 +45,16 @@ CHECKS = [
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
     ('status', ['Delay      32', 'Drive      0', 'Floppies   1',
-                re.compile(r'FontSize   \d+K'), 'Language   0', 'NoBoot', 'NoCaps', 'RamFsSize  0K', 'Repeat     8']),
+                re.compile(r'FontSize   \d+K'), 'Ignore     10', 'Language   0', 'NoBoot', 'NoCaps',
+                'Print      1', 'RamFsSize  0K', 'Repeat     8']),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
     (['configure fontsize 62k', 'status fontsize'], ['* status fontsize', 'FontSize   64K']),
     (['configure ramfssize 9k', 'status ramfssize', 'configure ramfssize 0'],
      ['* status ramfssize', re.compile('RamFsSize  (16|32)K'), '* configure ramfssize 0'], 'configure ramfssize 9k'),
+    (['configure ignore', 'status ignore', 'configure ignore 10', 'status ignore'],
+     ['* status ignore', 'NoIgnore', '* configure ignore 10', '* status ignore', 'Ignore     10'], 'configure ignore'),
+    ('configure print 8', ['The number is too large']),
+    ('ignore 256', ['Syntax: *Ignore [<number>]']),
     ('ram', ['There is no RAM disc']),
     ('configure drive 8', ['The number is too large']),
     ('configure nothing', ['Unknown configuration option']),
@@ -592,6 +597,58 @@ FS_CHECKS = [
     ('info mem:F', ['File not found']),
 ]
 
+# What a printer gets, on the same disc.  PrTest calls the SWIs; the emulated
+# printer writes what comes to the file PRINTER.
+PRINTER = f'{camp.OUT}/printed'
+PRINT_CHECKS = [
+    ('PrTest', [re.compile('.*')] * 4 + ['Printing: 118 right, 0 wrong'], None),    # it clears the screen
+    ('copy ReadMe printer: ~c~v', []),
+    (['spool printer#parallel:', 'echo to the spool', 'spool'], ['* echo to the spool', 'to the spool', '* spool'],
+     'spool printer#parallel:'),
+    (['<Ctrl-B>echo typed', '<Ctrl-C><Stop>'], ['typed'], 'echo typed'),
+    (['ignore 101', 'fx3,8', 'echo eleven', 'fx3', 'ignore', 'fx3,8', 'echo all', 'fx3', 'ignore 10'],
+     ['* fx3,8', '* echo eleven', 'eleven', '* fx3', '* ignore', '* fx3,8', '* echo all', 'all', '* fx3', '* ignore 10'],
+     'ignore 101'),
+    ('copy PrTest printer: ~c~v', []),
+]
+PRINTED = (
+    b'Hello\r\n\x1boffon[char]\n[streams]a\x07\x11\x07bcdy[ignore]heollhello\n[buffer]PEF'
+    + bytes(range(48, 88)) + bytes(97 + i % 26 for i in range(3000))
+    + b'[by 5][device]\nblock1csaved[end]' + mkadfs.README
+    + b'* echo to the spool\n\rto the spool\n\r* spool\n\r'
+    + b'echo typed\rtyped\r* '
+    + b'* cho lvn\n\rlvn\n\r* fx3\n\r' + b'* echo all\n\rall\n\r* fx3\n\r')
+# With *Configure Print 5 and *Configure Ignore, and a printer that has no more
+# paper after 30 characters: Escape helps.
+JAM_CHECKS = [
+    (['set PrinterType$5 Out', 'fx3,8', 'echo kept', 'fx3', 'fx5,1', 'dump Out'],
+     ['* fx3,8', '* echo kept', 'kept', '* fx3', '* fx5,1', '* dump Out',
+      'Address  : 00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F : ASCII data',
+      '00000000 : 2A 20 65 63 68 6F 20 6B 65 70 74 0A 0D 6B 65 70 : * echo kept..kep',
+      '00000010 : 74 0A 0D 2A 20 66 78 33 0A 0D                   : t..* fx3..'], 'set PrinterType$5 Out'),
+    ('copy MemFS printer: ~c~v<Enter><Wait><Escape><Stop>', ['Escape'], 'copy MemFS printer: ~c~v'),
+    ('copy ReadMe printer: ~c~v', []),
+    ('fx5,0<Enter><Wait><Escape><Stop>', ['*', 'Escape'], 'fx5,0'),
+    ('copy MemFS printer: ~c~v', []),                   # to nowhere
+]
+
+def printing(disc):
+    """Two sessions with a printer, and what it got."""
+    res = session('a3000_1m', disc, 'printing', PRINT_CHECKS, env=dict(ARC_PRINTER=PRINTER))
+    got = open(PRINTER, 'rb').read()
+    program = compiled('fs')['PrTest'][1]
+    ok = got == PRINTED + program
+    res.append(dict(cmd='what was printed', ok=ok, out=repr(got.replace(program, b'<PrTest>'))))
+    res += session('a3000_1m', disc, 'jam', JAM_CHECKS, cmos={**camp.PROMPT, 14: 10, 15: 5 << 5 | 2},
+                   env=dict(ARC_PRINTER=PRINTER, ARC_PRINTER_STOP='30'))
+    got = open(PRINTER, 'rb').read()
+    ok = got == compiled('fs')['MemFS'][1][:30]
+    res.append(dict(cmd='what was printed before the paper ended', ok=ok, out=repr(got)))
+    for r in res:
+        if r['cmd'].startswith('what'):
+            print(f'{"PASS" if r["ok"] else "FAIL"}  {r["cmd"]}: {r["out"]}', flush=True)
+    return res
+
 def fs_disc():
     run = b'Echo <Obey$Dir>\n<Obey$Dir>.SwiTest three\n'
     return {**compiled('fs'), 'SwiTest': progs.switest(),
@@ -609,8 +666,9 @@ def basic_disc():
 
 def output(rows, cmd):
     """Everything between '* cmd' and the final prompt line.  (camp.output_after
-    stops at a line holding only '*', which Hello prints itself.)"""
-    at = max((i for i, r in enumerate(rows) if r == '* ' + cmd), default=None)
+    stops at a line holding only '*', which Hello prints itself.)  If cmd is
+    None, everything on the screen before that line."""
+    at = -1 if cmd is None else max((i for i, r in enumerate(rows) if r == '* ' + cmd), default=None)
     if at is None or rows[-1] != '*':
         return None
     return [r for r in rows[at + 1:-1] if r]
@@ -627,10 +685,14 @@ def type_line(s, line):
     for i, part in enumerate(KEYS.split(line)):
         if i % 2 == 0:
             s.type(part)
-        elif part == 'Ctrl-U':
-            s.combo('Control_L', 'u')
+        elif part.startswith('Ctrl-'):
+            s.combo('Control_L', part[-1].lower())
         elif part == 'Hold-h':
             s.tap('h', hold=1.2)
+        elif part == 'Enter':
+            s.tap('Return')
+        elif part == 'Wait':
+            time.sleep(8)
         elif part != 'Stop':
             s.tap(part)
     if not line.endswith('<Stop>'):
@@ -641,9 +703,9 @@ def type_line(s, line):
 CLEARS = ('desktop ', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat',
           'BASIC -quit BColour', 'BASIC -quit BDraw')
 
-def session(cfg, disc, tag, checks, others=()):
+def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None):
     """Runs the checks; returns the results."""
-    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others), []
+    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others, cmos=cmos, extra_env=env), []
     try:
         s.boot(wait=18)
         for cmd, want, *shown in checks:
@@ -881,6 +943,9 @@ def discs():
     """The sessions that are about writing to discs, and the filing system of a module."""
     mkadfs.build(MDISC, fs_disc())
     res = session('a3000_1m', MDISC, 'modules', FS_CHECKS)
+
+    mkadfs.build(MDISC, fs_disc())
+    res += printing(MDISC)
 
     mkadfs.build(WDISC, progs.writers())
     res += session('a3000_4m', WDISC, 'writing', WRITE_CHECKS)

@@ -28,7 +28,8 @@ static const char *const kernel_calls[] = {
     "kc_config", "kc_configure", "kc_boot",
     "kc_ram_area", "kc_filing_system",
     "kc_disc_map", "kc_address", "kc_set_option",
-    "kc_fs_call", "kc_fs_command", "kc_fs_look", "kc_fs_whole", "kc_fs_base" };
+    "kc_fs_call", "kc_fs_command", "kc_fs_look", "kc_fs_whole", "kc_fs_base",
+    "kc_print", "kc_print_char", "kc_print_type", "kc_print_buffer", "kc_print_flush", "kc_print_go" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -43,7 +44,8 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     static const char *const swis[][2] = {
         { "ks_mouse", "kc_mouse" }, { "ks_cursors", "kc_cursors" },
         { "ks_read_map", "kc_read_map" }, { "ks_set_map", "kc_set_map" },
-        { "ks_ecf", "kc_ecf_origin" }, { "ks_ram_area", "kc_ram_area" } };
+        { "ks_ecf", "kc_ecf_origin" }, { "ks_ram_area", "kc_ram_area" },
+        { "ks_print_char", "kc_print_char" } };
     for (unsigned i = 0; i < sizeof swis / sizeof swis[0]; i++) {
         L(swis[i][0]);
         I(A_MOV_REG(0, 13));

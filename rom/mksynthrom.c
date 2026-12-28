@@ -8906,7 +8906,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BIC_IMM(3, 2, 1); pc += 4;
     *c++ = A_STRB(3, 1, 0); pc += 4;
     *c++ = A_CMP_IMM(0, 126); pc += 4;
-    oc_to(&ra, 0x0B000000u, "in_give_up", rom, &c, &pc);
+    oc_to(&ra, 0x0B000000u, "in_escaped", rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 126); pc += 4;
     *c++ = COND_EQ(A_TST_IMM(2, 1)); pc += 4;
     *c++ = COND_NE(A_CMP_IMM(0, 126)); pc += 4;      /* EQ: 126 cleared one */

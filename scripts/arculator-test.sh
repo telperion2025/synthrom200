@@ -16,7 +16,10 @@
 #      The hook also dumps the prompt's line buffer (logical 0x4000), the
 #      error block (logical 0x1A00) and the *HELP name count (logical 0x3A8);
 #      logical L is physical L + 0x8000.  A second patch flushes floppy
-#      image writes at once, so a killed emulator loses none of them.
+#      image writes at once, so a killed emulator loses none of them.  A third
+#      one connects a printer, which Arculator does not have: ARC_PRINTER is the
+#      file that gets what is printed, and after ARC_PRINTER_STOP characters, if
+#      that is set, it is out of paper and stays busy.
 #   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
 #      scripts/arculator-markers.expected.  Marker 0x194 (the address of an
@@ -45,7 +48,7 @@ mkdir -p "$out"
 
 make -s rom
 
-HOOK_VERSION=5
+HOOK_VERSION=6
 if [ ! -x "$arc/arculator" ] || [ "$(cat "$arc/.synthrom200-hook" 2>/dev/null)" != "$HOOK_VERSION" ]; then
     rm -rf "$arc"
     git clone -q "$ARC_REPO" "$arc"
@@ -86,6 +89,50 @@ p = p.replace('main.c', 'disc_adf.c'); s = open(p, newline='').read()
 a = 'track *  adf[drive].sectors * adf[drive].size, SEEK_SET);'
 i = s.index(a); i = s.index('}', s.index('}', s.index('fwrite', i)) + 1)  # end of adf_writeback
 s = s[:i] + '\tfflush(adf[drive].f);' + nl + s[i:]
+open(p, 'w', newline='').write(s)
+# the printer: it takes a character at the strobe, bit 4 of latch B, is busy for
+# 1 ms and then acknowledges
+p = p.replace('disc_adf.c', 'printer.c'); s = open(p, newline='').read()
+s = '#include <stdio.h>' + nl + '#include <stdlib.h>' + nl + s + '''
+static emu_timer_t printer_timer;
+static uint8_t printer_byte, printer_latch;
+static int printer_count;
+static void printer_done(void *p)
+{
+	(void)p;
+	printer_set_busy(0);
+	printer_set_ack(0);
+	printer_set_ack(1);
+}
+void printer_strobe(uint8_t val)
+{
+	static FILE *f;
+	const char *name = getenv("ARC_PRINTER"), *stop = getenv("ARC_PRINTER_STOP");
+	int was = printer_latch;
+	printer_latch = val;
+	if (!name || !(val & 0x10) || (was & 0x10) || printer_busy)
+		return;
+	if (!f) {
+		f = fopen(name, "wb");
+		if (!f) return;
+		timer_add(&printer_timer, printer_done, NULL, 0);
+	}
+	fputc(printer_byte, f);
+	fflush(f);
+	printer_set_busy(1);
+	if (!stop || ++printer_count < atoi(stop))
+		timer_set_delay_u64(&printer_timer, 1000 * TIMER_USEC);
+}
+'''.replace('\n', nl)
+i = s.index('{', s.index('void printer_data_write(uint8_t val)' + nl)) + 1
+s = s[:i] + nl + '\tprinter_byte = val;' + s[i:]
+s = s.replace('static int printer_irq_pending;', 'static int printer_irq_pending;' + nl + 'static uint8_t printer_byte;', 1)
+open(p, 'w', newline='').write(s)
+p = p.replace('printer.c', 'mem.c'); s = open(p, newline='').read()
+n = s.count('wd1770_writelatch_b(v);')
+s = s.replace('wd1770_writelatch_b(v);', 'wd1770_writelatch_b(v); printer_strobe(v);')
+s = s.replace('#include "printer.h"', '#include "printer.h"' + nl + 'void printer_strobe(uint8_t val);', 1)
+if n != 2: sys.exit('mem.c has changed')
 open(p, 'w', newline='').write(s)
 EOF
     (cd "$arc" && autoreconf -fi >/dev/null 2>&1 &&
