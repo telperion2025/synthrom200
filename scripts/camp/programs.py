@@ -732,7 +732,7 @@ FS_CHECKS = [
     ('adfs', []),
     ('cat mem:', ['Dir. Mem:$']),
     ('rmkill MemFS', []),
-    ('info mem:F', ['File not found']),
+    ('info mem:F', ['Disc not found']),
 ]
 
 # What a printer gets, on the same disc.  PrTest calls the SWIs; the emulated
@@ -1282,8 +1282,8 @@ CORE_CHECKS = [
     ('rmload CoreFS', []),
     ('core', []),
     ('cat', CORE),
-    ('rmkill CoreFS', []),
-    ('cat', ['Disc not found']),
+    ('rmkill CoreFS', []),                      # ADFS is the current filing system again
+    ('cat', where('$', disc='LowLevel') + [re.compile('Back .*'), re.compile('Docs .*')]),
 ]
 def lowlevel():
     """The SWIs of ADFS, FileCore and RamFS."""
