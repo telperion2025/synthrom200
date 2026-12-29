@@ -96,15 +96,21 @@ static void say_number(u32 n)
 
 /* ---- filing systems ---- */
 
-static u32 on_ram(void) { return fs_group(CSD); }
+static u32 on_ram(void) { return csd_group(); }
 /* The number of the filing system of discs that a sector is on */
 u32 disc_system(u32 sector)
 {
     u32 g = fs_group(sector);
-    return g == 2 ? created_number() : g ? RAMFS : ADFS;
+    return g > 1 ? created_number(g) : g ? RAMFS : ADFS;
+}
+/* and that of the open file i */
+u32 file_system(u32 i)
+{
+    u32 on = WORD(RECORD(i) + 4);
+    return on >> 29 == 6 ? created_number(2 + (FILE_UNIT(i) >> 3)) : disc_system(on);
 }
 fsystem *fs_active(void) { return active; }
-u32 fs_number(void) { return active ? active->info & 0xFF : disc_system(CSD); }
+u32 fs_number(void) { return active ? active->info & 0xFF : disc_system(k_csd()); }
 /* Is that all of the name s, of n characters? */
 static int is_name(const char *name, const char *s, u32 n)
 {
@@ -131,17 +137,25 @@ fsystem *fs_called(const char *s, u32 n)
 u32 fs_number_of(const char *s, u32 n)
 {
     fsystem *f = fs_called(s, n);
+    u32 i;
     if (is_name("adfs", s, n)) return ADFS;
     if (is_name("ram", s, n)) return RAMFS;
-    if (created_called(s, n)) return created_number();
+    if ((i = created_called(s, n))) return created_number(i);
     return f ? f->info & 0xFF : 0;
+}
+/* The group with that number, or 0 */
+static u32 created_numbered(u32 number)
+{
+    u32 g;
+    for (g = 2; number && g < 10; g++) if (created_number(g) == number) return g;
+    return 0;
 }
 static const char *name_of(u32 number)
 {
     u32 i;
     if (number == ADFS) return "adfs";
     if (number == RAMFS) return "ram";
-    if (number && number == created_number()) return CREATED_NAME;
+    if ((i = created_numbered(number))) return created_name(i);
     for (i = 0; i < DEVICES; i++)
         if (number == (devices[i].info & 0xFF)) return devices[i].name;
     for (i = 0; i < MODULES; i++)
@@ -163,18 +177,19 @@ static u32 system_name(const char *s, u32 control)
 }
 
 enum { CREATED = 3 + MODULES };
-/* The selected one: 1 for ADFS, 2 for RAM, then those of modules, and CREATED */
+/* The selected one: 1 for ADFS, 2 for RAM, then those of modules, and from
+ * CREATED on those of created.c */
 static u32 which(void)
 {
     u32 i;
-    if (!active) return on_ram() == 2 ? CREATED : 1 + on_ram();
+    if (!active) return (i = on_ram()) > 1 ? CREATED - 2 + i : 1 + i;
     for (i = 0; systems[i] != active; i++) ;
     return 3 + i;
 }
 /* Selects that one -> 0 if there is none.  Nothing to go back to any more. */
 static u32 go(u32 to)
 {
-    if (to < 3 || to == CREATED) return k_filing_system(to == CREATED ? 2 : to - 1);
+    if (to < 3 || to >= CREATED) return k_filing_system(to >= CREATED ? to - CREATED + 2 : to - 1);
     k_filing_system(on_ram());
     active = systems[to - 3];
     return 1;
@@ -182,8 +197,8 @@ static u32 go(u32 to)
 /* The one with that number becomes the temporary filing system. */
 static err use(u32 number)
 {
-    u32 was = which(), kept = back, i = number == RAMFS ? 2 : 1, asked = 0;
-    if (number == created_number()) i = CREATED;
+    u32 was = which(), kept = back, i = number == RAMFS ? 2 : 1, asked = 0, g = created_numbered(number);
+    if (g) i = CREATED - 2 + g;
     else if (number != ADFS && number != RAMFS) {
 look:
         for (i = 0; i < MODULES; i++)
@@ -486,7 +501,7 @@ static err boot(void)
 {
     u32 what;
     if (active) return fs_func(active, 10, 0, 0);
-    what = disc_option(CSD >> 29);
+    what = disc_option(k_csd() >> 29);
     if (what == 2) return run("$.!Boot");
     return what ? command(what == 1 ? "Load" : "Exec", "", "$.!Boot", 0) : 0;
 }
@@ -619,7 +634,7 @@ static void inner_handle(swi_frame *f)
         return;
     }
     f->r1 = RECORD(i);
-    f->r2 = SLOTS << 8 | disc_system(WORD(0x5200 + 8 * i));
+    f->r2 = SLOTS << 8 | file_system(i);
 }
 /* 22: all that can be closed -> the first error */
 static err close_all(void)

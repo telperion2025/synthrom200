@@ -25,6 +25,8 @@ u32  new_copies(u32 d);
 u32  new_repair(void);
 u32  new_holder(u32 d, u32 at, u32 *spare);
 u32  new_defect(u32 at, u32 spare);
+u32  new_compact(u32 d);                        /* *Compact */
+u32  k_move(u32 from, u32 to, u32 n);           /* disc.c */
 u32  new_mark(u32 s, u32 n, u32 *used);
 u32  new_unknown(u32 d, const u32 *used);
 u32  floppy_sectors(u32 d);             /* floppy.c */

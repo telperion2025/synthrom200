@@ -100,6 +100,7 @@ typedef struct { int x, step; short first, last; } edge;
 typedef struct {
     const face *a;
     int scale_x, scale_y;                       /* 1/65536 pixel for a unit */
+    int sub_x, sub_y;                           /* 1/256 pixel */
     int steps;                                  /* log2 of the lines for a curve */
     int measure;                                /* only count, and find the box */
     int x0, y0, x1, y1;                         /* 1/256 pixel */
@@ -129,8 +130,8 @@ static void add_edge(pen *p, int xa, int ya, int xb, int yb)
 }
 static void point(pen *p, int *x, int *y, int dx, int dy)
 {
-    *x = (*x + dx) * p->scale_x >> 8;
-    *y = (*y + dy) * p->scale_y >> 8;
+    *x = ((*x + dx) * p->scale_x >> 8) + p->sub_x;
+    *y = ((*y + dy) * p->scale_y >> 8) + p->sub_y;
     if (!p->measure) return;
     if (*x < p->x0) p->x0 = *x;
     if (*x > p->x1) p->x1 = *x;
@@ -274,7 +275,7 @@ void block(int x0, int y0, int x1, int y1, u32 value, int invert)
 }
 
 /* Where rows of levels go: into g, or onto the screen */
-typedef struct { glyph *g; const target *t; const shades *s; int x, y, w; } sink;
+typedef struct { glyph *g; const target *t; const shades *s; int x, y, w, plain; } sink;
 
 static void row_done(const sink *k, const u8 *level, int row)
 {
@@ -335,6 +336,7 @@ static err fill_outline(pen *p, int w, int h, const sink *k)
             for (j = 0; j < w; j++) {
                 sum += full[j];
                 level[j] = ((sum + cover[j]) * 15 + 128 * LINES) / (256 * LINES);
+                if (k->plain) level[j] = level[j] > 7 ? 15 : 0;
             }
             level[w] = 0;
             row_done(k, level, band + i);
@@ -346,10 +348,10 @@ static err fill_outline(pen *p, int w, int h, const sink *k)
 
 /* ---- the file x90y45: pixels for some sizes ---- */
 
-/* The size of f nearest to what is wanted: the block of its characters */
-static const u8 *bitmaps_for(const font *f, int *size, entry **keep)
+/* The size of f nearest to what is wanted: its entry in the index */
+static const u8 *size_for(const font *f, entry **keep)
 {
-    entry *index = cache_find(f->face, 0x20000), *p;
+    entry *index = cache_find(f->face, 0x20000);
     u32 n;
     const u8 *s, *best = 0;
     if (!index) {
@@ -363,6 +365,15 @@ static const u8 *bitmaps_for(const font *f, int *size, entry **keep)
         if (!best || (s[0] * 16 >= f->size_x ? best[0] * 16 < f->size_x || s[0] < best[0]
                                              : best[0] < s[0]))
             best = s;
+    *keep = index;
+    return best;
+}
+/* and the block of its characters */
+static const u8 *bitmaps_for(const font *f, int *size, entry **keep)
+{
+    entry *index, *p;
+    u32 n;
+    const u8 *best = size_for(f, &index);
     if (!best) return 0;
     *size = best[0];
     p = cache_find(f->face, 0x20000 + best[0]);
@@ -444,8 +455,134 @@ static entry *from_bitmap(font *f, int c)
     return made;
 }
 
+/* ---- the files f9999x9999 and b9999x9999: pixels for one size ---- */
+
+/* The numbers are the size in 1/16 pixel. */
+static void sheet_name(const font *f, int kind, char *to)
+{
+    u32 r[11] = { f->size_x * f->res_x / 72, (u32)to + 1, 8 };
+    *to = kind;
+    swi(0xD8, r);
+    to = (char *)r[1];
+    *to++ = 'x';
+    r[0] = f->size_y * f->res_y / 72;
+    r[1] = (u32)to;
+    r[2] = 8;
+    swi(0xD8, r);
+}
+/* What to take the characters of f from */
+void choose(font *f)
+{
+    const u32 *most = F->most, high = f->size_y * f->res_y;
+    char name[20];
+    entry *keep;
+    const u8 *s;
+    int i;
+    f->plain = high > most[2];
+    f->direct = high > most[3];
+    f->file = f->bitmap = 0;
+    for (i = 0; i < 2 && !f->file; i++) {
+        sheet_name(f, i == f->plain ? 'f' : 'b', name);
+        if (file_size(f->face, name) > 52) f->file = name[0];
+    }
+    if (f->file) {
+        u8 h[8];
+        if (!load_part(f->face, name, 0, h, 8) && word(h) == 0x544E4F46 && (h[4] == 1 || h[4] == 4)) {
+            f->sub_x = h[6] & 1;
+            f->sub_y = h[6] >> 1 & 1;
+            f->direct = 0;
+            return;
+        }
+        f->file = 0;
+    }
+    f->sub_x = (u32)(f->size_x * f->res_x) <= most[4];
+    f->sub_y = high <= most[5];
+    if (!f->face->outlines) f->bitmap = 1;
+    else if (!f->sub_x && !f->sub_y && (s = size_for(f, &keep)))
+        f->bitmap = high <= most[1]
+            || (s[0] * 16 == f->size_x && s[0] * 16 == f->size_y && s[2] == f->res_x && s[3] == f->res_y);
+    if (f->bitmap) f->sub_x = f->sub_y = f->direct = 0;
+}
+static u32 nibble(const u8 **s, int *half_way)
+{
+    return (*half_way ^= 1) ? **s & 15 : *(*s)++ >> 4;
+}
+/* A number of the packed form -> how many times the row comes again too */
+static u32 packed(const u8 **s, int *odd, u32 f, u32 *again)
+{
+    u32 i = nibble(s, odd), n = 0;
+    if (i > 13) {
+        *again = i == 14 ? packed(s, odd, f, again) : 1;
+        return packed(s, odd, f, again);
+    }
+    if (i > f) return (i - f - 1) * 16 + nibble(s, odd) + f + 1;
+    if (i) return i;
+    do i++; while (!(n = nibble(s, odd)) && i < 8);
+    while (i--) n = n << 4 | nibble(s, odd);
+    return n + (13 - f) * 16 + f - 15;
+}
+static entry *from_sheet(font *f, int c)
+{
+    char name[20];
+    entry *p, *made = 0;
+    const u8 *b, *s;
+    u32 n = c >> 5 & 7, head[9], at, i, area;
+    int flags, x, y, w, h, quick, down = f->sub_y ? 4 : 1;
+    glyph *g;
+    sheet_name(f, f->file, name);
+    if (!(p = cache_find(f, 0x10000 + n))) {
+        if (load_part(f->face, name, 16, head, 36) || head[n + 1] <= head[n]) return 0;
+        at = head[n + 1] - head[n];
+        if (at > 0x100000 || !(p = cache_new(f, 0x10000 + n, at + 8))) return 0;
+        if (load_part(f->face, name, head[n], p->data, at)) { p->owner = 0; return 0; }
+    }
+    b = (const u8 *)p->data;
+    i = 32 * ((c >> 8 & 3) * down + (c >> 10 & 3)) + (c & 31);
+    if (!(at = word(b + 4 * i)) || at + 5 > p->size) return 0;
+    s = b + at;
+    flags = *s++;
+    s = pair(pair(s, flags & 1, &x, &y), flags & 1, &w, &h);
+    if (!(flags & 1)) w &= 255, h &= 255;
+    if (flags & 8 || w < 1 || h < 1) return 0;
+    area = w * h;
+    quick = flags >> 4;
+    if (!quick && s + (flags & 2 ? (area + 7) >> 3 : (area + 1) >> 1) > b + p->size) return 0;
+    p->locked++;
+    made = cache_new(f, c, sizeof *g + ((w + 1) >> 1) * h);
+    p->locked--;
+    if (!made) return 0;
+    g = (glyph *)made->data;
+    g->x = x; g->y = y; g->w = w; g->h = h;
+    mem_set(g->pixel, 0, ((w + 1) >> 1) * h);
+    {
+        int black = !(flags & 4), odd = 0, row = (w + 1) >> 1;      /* the first run changes it */
+        u32 run = 0, again = 0, k, v;
+        for (y = 0; y < h; y++) {
+            u8 *to = g->pixel + y * row;
+            for (x = 0; x < w; x++) {
+                k = y * w + x;
+                if (quick) {
+                    if (!run) {
+                        if (s >= b + p->size) return made;
+                        run = packed(&s, &odd, quick, &again);
+                        black ^= 1;
+                    }
+                    run--;
+                    v = black ? 15 : 0;
+                } else if (flags & 2) v = s[k >> 3] >> (k & 7) & 1 ? 15 : 0;
+                else v = s[k >> 1] >> (k & 1) * 4 & 15;
+                to[x >> 1] |= v << (x & 1) * 4;
+            }
+            for (; quick && again && y + 1 < h; again--, y++, to += row) mem_copy(to + row, to, row);
+            again = 0;
+        }
+    }
+    return made;
+}
+
 /* ---- characters ---- */
 
+/* c: the character, + 256 and + 1024 for each quarter of a pixel */
 static err start_pen(pen *p, font *f, int c, int *there)
 {
     face *a = f->face;
@@ -455,10 +592,12 @@ static err start_pen(pen *p, font *f, int c, int *there)
     p->scale_x = scaled(f->size_x * f->res_x, 65536, 1152 * a->design);
     p->scale_y = scaled(f->size_y * f->res_y, 65536, 1152 * a->design);
     p->steps = em < 24 * 1152 ? 2 : em < 100 * 1152 ? 3 : 4;
+    p->sub_x = (c >> 8 & 3) * 64;
+    p->sub_y = (c >> 10 & 3) * 64;
     p->measure = 1;
     p->x0 = p->y0 = 0x7FFFFFFF;
     p->x1 = p->y1 = -0x7FFFFFFF;
-    *there = outline(p, c, 0, 0, 0) && p->x1 >= p->x0;
+    *there = outline(p, c & 255, 0, 0, 0) && p->x1 >= p->x0;
     return p->error;
 }
 /* Character c on the screen (if s is not 0) with its origin at pixel x, y */
@@ -468,12 +607,12 @@ static err character(font *f, int c, int x, int y, const shades *s, int *box, in
     target t = the_screen();
     err e = 0;
     *there = 1;
-    if (!n && !f->face->outlines) n = from_bitmap(f, c);
+    if (!n && (f->file || f->bitmap)) n = (f->file ? from_sheet : from_bitmap)(f, c);
     else if (!n) {
         pen p;
         int w, h, px, py;
         u32 size;
-        sink k = { 0, &t, s, 0, 0, 0 };
+        sink k = { 0, &t, s, 0, 0, 0, f->plain | f->direct };
         if ((e = start_pen(&p, f, c, there)) || !*there) return e;
         px = p.x0 >> 8; py = p.y0 >> 8;
         w = ((p.x1 + 255) >> 8) - px;
@@ -481,7 +620,7 @@ static err character(font *f, int c, int x, int y, const shades *s, int *box, in
         if (w < 1) w = 1;
         if (h < 1) h = 1;
         if (box) { box[0] = px; box[1] = py; box[2] = px + w; box[3] = py + h; }
-        if (!s) return 0;
+        if (!s && box) return 0;                /* neither: it is only to be kept */
         if (w > WIDEST || h > WIDEST) return font_problem(0x210, "The character is too large");
         size = ((w + 1) >> 1) * h;
         p.left = px << 8; p.bottom = py << 8;
@@ -489,18 +628,19 @@ static err character(font *f, int c, int x, int y, const shades *s, int *box, in
         p.room = p.count;
         p.count = 0;
         k.w = w;
-        if (size <= CACHED) {
+        if ((size <= CACHED && !f->direct) || !s) {
             if ((n = cache_new(f, c, sizeof(glyph) + size))) {
                 k.g = (glyph *)n->data;
                 k.g->x = px; k.g->y = py; k.g->w = w; k.g->h = h;
                 n->locked++;
             }
         }
+        if (!k.g && !s) return font_problem(0x201, "There is no room to draw the character");
         if (!k.g) { k.x = x + px; k.y = y + py; }
         if (!(p.edge = font_room(p.room * sizeof(edge) + 4)))
             e = font_problem(0x201, "There is no room to draw the character");
         else {
-            outline(&p, c, 0, 0, 0);
+            outline(&p, c & 255, 0, 0, 0);
             e = p.error ? p.error : fill_outline(&p, w, h, &k);
             font_give_back(p.edge);
         }
@@ -540,4 +680,150 @@ void font_box(const font *f, int *b)
         return;
     }
     b[0] = 0; b[1] = divided(-sy / 4, 1152); b[2] = -divided(-sx, 1152); b[3] = -divided(-sy, 1152);
+}
+
+/* ---- Font_MakeBitmap ---- */
+
+typedef struct { u32 file, at, n; u8 *room; } output;
+enum { ROOM = 16384 };
+
+static err put(u32 file, u32 at, const void *from, u32 n)
+{
+    u32 r[11] = { 1, file, (u32)from, n, at };
+    return swi(OS_GBPB, r);
+}
+static err flush(output *o)
+{
+    err e = o->n ? put(o->file, o->at, o->room, o->n) : 0;
+    o->at += o->n;
+    o->n = 0;
+    return e;
+}
+/* Character c as it is in such a file */
+static err put_character(output *o, const glyph *g, int kind)
+{
+    const u32 wide = g->x < -128 || g->x > 127 || g->y < -128 || g->y > 127 || g->w > 127 || g->h > 127;
+    const u32 size = g->w * g->h, plain = kind == 'b';
+    u32 n = 0, i, x, y, k;
+    u8 *b;
+    err e;
+    if (size > (ROOM - 16) * 2) return font_problem(0x210, "The character is too large");
+    if (o->n + 16 + (size >> 1) > ROOM && (e = flush(o))) return e;
+    b = o->room + o->n;
+    mem_set(b, 0, 16 + (size >> 1));
+    b[n++] = wide | plain << 1;
+    for (i = 0; i < 2; i++) {
+        x = i ? g->w : g->x;
+        y = i ? g->h : g->y;
+        b[n++] = x;
+        if (wide) { b[n++] = (x >> 8 & 15) | y << 4; b[n++] = y >> 4; }
+        else b[n++] = y;
+    }
+    for (b += n, i = y = 0; y < (u32)g->h; y++) for (x = 0; x < (u32)g->w; x++, i++) {
+        k = g->pixel[y * ((g->w + 1) >> 1) + (x >> 1)] >> (x & 1) * 4 & 15;
+        if (!plain) b[i >> 1] |= k << (i & 1) * 4;
+        else if (k > 7) b[i >> 3] |= 1 << (i & 7);
+    }
+    o->n += (n + (plain ? (size + 7) >> 3 : (size + 1) >> 1) + 3) & ~3u;
+    return 0;
+}
+static err put_all(font *f, u32 file, int kind)
+{
+    static const char is[] = "Pixels for one size";
+    struct {
+        u32 word;
+        u8 bits, version, flags, zero;
+        short box[4];
+        u32 chunk[9];
+        unsigned short n, size_x, res_x, size_y, res_y;
+        char name[NAME + sizeof is + 2];
+    } h;
+    u32 start, i, n, *index, all = (f->sub_x ? 4 : 1) * (f->sub_y ? 4 : 1) * 32;
+    output o = { file, (sizeof h + 3) & ~3u, 0, 0 };
+    int b[4], there;
+    err e = 0;
+    mem_set(&h, 0, sizeof h);
+    h.word = 0x544E4F46;
+    h.bits = kind == 'b' ? 1 : 4;
+    h.version = 4;
+    h.flags = f->sub_x | f->sub_y << 1;
+    font_box(f, b);
+    for (i = 0; i < 4; i++) h.box[i] = i < 2 ? b[i] : b[i] - b[i - 2] + 1;
+    h.n = 10;
+    h.size_x = f->size_x; h.res_x = f->res_x; h.size_y = f->size_y; h.res_y = f->res_y;
+    n = str_len(f->face->name);
+    mem_copy(h.name, f->face->name, n + 1);
+    mem_copy(h.name + n + 1, is, sizeof is);
+    if (!(index = font_room(all * 4 + ROOM))) return font_problem(0x201, "There is no room to make the file");
+    o.room = (u8 *)(index + all);
+    for (n = 0; n < 8 && !e; n++) {
+        h.chunk[n] = start = o.at;
+        o.at += all * 4;                        /* comes last */
+        for (i = 0; i < all && !e; i++) {
+            u32 sub = i >> 5, down = f->sub_y ? 2 : 0, c = n << 5 | (i & 31);
+            entry *k;
+            index[i] = 0;
+            c |= (sub >> down) << 8 | (sub & ((1 << down) - 1)) << 10;
+            e = character(f, c, 0, 0, 0, 0, &there);
+            if (e || !there || !(k = cache_find(f, c))) continue;
+            index[i] = o.at + o.n - start;
+            e = put_character(&o, (glyph *)k->data, kind);
+        }
+        if (!e) e = flush(&o);
+        if (o.at == start + all * 4) o.at = start;      /* there are none */
+        else if (!e) e = put(file, start, index, all * 4);
+    }
+    h.chunk[8] = o.at;
+    if (!e) e = put(file, 0, &h, sizeof h);
+    font_give_back(index);
+    return e;
+}
+err make_bitmap(const u32 *r)
+{
+    u32 q[11] = { 0, r[1], r[2], r[3], r[4], r[5] }, handle, flags = r[6];
+    char file[20], name[PATH];
+    const style now = F->now;
+    font *f;
+    int kind = flags & 1 ? 'f' : 'b';
+    err e, e2;
+    if (flags >> 4 || (int)r[4] < 1 || (int)r[5] < 1) return font_problem(0x210, "This use of Font_MakeBitmap is not possible");
+    if (r[1] < FONTS) {
+        if (!(f = font_of(r[1]))) return font_problem(0x206, "Undefined font handle");
+        q[1] = (u32)f->face->name;
+    }
+    if ((e = find_font(q))) return e;
+    F->now = now;
+    handle = q[0];
+    f = F->fonts[handle];
+    sheet_name(f, kind, file);
+    file_name(f->face, file, name);
+    q[0] = 6;                                   /* the old one goes */
+    q[1] = (u32)name;
+    e = swi(OS_File, q);
+    if (!e && !(flags & 8)) {
+        settle();
+        f->file = f->direct = 0;
+        f->bitmap = !f->face->outlines;
+        f->sub_x = !f->bitmap && flags & 2;
+        f->sub_y = !f->bitmap && flags & 4;
+        f->plain = kind == 'b';
+        q[0] = 0x83;
+        q[1] = (u32)name;
+        if (!(e = swi(OS_Find, q))) {
+            u32 to = q[0];
+            e = put_all(f, to, kind);
+            q[0] = 0;
+            q[1] = to;
+            e2 = swi(OS_Find, q);
+            if (!e) e = e2;
+            q[0] = e ? 6 : 18;                  /* with its type */
+            q[1] = (u32)name;
+            q[2] = 0xFF6;
+            e2 = swi(OS_File, q);
+            if (!e) e = e2;
+        }
+    }
+    f->users--;
+    settle();
+    return e;
 }

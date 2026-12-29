@@ -283,13 +283,14 @@ static void menu_choice(const u32 *b)
 }
 static void make_window(void)
 {
-    static const u32 block[22] = { 200, 240, 200 + WIDE, 900, 0, 0, ~0u,
+    u32 block[22] = { 200, 240, 200 + WIDE, 900, 0, 0, ~0u,
         W_NEW | W_MOVE | W_BACK | W_CLOSE | W_TITLE | W_TOGGLE | W_VBAR,
         0x01070207, 0x000C0103, 0, -MOST * ROW, WIDE, 0, I_TEXT | I_HCENTRE | I_VCENTRE, 6 << 12,
         0, 0, 0x6B736154, 0x73, 0, 0 };         /* "Tasks" */
     static const u32 on_bar[9] = { ~0u, 0, 16, 68, 84, I_SPRITE | 3 << 12,
         0x74697773, 0x72656863, 0 };            /* "switcher" */
-    M->window = wimp(1, 0, (void *)block, 0, 0);
+    changed_look(LOOK_TASKS, block, 0);
+    M->window = wimp(1, 0, block, 0, 0);
     M->icon = wimp(2, 0, (void *)on_bar, 0, 0);
 }
 

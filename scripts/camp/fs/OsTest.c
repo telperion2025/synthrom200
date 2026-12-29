@@ -324,6 +324,109 @@ static void vectors(void)
     leave_it(0x20);
 }
 
+/* ---- strings, a character at a time ---- */
+
+/* The rest of the string, which OS_GSRead gives -> its length */
+static u32 rest(char *to, u32 room)
+{
+    u32 n = 0;
+    while (!call(0x26, r[0], 0, r[2], 0, 0, 0) && !SET && n < room) to[n++] = r[1];
+    return n;
+}
+static void strings(void)
+{
+    static char text[1300], out[1300];
+    static const u32 station[4][2] = { { 5, 0 }, { 5, 1 }, { 254, 128 }, { 0, 0 } };
+    static const char *const as[8] = { "      5", "  1.005", "128.254", "      0", "5", "1.5", "128.254", "0" };
+    u32 i, n = 0;
+    for (i = 0; i < 1100; i++) text[n++] = 'a' + i % 26;
+    mem_copy(text + n, "|!|A||<65>\r", 12);
+    OK(0x25, S(text), 0, 0, 0, 0, 0);
+    CHECK(r[1] == 'a');
+    CHECK(rest(out, 1300) == 1103 && !mem_cmp(out, text, 1100));
+    CHECK(out[1100] == (char)0x81 && out[1101] == '|' && out[1102] == 'A');
+    CHECK(r[0] == S(text) + 1100 + 10);
+    for (i = 0; i < 250; i++) text[i] = 'b';
+    OK(OS_SetVarVal, S("Long$Value"), S(text), 250, 0, 4, 0);
+    mem_copy(text, "<Long$Value>-<Long$Value><Long$Not>x y", 39);
+    OK(0x25, S(text), 0, 1u << 29, 0, 0, 0);
+    CHECK((n = rest(out, 1300)) == 502 && out[249] == 'b' && out[250] == '-' && out[501] == 'x');
+    OK(OS_SetVarVal, S("Long$Value"), 0, ~0u, 0, 0, 0);
+    OK(0x25, S("  \"a \"\"b\" c"), 0, 0, 0, 0, 0);
+    CHECK((n = rest(out, 99)) == 4 && !mem_cmp(out, "a \"b", 4));
+    OK(0x25, S("|A<65>"), 0, 1u << 30, 0, 0, 0);
+    CHECK(rest(out, 99) == 3 && out[0] == '|' && out[2] == 'A');
+    OK(0x25, S("a||b c"), 0, 3u << 30, 0, 0, 0);
+    CHECK(rest(out, 99) == 6);
+    for (i = 0; i < 8; i++) {
+        u32 length = str_len(as[i]);
+        OK(0xE9 + i / 4, S(station[i & 3]), S(out), 20, 0, 0, 0);
+        CHECK(r[0] == S(out) && r[1] == S(out) + length && !mem_cmp(out, as[i], length + 1));
+        CHECK(r[2] == 20 - length);
+    }
+    FAILS(0x1E4, 0xE9, S(station), S(out), 7, 0, 0, 0);
+    OK(0xDC, 12345, S(out), 20, 0, 0, 0);       /* the free room is as this has it */
+    CHECK(r[2] == 15);
+}
+
+/* ---- IIC_Control: the clock chip is device &A0 ---- */
+
+static void iic(void)
+{
+    u8 b[4];
+    char name[24];
+    b[0] = 0x20;                                /* its RAM */
+    OK(0x240, 0xA0, S(b), 1, 0, 0, 0);
+    OK(0x240, 0xA1, S(b), 4, 0, 0, 0);
+    for (u32 i = 0; i < 4; i++) {
+        call(OS_Byte, 161, 0xD0 + i, 0, 0, 0, 0);       /* CMOS RAM &D0-&D3 are there */
+        if (i) CHECK((r[2] & 0xFF) == b[i]);
+    }
+    /* Arculator acknowledges every address, so there is no error to see */
+    OK(0x39, S("XIIC_Control"), S("XIIC_Control"), 0, 0, 0, 0);
+    CHECK(r[0] == 0x20240);
+    OK(0x38, 0x240, S(name), 24, 0, 0, 0);
+    CHECK(!mem_cmp(name, "IIC_Control", 12));
+}
+
+/* ---- what a program that draws for itself reads ---- */
+
+extern void line_at(u32 code, int x0, int y, int x1, u32 how, u32 *vars);
+__asm__("line_at: stmfd sp!, {r4-r11, lr}\n mov r4, r0\n mov r0, r1\n mov r1, r2\n mov r2, r3\n"
+        " ldr r3, [sp, #36]\n ldr r12, [sp, #40]\n swi 0x20016\n adr lr, 1f\n mov pc, r4\n"
+        "1: teqp pc, #0\n mov r0, r0\n ldmfd sp!, {r4-r11, pc}\n");
+static void vdu(const char *s, u32 n) { os(OS_WriteN, S(s), n, 0, 0); }
+#define PIXEL(x, y) (OK(0x32, (x) * scale, (y) * 4, 0, 0, 0, 0), r[2])
+static void drawing(void)
+{
+    static u32 wanted[] = { 166, 171, 148, 150, 153, 154, ~0u }, got[8];
+    u32 scale, mask, *b, start, old, i;
+    vdu("\26\14\22\0\1\22\0\202", 8);
+    OK(OS_ReadModeVariable, ~0u, 3, 0, 0, 0, 0); mask = r[2];
+    OK(OS_ReadModeVariable, ~0u, 4, 0, 0, 0, 0); scale = 1u << r[2];
+    OK(0x31, S(wanted), S(got), 0, 0, 0, 0);
+    CHECK(got[0] >= 0x03800000 && got[1] && !(got[1] & 63));
+    b = (u32 *)got[1];
+    /* two colours that fill words, whatever the mode; pixel = (old OR or) EOR eor */
+    for (i = 0; i < 16; i += 2) CHECK((((0 | b[i]) ^ b[i + 1]) & mask) == (((mask | b[i]) ^ b[i + 1]) & mask));
+    start = (b[0] ^ b[1]) & mask;
+    CHECK((((b[16] ^ b[17])) & mask) != start);
+    line_at(got[0], 10, 20, 30, 1, got);
+    CHECK(PIXEL(10, 20) == start && PIXEL(30, 20) == start);
+    CHECK(PIXEL(9, 20) != start && PIXEL(31, 20) != start && PIXEL(20, 21) != start);
+    old = PIXEL(20, 21);
+    line_at(got[0], 5, 21, 25, 2, got);         /* inverted */
+    CHECK(PIXEL(20, 21) == (old ^ mask) && PIXEL(26, 21) == old);
+    vdu("\22\3\1", 3);                        /* GCOL 3,1: EOR; the block follows */
+    CHECK(!(b[0] & mask) && (b[1] & mask) == start);
+    line_at(got[0], 10, 20, 12, 1, got);
+    CHECK(PIXEL(11, 20) == 0 && PIXEL(13, 20) == start);
+    line_at(got[0], 10, 20, 12, 3, got);
+    CHECK(PIXEL(11, 20) == ((b[16] ^ b[17]) & mask));
+    line_at(got[0], 10, 20, 12, 0, got);
+    vdu("\22\0\7\22\0\200\14", 7);
+}
+
 /* ---- service calls ---- */
 
 static u32 seen[2 + 5 + 5 * 100];               /* how many, one to claim and with what, and they */
@@ -335,6 +438,32 @@ __asm__("module: .word 0, 0, 0, m_call - module, m_title - module, 0, 0, 0, 0, 0
         " add r6, r6, #8\n stmia r6, {r0-r4}\n ldr r6, [r5, #4]\n teq r6, r1\n"
         " addeq r5, r5, #8\n ldmeqia r5, {r0-r4}\n ldmfd sp!, {r5, r6, pc}\n"
         "module_log: .word 0\nmodule_end:\n");
+/* A module that names its calls itself */
+extern u32 namer[], namer_end[];
+__asm__("namer: .word 0, 0, 0, 0, n_title - namer, 0, 0, 0x5C200, n_swi - namer, 0, n_code - namer\n"
+        "n_title: .asciz \"OsTestNamer\"\n .align 2\nn_swi: mov r0, r11\n mov pc, lr\n"
+        "n_code: cmp r0, #0\n blt 2f\n mov r12, #'N'\n strb r12, [r1, r2]\n add r2, r2, #1\n"
+        " mov r12, #'_'\n strb r12, [r1, r2]\n add r2, r2, #1\n add r12, r0, #'a'\n strb r12, [r1, r2]\n"
+        " add r2, r2, #1\n mov pc, lr\n"
+        "2: ldrb r12, [r1]\n teq r12, #'N'\n ldreqb r12, [r1, #1]\n teqeq r12, #'_'\n"
+        " ldreqb r0, [r1, #2]\n subeq r0, r0, #'a'\n mov pc, lr\nnamer_end:\n");
+static void names(void)
+{
+    char name[24];
+    OK(OS_Module, 11, S(namer), S(namer_end) - S(namer), 0, 0, 0);
+    OK(0x5C203, 0, 0, 0, 0, 0, 0);
+    CHECK(r[0] == 3);
+    OK(0x38, 0x5C203, S(name), 24, 0, 0, 0);
+    CHECK(r[2] == 4 && !mem_cmp(name, "N_d", 4));
+    OK(0x38, 0x7C203, S(name), 24, 0, 0, 0);
+    CHECK(!mem_cmp(name, "XN_d", 5));
+    OK(0x39, 0, S("N_e"), 0, 0, 0, 0);
+    CHECK(r[0] == 0x5C204);
+    OK(0x39, 0, S("XN_a"), 0, 0, 0, 0);
+    CHECK(r[0] == 0x7C200);
+    CHECK(call(0x39, 0, S("M_e"), 0, 0, 0, 0));
+    OK(OS_Module, 4, S("OsTestNamer"), 0, 0, 0, 0);
+}
 /* The last call of service n, or 0 */
 static u32 *saw(u32 n)
 {
@@ -382,6 +511,15 @@ static void services(void)
     call(OS_File, 5, S("adfs::0.$.Data"), 0, 0, 0, 0);
     CHECK(!saw(0x0C) == !saw(0x0B));
 
+    OK(OS_Module, 3, S("SoundScheduler"), 0, 0, 0, 0);
+    CHECK((s = saw(0x54)) && s[0] == 4);
+    for (u32 i = 0; i < 2; i++) {               /* first that it ends */
+        forget(0, 0, 0, 0, 0);
+        OK(OS_Module, 3, S(i ? "SoundDMA" : "SoundChannels"), 0, 0, 0, 0);
+        CHECK(seen[0] == 2 && seen[8] == 0x54 && seen[7] == (i ? 1 : 3) && seen[13] == 0x54 && seen[12] == (i ? 0 : 2));
+    }
+    OK(OS_Module, 3, S("FileSwitch"), 0, 0, 0, 0);
+    CHECK(saw(0x40) != 0);
     forget(0x4D, 0, 0, 0, 0);
     os(0x100 + 22, 0, 0, 0, 0); os(OS_WriteC, 0, 0, 0, 0);
     CHECK(mode_now() == was);
@@ -662,6 +800,10 @@ int main(void)
     code();
     vectors();
     services();
+    names();
+    strings();
+    iic();
+    drawing();
     bytes();
     operations();
 done:

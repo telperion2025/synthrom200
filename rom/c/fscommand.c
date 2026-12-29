@@ -47,7 +47,7 @@ err urd_command(const char *s)
 {
     char name[256], to[0x84];
     u32 r[3], n = length_of(s);
-    if (!n) return k_set_dir((CSD & 0xE0000000u) | 2, 2), (err)0;
+    if (!n) return k_set_dir((k_csd() & 0xE0000000u) | 2, 2), (err)0;
     if (n > 120) return problem(0xCC, "Bad name");
     mem_copy(name, s, n);
     name[n] = 0;
@@ -61,7 +61,7 @@ err title_command(const char *s)
 {
     u32 n;
     for (n = 0; (u8)s[n] >= ' ' && n < 19; n++) ;
-    return set_title(CSD ? CSD : 2, s, n) ? 0 : disc_error();
+    return set_title(k_csd(), s, n) ? 0 : disc_error();
 }
 err bye_command(void)
 {

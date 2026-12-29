@@ -70,17 +70,32 @@ void disc_reset(void)
 
 /* ---- the current directory, 0, the library, 1, and the user's root, 2 ---- */
 
+/* Drive 6 becomes the one of a directory that was kept, if that is on it. */
+static u32 back_to(u32 sector, u32 which)
+{
+    if (sector >> 29 == 6) created_choose(UNIT_OF(which));
+    return sector;
+}
+/* The current directory, chosen */
+u32 k_csd(void) { return back_to(CSD ? CSD : 2, UNIT_OF_CSD); }
+u32 csd_group(void) { return fs_group(back_to(CSD, UNIT_OF_CSD)); }
+
 void k_set_dir(u32 sector, u32 which)
 {
+    if (!which) {
+        H.previous = CSD;
+        UNIT_OF(UNIT_OF_BACK) = UNIT_OF(UNIT_OF_CSD);
+        H.no_dir = 0;
+    }
+    UNIT_OF(which) = CREATED_UNIT;
     if (which == 2) H.urd = sector;
     else if (which) LIBRARY = sector;
-    else {
-        H.previous = CSD;
-        H.no_dir = 0;
-        CSD = sector;
-    }
+    else CSD = sector;
 }
-u32 k_get_dir(u32 which) { return which == 2 ? H.urd : which ? LIBRARY : H.no_dir ? 0 : CSD; }
+u32 k_get_dir(u32 which)
+{
+    return back_to(which == 2 ? H.urd : which ? LIBRARY : H.no_dir ? 0 : CSD, which);
+}
 /* For *Cat -> its sector, or "Unset" is printed */
 u32 k_shown(u32 which)
 {
@@ -92,7 +107,7 @@ u32 k_shown(u32 which)
 /* The root of the same disc is current, but not selected. */
 void no_directory(void)
 {
-    u32 root = DRIVE(CSD) | 2;
+    u32 root = DRIVE(k_csd()) | 2;
     if (!H.no_dir) k_set_dir(root, 0);
     H.no_dir = 1;
 }
@@ -100,7 +115,7 @@ void no_directory(void)
 int directory_back(void)
 {
     if (!H.previous) return 0;
-    k_set_dir(H.previous, 0);
+    k_set_dir(back_to(H.previous, UNIT_OF_BACK), 0);
     return 1;
 }
 void k_mounted(u32 drive)
@@ -110,12 +125,45 @@ void k_mounted(u32 drive)
     H.urd = 0;
     /* It is $ after a reset, which counts as none. */
     if ((!LIBRARY || (LIBRARY & 0x1FFFFFFF) == 2) && k_resolve("$.Library", r) && r[2] && ((u8 *)r[2])[DIRECTORY] & 0x80)
-        LIBRARY = r[0];
+        k_set_dir(r[0], 1);
+}
+/* Is a directory that was kept in that drive? */
+static int kept_on(u32 sector, u32 which, u32 drive)
+{
+    return sector && sector >> 29 == drive && (drive != 6 || UNIT_OF(which) == CREATED_UNIT);
 }
 void k_dismounted(u32 drive)
 {
-    if (H.urd && H.urd >> 29 == drive) H.urd = 0;
-    if (H.previous >> 29 == drive) H.previous = 0;
+    if (kept_on(H.urd, UNIT_OF_URD, drive)) H.urd = 0;
+    if (kept_on(H.previous, UNIT_OF_BACK, drive)) H.previous = 0;
+}
+/* The unit was one of a filing system that is gone. */
+void directories_forget(u32 group)
+{
+    static volatile u32 *const place[] = { &LIBRARY, &H.urd, &H.previous };
+    u32 i;
+    for (i = 0; i < 3; i++)
+        if (group == 1 ? *place[i] >> 29 == 7 : *place[i] >> 29 == 6 && UNIT_OF(i + 1) >> 3 == group - 2) *place[i] = 0;
+}
+/* *Dismount, but for the files */
+static int on_drive(u32 i, u32 d);
+void k_dismount(u32 drive)
+{
+    u32 i, r[11];
+    for (i = 0; i < 16; i++) if (on_drive(i, drive)) {
+        r[0] = 0;
+        r[1] = i + 1;
+        swi(OS_Find, r);
+    }
+    if (kept_on(CSD, UNIT_OF_CSD, drive)) CSD = 0;
+    if (kept_on(LIBRARY, UNIT_OF_LIB, drive)) LIBRARY = 0;
+    k_dismounted(drive);
+}
+/* Is the directory at sector the current one, or the library? */
+u32 k_kept(u32 sector)
+{
+    u32 d = sector >> 29;
+    return (sector == CSD && kept_on(CSD, UNIT_OF_CSD, d)) || (sector == LIBRARY && kept_on(LIBRARY, UNIT_OF_LIB, d));
 }
 
 /* ---- directories ---- */
@@ -154,9 +202,9 @@ static u32 located(u32 v)
 /* Reads it -> 1, 0 if there is none, or -1 if the disc cannot be read. */
 static int fetch(u32 real)
 {
-    if (!k_hard(0, real, DIR, 5)) return -1;
+    if (!cached(1, 0, real, DIR, 5)) return -1;
     if (whole(OLD_SIZE)) return 1;
-    if (!named(DIR) || !k_hard(0, real + 5, DIR + OLD_SIZE, 3)) return 0;
+    if (!named(DIR) || !cached(1, 0, real + 5, DIR + OLD_SIZE, 3)) return 0;
     INFO->is_new = whole(NEW_SIZE);
     return INFO->is_new;
 }
@@ -179,7 +227,7 @@ static void attributes(int to_names)
 }
 /* Of the floppy discs, only those of 800K can be in E format; the first look
  * tells the size. */
-static int maybe_new(u32 d) { return d < 4 ? floppy_sectors(d) == 3200 : d < 6; }
+static int maybe_new(u32 d) { return d < 4 ? floppy_sectors(d) == 3200 : d < 7; }
 /* Reads the directory at sector s -> 1, or 0 if there is none. */
 static int read_dir(u32 s)
 {
@@ -343,11 +391,13 @@ static void move_free(u32 i, int n)
 #define START(i)  (MAP + (i))
 #define LENGTH(i) (MAP + 0x100 + (i))
 
-/* On an 800K floppy disc everything starts at a block of 1024 bytes: the end of
+/* On an 800K floppy disc everything starts at a block of 1024 bytes, and on
+ * others with larger sectors at one of those: the end of
  * n sectors is the end of a block. */
 static u32 whole_blocks(u32 drive, u32 n)
 {
-    return drive >> 29 < 4 && get3(MAP + 0xFC) == 3200 ? (n + 3) & ~3u : n;
+    u32 step = drive >> 29 < 4 && get3(MAP + 0xFC) == 3200 ? 4 : drive >> 29 == 6 ? created_step() : 1;
+    return (n + step - 1) & -step;
 }
 /* n sectors on the disc in that drive, the first that fit, or those at sector
  * at -> the first of them, or 0. */
@@ -472,13 +522,16 @@ void disc_written(u32 d)
 }
 /* The sector its root directory is at, with an old map */
 u32 disc_root(u32 d) { return read_dir(ON(d, 2)) && INFO->is_new ? 4 : 2; }
-/* Is a file on it open?  The slots are OC_SLOTS and OC_STARTS of ../oscalls.h. */
+/* Is a file on it open?  The slots are OC_SLOTS and OC_FILES of ../oscalls.h. */
+static int on_drive(u32 i, u32 d)
+{
+    return WORD(0x5100 + 16 * i) && WORD(0x5104 + 16 * i) == 0x3700
+        && WORD(0x5304 + 32 * i) >> 29 == d && (d != 6 || FILE_UNIT(i) == CREATED_UNIT);
+}
 int disc_in_use(u32 d)
 {
     u32 i;
-    for (i = 0; i < 16; i++)
-        if (WORD(0x5100 + 16 * i) && WORD(0x5104 + 16 * i) == 0x3700
-            && WORD(0x5200 + 8 * i) >> 29 == d) return 1;
+    for (i = 0; i < 16; i++) if (on_drive(i, d)) return 1;
     return 0;
 }
 /* *NameDisc */
@@ -636,15 +689,22 @@ static int is_called(u32 d, const char *s, u32 n, int trust)
     return 1;
 }
 /* The drive called s, of n characters: a number or the name of its disc.  ram:
- * of the RAM disc, which is drive 0 of its filing system. */
+ * the group; the RAM disc is drive 0 of its own. */
 static int find_drive(const char *s, u32 n, u32 ram)
 {
     static const u8 order[] = { 4, 5, 0, 1, 2, 3 };
-    u32 i, here = CSD >> 29, only = 8 - ram;
-    if (ram) return hard_ready(only) && ((n == 1 && (u32)*s == '0' + (ram == 2 ? created_drive() : 0)) || is_called(only, s, n, 0)) ? (int)only : -1;
+    u32 i, here = CSD >> 29;
+    if (ram == 1) return hard_ready(7) && ((n == 1 && *s == '0') || is_called(7, s, n, 0)) ? 7 : -1;
     i = *s - '0';
-    /* 6 and 7 are in names that k_name has made. */
-    if (n == 1 && i < 8) return i < 4 || hard_ready(i) ? (int)i : -1;
+    if (ram) {
+        if (n == 1 && i < 8) return created_choose_drive(ram, i) && (i < 4 || created_ready()) ? 6 : -1;
+        if (!n || n > NAME) return -1;
+        for (i = 8; i--; )
+            if (created_choose_drive(ram, i) && created_ready() && is_called(6, s, n, 0)) return 6;
+        return -1;
+    }
+    /* 7 is in names that k_name has made. */
+    if (n == 1 && i < 8) return i < 4 || (i != 6 && hard_ready(i)) ? (int)i : -1;
     if (!n || n > NAME) return -1;
     for (i = 0; i < 6; i++) if (is_called(i, s, n, 1)) return i;
     if (here < 6 && is_called(here, s, n, 0)) return here;
@@ -668,7 +728,7 @@ static int wanted(const char *s, u32 n, u32 ram)
     irqs_back(irqs & ~0x08000000);              /* it can take long */
     for (count = 0; d < 0 && more; count++) {
         r[0] = why == NOT_PRESENT ? 1 : 2;
-        r[1] = ram == 2 ? created_number() : ram ? 23 : 8;                    /* the filing system */
+        r[1] = ram > 1 ? created_number(ram) : ram ? 23 : 8;     /* the filing system */
         r[2] = (u32)name;
         r[3] = ~0u;
         r[4] = count;
@@ -692,7 +752,7 @@ static int wanted(const char *s, u32 n, u32 ram)
     missing = why;
     return d;
 }
-enum { NO_SYSTEM = 3 };
+enum { NO_SYSTEM = 0x100 };
 /* The filing system, as fs_group gives it, of a name which has a colon after it.
  * Without one it is the current one. */
 static u32 on_ram(const char *s)
@@ -703,12 +763,16 @@ static u32 on_ram(const char *s)
     for (i = 0; i < 5; i++) if (fold((u8)s[i]) != (u8)"ADFS:"[i]) break;
     if (i == 5) return 0;
     for (i = 0; fold((u8)s[i]) - 'A' < 26; i++) ;
-    return !i || s[i] != ':' ? fs_group(CSD) : created_called(s, i) ? 2 : NO_SYSTEM;
+    if (!i || s[i] != ':') return csd_group();
+    i = created_called(s, i);
+    return i ? i : NO_SYSTEM;
 }
 
 /* Copies the name of an object at s to to, without that of the filing system
- * and with the number of a drive for a disc: ":4.$.Dir.File".  ":<", ":=" and
- * ":>" stand for the current directories of the filing systems. */
+ * and with the number of a drive for a disc: ":4.$.Dir.File".  ":<" and ":="
+ * stand for the current directories of the filing systems.  The drives of those
+ * of created.c are 0x80 + their unit, and their current directories 0xBE + their
+ * group. */
 void k_name(const char *s, char *to)
 {
     const char *p, *colon = 0, *end = to + 0x7F;
@@ -720,7 +784,7 @@ void k_name(const char *s, char *to)
         ram = on_ram(s);
         if (colon == s || colon[-1] == ':') {
             for (s = p; (u8)*p > ' ' && *p != '.'; p++) ;
-            if (p - s == 1 && (u32)(*s - '<') < 4) {        /* one of these, or ":?" */
+            if (p - s == 1 && ((u32)(*s - '<') < 4 || (u32)((u8)*s - 0x80) < 0x48)) {   /* one of these, or ":?" */
                 *to++ = ':';
                 while ((u8)*s > ' ' && to < end) *to++ = *s++;
                 *to = 0;
@@ -729,17 +793,18 @@ void k_name(const char *s, char *to)
             missing = NO_DISC;
             d = ram == NO_SYSTEM ? -1 : wanted(s, p - s, ram);
             *to++ = ':';
-            *to++ = d < 0 ? '?' : '0' + d;
+            *to++ = d < 0 ? '?' : d == 6 ? 0x80 + CREATED_UNIT : '0' + d;
             if (*p != '.') {
                 mem_copy(to, ".$", 3);
                 return;
             }
-        } else if (ram != fs_group(CSD)) {
+        } else if (ram != csd_group()) {
             /* A file of a filing system that is not there does not exist: programs
              * ask for some, to see if there are any. */
             missing = ram == NO_SYSTEM ? 0 : NO_DISC;
             mem_copy(to, ":?.", 4);
-            if (!ram || (ram != NO_SYSTEM && hard_ready(8 - ram))) to[1] = '<' + ram;
+            if (!ram || (ram == 1 && hard_ready(7))) to[1] = '<' + ram;
+            else if (created_there(ram)) to[1] = 0xBE + ram;
             to += 2;
             if ((u8)*p > ' ') *to++ = '.';
         } else if ((u8)*p <= ' ')
@@ -769,10 +834,10 @@ u32 k_drive(const char *s)
     int d;
     for (p = s; (u8)*p > ' '; p++) if (*p == ':') from = p + 1;
     if (p == from) {
-        u32 ram = from == s ? fs_group(CSD) : on_ram(s);
-        if (ram == fs_group(CSD)) return DRIVE(CSD);
+        u32 ram = from == s ? csd_group() : on_ram(s);
+        if (ram == csd_group()) return DRIVE(CSD);
         if (ram == NO_SYSTEM) return 1;
-        return ram && !hard_ready(8 - ram) ? 1 : DRIVE(other_directory(ram));
+        return ram == 1 && !hard_ready(7) ? 1 : DRIVE(other_directory(ram));
     }
     missing = NO_DISC;
     d = on_ram(s) == NO_SYSTEM ? -1 : wanted(from, p - from, on_ram(s));
@@ -786,7 +851,7 @@ int disc_find(const char *s, u32 ram)
     int d;
     const char *p, *from = s;
     for (p = s; (u8)*p > ' '; p++) if (*p == ':') from = p + 1;
-    if (p == from) return ram ? hard_ready(8 - ram) ? (int)(8 - ram) : -1 : (int)((fs_group(CSD) ? other_directory(0) : CSD) >> 29);
+    if (p == from) return ram == 1 && !hard_ready(7) ? -1 : (int)((csd_group() == ram ? CSD : other_directory(ram)) >> 29);
     d = wanted(from, p - from, ram);
     INFO->reason = d < 0 ? missing : 0;
     return d;
@@ -839,16 +904,18 @@ static int matches(const char *s, const char *end, const u8 *e, u32 i)
 u32 k_resolve(const char *s, u32 *r)
 {
     const char *p;
-    u32 at = CSD ? CSD : 2, i;
+    u32 at = *s == ':' ? 2 : k_csd(), i;
     u8 *e = 0;
     if (*s == ':') {
         if (s[1] == '?') {
-            if (!missing && read_dir(CSD ? CSD : 2)) return 0;
+            if (!missing && read_dir(k_csd())) return 0;
             INFO->valid = 0;
             INFO->reason = missing ? missing : NO_DISC;
             return 0;
         }
-        at = s[1] >= '<' ? other_directory(s[1] - '<') : ON(s[1] - '0', 2);
+        i = (u8)s[1];
+        if (i >= 0x80 && i < 0xC0) created_choose(i & 0x3F), at = ON_CREATED | 2;
+        else at = i >= 0xC0 ? other_directory(i - 0xBE) : i >= '<' ? other_directory(i - '<') : ON(i - '0', 2);
         s += 2;
         if (*s == '.') s++;
         if (!*s) {                              /* the directory itself */
@@ -867,9 +934,9 @@ u32 k_resolve(const char *s, u32 *r)
         }
         e = 0;
         if (p == s + 1 && *s == '$') at = DRIVE(at) | 2;
-        else if (p == s + 1 && *s == '&') at = H.urd ? H.urd : DRIVE(at) | 2;
-        else if (*s == '@') at = CSD ? CSD : 2;
-        else if (*s == '%') at = LIBRARY ? LIBRARY : 2;
+        else if (p == s + 1 && *s == '&') at = H.urd ? back_to(H.urd, UNIT_OF_URD) : DRIVE(at) | 2;
+        else if (*s == '@') at = k_csd();
+        else if (*s == '%') at = LIBRARY ? back_to(LIBRARY, UNIT_OF_LIB) : 2;
         else {
             if (!read_dir(at)) return 0;
             if (p == s + 1 && *s == '^') at = INFO->parent;
@@ -888,7 +955,7 @@ u32 k_resolve(const char *s, u32 *r)
     r[2] = (u32)e;
     return 1;
 }
-u32 k_read_dir(u32 sector) { return read_dir(sector); }
+u32 k_read_dir(u32 sector) { return read_dir(sector ? sector : k_csd()); }
 u32 k_write_dir(u32 sector) { return write_dir(sector); }
 u32 k_address(u32 sector) { return sector ? address(sector) : 0; }  /* as in the directory at DIR */
 u32 k_allocate(u32 n, u32 dir) { return allocate(DRIVE(dir), n, 0); }
@@ -935,7 +1002,7 @@ static int add(u32 dir, const char *name, u32 load, u32 exec, u32 len, u32 secto
 /* Saves range[0] to range[1] as name in the current directory. */
 u32 k_save(const char *name, u32 load, u32 exec, const u32 *range)
 {
-    u32 dir = CSD ? CSD : 2, len = range[1] - range[0], n = sectors(len), at = 0;
+    u32 dir = k_csd(), len = range[1] - range[0], n = sectors(len), at = 0;
     const u8 *from = (const u8 *)range[0];
     u32 ok = 1;
     if (n) {
@@ -963,7 +1030,7 @@ u32 k_delete(const char *name)
 }
 u32 k_mkdir(const char *name)
 {
-    u32 dir = CSD ? CSD : 2, size, at;
+    u32 dir = k_csd(), size, at;
     u8 *tail, *title;
     if (!read_dir(dir)) return 0;
     size = INFO->is_new ? NEW_SIZE : OLD_SIZE;
@@ -1009,20 +1076,37 @@ static int inside(u32 s, u32 top)
 /* Are a and b names of the same object?  into: or is the directory b in a? */
 int disc_same(const char *a, const char *b, int into)
 {
-    u32 p[3], q[3], in;
+    u32 p[3], q[3], in, unit;
     char name[0x84];
     k_name(a, name);
     if (!k_resolve(name, p)) return 0;
     in = INFO->sector;
+    unit = CREATED_UNIT;
     k_name(b, name);
-    if (!k_resolve(name, q)) return 0;
+    if (!k_resolve(name, q) || (q[0] >> 29 == 6 && CREATED_UNIT != unit)) return 0;
     return into ? inside(q[0], p[0]) : in == INFO->sector && p[2] == q[2];
+}
+/* For *Copy: would b be in the directory a? -> 0, 1 if there is no such place, or
+ * 2: it would */
+u32 k_goes_inside(const char *a, const char *b)
+{
+    u32 r[3], top, unit;
+    char name[0x84], *p, *leaf = 0;
+    k_name(a, name);
+    if (!k_resolve(name, r)) return 1;
+    top = r[0];
+    unit = CREATED_UNIT;
+    k_name(b, name);
+    for (p = name; *p; p++) if (*p == '.') leaf = p;
+    if (leaf) *leaf = 0;
+    if (!k_resolve(leaf ? name : "@", r)) return 1;
+    return (r[0] >> 29 != 6 || CREATED_UNIT == unit) && inside(r[0], top) ? 2 : 0;
 }
 /* Gives an object a new name, which can be in another directory of the same
  * disc. */
 u32 k_rename(const char *old, const char *new)
 {
-    u32 r[3], dir, from, at;
+    u32 r[3], dir, from, at, unit;
     const char *p, *leaf = new;
     char path[0x80];
     u8 e[ENTRY];
@@ -1032,7 +1116,8 @@ u32 k_rename(const char *old, const char *new)
     mem_copy(e, (u8 *)r[2], ENTRY);
     from = INFO->sector;
     at = r[0];
-    dir = CSD ? CSD : 2;
+    unit = CREATED_UNIT;
+    dir = k_csd();
     if (leaf != new) {
         mem_copy(path, new, leaf - new - 1);
         path[leaf - new - 1] = 0;
@@ -1041,7 +1126,7 @@ u32 k_rename(const char *old, const char *new)
         dir = r[0];
     }
     dir = DRIVE(dir) | root_of(NUMBER(dir));
-    if (DRIVE(dir) != DRIVE(from)) return 0;
+    if (DRIVE(dir) != DRIVE(from) || (dir >> 29 == 6 && CREATED_UNIT != unit)) return 0;
     if (k_resolve(new, r) && r[2] &&            /* in use by another one? */
         (INFO->sector != from || compare((u8 *)r[2], e))) return 0;
     if (dir != from && e[DIRECTORY] & 0x80 && inside(dir, at)) return 0;
@@ -1116,7 +1201,7 @@ static int compact(u32 dir, u32 depth)
 u32 k_compact(u32 drive)
 {
     int n;
-    if (new_map(drive >> 29)) return 1;         /* files need not be in one piece */
+    if (new_map(drive >> 29)) return new_compact(drive >> 29);
     do n = compact(drive | 2, 0); while (n > 0);
     return n == 0;
 }

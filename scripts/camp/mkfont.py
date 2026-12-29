@@ -337,6 +337,73 @@ def x90y45(sizes):
         at += len(b)
     return index + bytes(4) + b''.join(blocks)
 
+def packed(bits, w):
+    """Black and white rows as run lengths, the shortest way: flags and data.
+    The pictures are lists of w pixels each, the lowest first."""
+    rows = [bits[k:k + w] for k in range(0, len(bits), w)]
+    runs, colour, k = [], bits[0], 0            # [length, repeats of the row where it starts]
+    single, again = [], {}
+    for r in rows:                              # rows that are not all alike, once each
+        if single and r == single[-1] and len(set(r)) > 1:
+            again[len(single) - 1] = again.get(len(single) - 1, 0) + 1
+        else:
+            single.append(r)
+    flat, told = sum(single, []), set()
+    while k < len(flat):
+        n = k
+        while n < len(flat) and flat[n] == flat[k]:
+            n += 1
+        # a repeat belongs to the row where the next run starts
+        row = k // w
+        runs.append((n - k, again.get(row, 0) if row not in told else 0))
+        told.add(row)
+        k = n
+    def number(n, f):
+        if n <= f:
+            return [n]
+        if n <= (13 - f) * 16 + f:
+            n -= f + 1
+            return [f + 1 + (n >> 4), n & 15]
+        n -= (13 - f) * 16 + f + 1 - 16
+        digits = [int(c, 16) for c in f'{n:x}']
+        return [0] * (len(digits) - 1) + digits
+    best = None
+    for f in range(1, 13):
+        out = []
+        for n, more in runs:
+            if more:
+                out += [15] if more == 1 else [14] + number(more, f)
+            out += number(n, f)
+        if not best or len(out) < len(best[1]):
+            best = f, out
+    f, out = best
+    out += [0] * (len(out) & 1)
+    return 2 | (4 if bits[0] else 0) | f << 4, bytes(a | b << 4 for a, b in zip(out[::2], out[1::2]))
+
+def plain_file(size):
+    """b9999x9999 for 90 by 45 dots per inch: black and white, run lengths."""
+    head_size, chunks = 80, []
+    for n in range(8):
+        index, body = [], b''
+        for i in range(32 * n, 32 * n + 32):
+            c = chr(i)
+            if c not in CHARS or c in JOINED or c == ' ':
+                index.append(0)
+                continue
+            x, y, im = drawn(c, size * 90 / 72, size * 45 / 72)
+            bits = [int(im.getpixel((a, b)) * 15 // 255 > 7) for b in range(im.height - 1, -1, -1) for a in range(im.width)]
+            flags, data = packed(bits, im.width)
+            index.append(128 + len(body))
+            body += struct.pack('<Bbbbb', flags, x, y, im.width, im.height) + data
+            body += bytes(-len(body) % 4)
+        chunks.append(struct.pack('<32I', *index) + body if body else b'')
+    at, offsets = head_size, []
+    for c in chunks + [b'']:
+        offsets.append(at)
+        at += len(c)
+    head = struct.pack('<4sBBBB4h9I5H', b'FONT', 1, 4, 0, 0, -10, -10, 60, 60, *offsets, 10, size * 16, 90, size * 16, 45)
+    return (head + b'Two\0Plain\0').ljust(head_size, b'\0') + b''.join(chunks)
+
 EXPECTED = [('Plain.Medium', 20, 'aRg8'), ('Plain.Medium', 40, 'S'), ('Plain.Medium', 9, 'eB\xe9'),
             ('Plain.Slanted', 16, 'dK'), ('Pixel.Medium', 12, 'aR'), ('Pixel.Medium', 17, 'g')]
 
@@ -353,13 +420,16 @@ def expected():
                          for b in range(im.height - 1, -1, -1) for a in range(im.width))
     return out + b'\0'
 
-def build():
-    """The directory !Fonts for mkadfs.build"""
+def build(more=False):
+    """The directory !Fonts for mkadfs.build; more: with the font Two.Kinds, whose
+    Outlines slant and whose pixels for 12 and 20 point do not."""
     def font(name, slant, version):
         return {'IntMetrics': (0xFF6, int_metrics(name, CHARS, slant)),
                 'Outlines': (0xFF6, outlines(name, slant, version))}
     letters = [c for c in CHARS if c not in JOINED]
-    return {'Expected': (0xFFD, expected()),
+    two = {} if not more else {'Two': {'Kinds': {
+        **font('Two.Kinds', 0.2, 6), 'x90y45': (0xFF6, x90y45((12,))), 'b400x200': (0xFF6, plain_file(20))}}}
+    return {'Expected': (0xFFD, expected()), **two,
             'Plain': {'Medium': font('Plain.Medium', 0.0, 6), 'Slanted': font('Plain.Slanted', 0.2, 8)},
             'Pixel': {'Medium': {'IntMetrics': (0xFF6, int_metrics('Pixel.Medium', letters, 0.0)),
                                  'x90y45': (0xFF6, x90y45((12, 24)))}}}

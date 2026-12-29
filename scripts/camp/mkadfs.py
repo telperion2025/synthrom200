@@ -437,7 +437,7 @@ def map_of(data):
     """The shape of a disc with a new map, or None"""
     if len(data) == BIG * SECT and data[3:6] == b'\xff\x0a\x05':
         return Shape.read(data[4:64])
-    if len(data) > BIG * SECT and data[0xDC4] and len(data) % (SECT * SPT) == 0:
+    if len(data) not in (BIG * SECT, TOTAL * SECT) and data[0xDC4] and len(data) % (SECT * SPT) == 0:
         s = Shape.read(data[0xDC0:0xDFC])
         return Shape.read(data[s.start + 4:s.start + 64])
 def is_new(data):
@@ -576,7 +576,9 @@ def check_new(data):
     return dict(names=names, unsorted=unsorted, broken=broken, total=s.total // SECT, bad=bad, free=count(spaces),
                 used=sum(count(objects.get(i, [])) for i in users), overlap=len(shared),
                 lost=sum(count(o) for i, o in objects.items() if i not in users),
-                pieces=max(len(o) for o in objects.values()), spaces=len(spaces))
+                pieces=max(len(o) for o in objects.values()), spaces=len(spaces),
+                # those that would find room in one zone
+                apart=len([1 for i, o in objects.items() if i != 2 and len(o) > 1 and sum(n for _, n in o) < 1000]))
 
 def check_disc(path):
     """Directory order and free-space accounting for an image."""

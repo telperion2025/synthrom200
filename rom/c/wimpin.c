@@ -941,13 +941,19 @@ static int error_box(const oserror *e, u32 flags, const char *name)
         (u32)title, ~0u, n + 1, flags & 2 ? 3 : 2,
         8, -160, 592, -8, I_TEXT | I_HCENTRE | I_VCENTRE | I_INDIRECT | 7 << 24 | 1u << 28,
         (u32)e->text, (u32)wrap, 252,
-        both_ ? 380 : 240, -216, both_ ? 520 : 360, -168,
+        240, -216, 360, -168,
         (plain | I_INDIRECT) + (7 << 24), (u32)ok, ~0u, 3,
         80, -216, 220, -168, (plain | I_INDIRECT) + (7 << 24), (u32)cancel, ~0u, 7 };
-    if ((flags & 3) == 2) mem_copy(block + 22 + 13, (u32[]){ (u32)cancel, ~0u, 7 }, 12), block[21] = 2;
+    block[21] = 3;
+    changed_look(LOOK_ERROR, block, 3);
+    if (both_) block[30] += 140, block[32] += 160;
+    else block[21] = 2;
+    if ((flags & 3) == 2) mem_copy(block + 22 + 13, block + 22 + 21, 12);
     bad = new_window(block, &w);
     if (bad) return 1;
-    open_window(w, (box){ cx - 300, cy - 120, cx + 300, cy + 120 }, 0, 0, ~0u);
+    n = ((int)block[2] - (int)block[0]) / 2 & -4;
+    i = ((int)block[3] - (int)block[1]) / 2 & -4;
+    open_window(w, (box){ cx - n, cy - i, cx + n, cy + i }, 0, 0, ~0u);
     os(OS_WriteC, 7, 0, 0, 0);
     while (!result) {
         u32 r[11], b;

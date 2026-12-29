@@ -51,7 +51,7 @@ static struct {
     u32 good;                                   /* bit n: the last try was */
     u32 held, when, changed;                    /* block in HELD + 1, or 0 */
     u32 status;                                 /* of the last command */
-    u8 *image;                                  /* of the start of a disc in drive 6 */
+    u8 *image;                                  /* of the start of a disc, drive 6 */
     u32 last, last_when;                        /* drive + 1 that was in use */
     u32 single;                                 /* density, if not 0 */
 } S __attribute__((section(".kernel_bss")));
@@ -203,7 +203,6 @@ static int transfer(u32 write, u32 sector, u8 *p, u32 n)
     u32 d = sector >> 29, s = NUMBER(sector), step;
     begin();
     if (d == 6) {
-        if (!S.image) return created_transfer(write, sector, p, n);
         if (write) mem_copy(S.image + s * 256, p, n * 256);
         else mem_copy(p, S.image + s * 256, n * 256);
         return 1;
@@ -241,6 +240,7 @@ static int transfer(u32 write, u32 sector, u8 *p, u32 n)
 u32 k_floppy(u32 write, u32 sector, u8 *p, u32 n)
 {
     u32 irqs, ok;
+    if (sector >> 29 == 6 && !S.image) return created_transfer(write, NUMBER(sector), p, n);
     tell(0x0C, 0, 0, 0);                        /* Service_ClaimFIQ and ReleaseFIQ */
     irqs = irqs_off();
     ok = transfer(write, sector, p, n);

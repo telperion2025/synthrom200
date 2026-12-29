@@ -72,6 +72,8 @@ static void emit_reset(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(0, 2, RS_PRINTER + 1));
     I(A_LDRB(0, 3, BY(182)));
     I(A_STRB(0, 2, RS_PRINTER + 2));
+    I(A_LDRB(0, 3, BY(255)));
+    I(A_STRB(0, 2, RS_PRINTER + 3));
     CALL("iq_clear");
     POP(0x0100u);
     OW(0, OW_MODULES);

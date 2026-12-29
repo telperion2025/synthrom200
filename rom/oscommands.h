@@ -550,8 +550,8 @@ static void emit_oscommands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
     I(A_LDR(0, 0, 0));
     I(A_CMP_IMM(0, 3));
     STOP_IF(IF_NE, E_REASON);
-    I(A_MOV_IMM(5, 0x1F00));
-    I(A_LDR(5, 5, 0x90));                       /* disc of the current dir */
+    CALL("kc_csd");
+    I(A_MOV_REG(5, 0));                         /* disc of the current dir */
     CALL("x_set_option");
     I(A_CMP_IMM(0, 0));
     STOP_IF(IF_EQ, E_WRITE);

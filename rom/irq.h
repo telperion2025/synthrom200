@@ -45,13 +45,14 @@
 
 /* What the next reset is to know of this one: see reset.h. */
 #define RS_BASE    (RMA_BASE + 0x7F00u)
+#define RS_CREATED 0x0Cu    /* the filing systems of FileCore_Create: c/created.c */
 #define RS_MARK    0x10u    /* RS_GUARD, RS_MARKER: memory is in order; the
                              * other way round: but clear it all the same */
 #define RS_RAM     0x18u    /* its size */
 #define RS_KIND    0x1Cu    /* what OS_Byte 253 returns: 0 after a soft reset, */
 #define RS_POWER   1u       /* switching on, */
 #define RS_HARD    2u       /* or a hard reset */
-#define RS_PRINTER 0x20u    /* OS_Byte 5, 6 and 182, over a soft one */
+#define RS_PRINTER 0x20u    /* OS_Byte 5, 6, 182 and 255, over a soft one */
 #define RS_DISC    0x24u    /* the size of the RAM disc, over a soft one, */
 #define RS_SCREEN  0x28u    /* the size of the screen memory */
 #define RS_HEAP    0x2Cu    /* what the module area has got since the boot, over a
@@ -699,7 +700,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(12, 0, IQ_CALL));
     RET();
 
-    /* Passes on the ticks and vertical syncs counted so far. */
+    /* Passes on the ticks and vertical syncs counted so far: after a load from a
+     * disc there are many, and the sound cannot wait for all of them. */
     L("iq_pass");
     PUSH(0x5FFFu);
     IQ(4);
@@ -714,7 +716,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BMI("iq_pass_sync");
     I(A_STR(0, 4, IQ_OWED));
     CALL("iq_tick");
-    CALL("iq_serial");
+    CALL("iq_poll");
+    CALL("iq_poll_b");
     B("iq_pass_tick");
     L("iq_pass_sync");
     I(A_LDR(0, 4, IQ_VSYNC));
@@ -722,7 +725,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BMI("iq_pass_done");
     I(A_STR(0, 4, IQ_VSYNC));
     CALL("kc_vsync");
-    CALL("iq_serial");
+    CALL("iq_poll");
+    CALL("iq_poll_b");
     I(A_MOV_IMM(0, EV_VSYNC));
     CALL("iq_event");
     B("iq_pass_sync");
