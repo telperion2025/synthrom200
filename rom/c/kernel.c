@@ -109,6 +109,8 @@ static void screen_first(void)
     u32 size = 1u << k.page_shift, i, l, more = RAM > 0x100000;
     u32 screen = more ? 0x50000 : 0x28000, up = more ? 0x50000 : 0x30000;
     u32 low = more ? 0x30000 : 0x28000;
+    u32 irqs = irqs_off();                      /* the first page has what handlers count in */
+    WORD(0x01807F18) = RAM;                     /* RS_RAM: they need it from now on */
     WORD(0x01807F7C) = 0xA55A5AA5;              /* RS_LOW */
     for (i = 0; i < low; i += size) {
         u32 from = i >> k.page_shift, to = (i + up) >> k.page_shift;
@@ -117,6 +119,7 @@ static void screen_first(void)
                    page_word(to, l, i < 0x8000));
         k.map[to] = l >> 12;
         k.map[from] = NOWHERE;
+        if (!i) irqs_back(irqs);
     }
     if (more) mem_copy(ram, ram + 0x30000, 0x20000);
     for (i = 0; i < screen; i += size) set_page(i >> k.page_shift, 0x2000000 - screen + i, 0);

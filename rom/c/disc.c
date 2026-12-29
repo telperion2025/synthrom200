@@ -718,7 +718,7 @@ void k_name(const char *s, char *to)
         ram = on_ram(s);
         if (colon == s || colon[-1] == ':') {
             for (s = p; (u8)*p > ' ' && *p != '.'; p++) ;
-            if (p - s == 1 && (u32)(*s - '<') < 3) {        /* it is one of these */
+            if (p - s == 1 && (u32)(*s - '<') < 4) {        /* one of these, or ":?" */
                 *to++ = ':';
                 while ((u8)*s > ' ' && to < end) *to++ = *s++;
                 *to = 0;
