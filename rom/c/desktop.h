@@ -25,6 +25,8 @@ enum { M_TICK = 1, M_LINE = 2, M_SHADED = 256 };
 
 void filer_task(void);
 void manager_task(void);
+void palette_task(void);
+void change_mode(u32 mode);                     /* if there is such a mode */
 err  desktop_command(const char *line);
 err  filer_open_command(const char *name);
 err  filer_close_command(const char *name);

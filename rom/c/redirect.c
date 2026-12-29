@@ -49,11 +49,11 @@ static struct {
     u32 at, length;
 } R __attribute__((section(".kernel_bss")));
 
-static ERR(not_found, 0xD6, "File not found");
-static ERR(escape, 0x11, "Escape");
-static ERR(too_long, 0xFB, "Command line too long");
-static ERR(too_many, 0x1A6, "Too many aliases");
-static ERR(only_out, 0xFD, "Files cannot be saved there");
+ROM_ERROR(not_found, 0xD6, "File not found");
+ROM_ERROR(escape, 0x11, "Escape");
+ROM_ERROR(too_long, 0xFB, "Command line too long");
+ROM_ERROR(too_many, 0x1A6, "Too many aliases");
+ROM_ERROR(only_out, 0xFD, "Files cannot be saved there");
 
 /* ---- what is open ---- */
 
@@ -106,7 +106,7 @@ static void push(level *l, u32 in, u32 out)
 }
 /* A program begins: what was opened for the command is for all of it.  If it
  * was for an Obey file and this is one of its commands, the others come later. */
-void k_redirect_start(void)
+void k_redirect_start(void)                     /* from k_env_start */
 {
     level *l;
     R.program++;
@@ -218,14 +218,14 @@ static err open_file(const char *name, u32 n, u32 how, u8 *handle)
     char text[256], path[256];
     u32 r[11];
     err e;
-    if (n > sizeof text - 1) return E(too_long);
+    if (n > sizeof text - 1) return too_long;
     mem_copy(text, name, n);
     text[n] = 0;
     r[0] = (u32)text;
     r[1] = (u32)path;
     r[2] = sizeof path - 1;
     if ((e = swi(OS_GSTrans, r))) return e;
-    if (r[10] & CARRY) return E(too_long);
+    if (r[10] & CARRY) return too_long;
     path[r[2]] = 0;
     r[0] = how;
     r[1] = (u32)path;
@@ -235,7 +235,7 @@ static err open_file(const char *name, u32 n, u32 how, u8 *handle)
         r[1] = (u32)path;
         if ((e = swi(OS_Find, r))) return e;
     }
-    if (!r[0]) return E(not_found);
+    if (!r[0]) return not_found;
     shut(*handle);
     *handle = r[1] = r[0];
     if (how != 0xC0) return 0;
@@ -285,7 +285,7 @@ err k_alias_lines(char *text)
         for (next = s; *next && *next != 13 && *next != 10; next++) ;
         if (!*next) break;
         *next++ = 0;
-        r[0] = too_deep() ? (u32)E(too_many) : (u32)s;
+        r[0] = too_deep() ? (u32)too_many : (u32)s;
         if ((e = swi(too_deep() ? OS_GenerateError : OS_CLI, r))) return e;
         s = next;
     }
@@ -315,7 +315,7 @@ err k_redirect(const char *s)
     if ((u8)start[i] < ' ' && s == start) return none;
     if (too_deep()) {
         fs_after_command(system);
-        return E(too_many);
+        return too_many;
     }
     if (!(l = get_room(sizeof *l))) {
         fs_after_command(system);
@@ -327,7 +327,7 @@ err k_redirect(const char *s)
         i += size;
         if (size) {
             if (n && line[n - 1] == ' ' && s[i] == ' ') i++;
-        } else if (n == sizeof line - 1) e = E(too_long);
+        } else if (n == sizeof line - 1) e = too_long;
         else line[n++] = s[i++];
     }
     if (e) {
@@ -479,7 +479,7 @@ static err typed(u32 number, u32 *r)
     if (e || !(r[10] & CARRY)) return e;
     os(OS_Byte, 126, 0, 0, 0);
     os(OS_NewLine, 0, 0, 0, 0);
-    return E(escape);
+    return escape;
 }
 static err get(u32 number, u32 *r)
 {
@@ -534,7 +534,7 @@ err device_call(const fsystem *s, u32 which, u32 *r)
         break;
     case WHOLE:
         if (r[0] == 5) r[0] = 0;                /* there never is a file */
-        else if (!r[0] && keys) return E(only_out);
+        else if (!r[0] && keys) return only_out;
         else if (!r[0])
             for (p = (const u8 *)r[4]; p < (const u8 *)r[5] && !e; p++) e = show(number, *p);
     }

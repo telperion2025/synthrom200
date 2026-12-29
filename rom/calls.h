@@ -15,8 +15,7 @@
 #define CS_STAMP   0x080u       /* time stamp: +0 top byte, +4 low word */
 #define CS_SORT    0x088u       /* OS_HeapSort: type or routine, its r12 */
 #define CS_GSEND   0x090u       /* OS_GSInit: end of the text */
-#define CS_KEYS    0x094u       /* OS_InstallKeyHandler */
-#define CS_CHANGED 0x098u       /* OS_ChangedBox: 5 words */
+#define CS_CHANGED 0x098u       /* OS_ChangedBox: 5 words, c/hooks.c */
 #define CS_GS      0x100u       /* text made by OS_GSInit */
 #define CS_FORMAT  0x200u       /* Sys$DateFormat; OS_ReadArgs: a number */
 #define CS_SIZE    0x300u
@@ -78,7 +77,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* From the dispatcher: r12 = the number of a SWI not in its table. */
     static const struct { uint8_t first, last; const char *to; } calls[] = {
-        { 0x12, 0x12, "cs_setenv" },    { 0x18, 0x19, "cs_none" },      { 0x1A, 0x1A, "cs_memc" },
+        { 0x12, 0x12, "cs_setenv" },    { 0x15, 0x15, "ks_more" },      { 0x17, 0x19, "ks_more" },      { 0x1A, 0x1A, "cs_memc" },
         { 0x1C, 0x1C, "ks_mouse" },     { 0x1D, 0x1D, "cs_heap" },
         { 0x25, 0x25, "cs_gsinit" },    { 0x26, 0x26, "cs_gsread" },
         { 0x28, 0x28, "cs_convert" },   { 0x2A, 0x2A, "ks_ram_area" },
@@ -91,9 +90,9 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x48, 0x48, "cs_writeenv" }, { 0x4B, 0x4B, "iq_claim_device" }, { 0x4C, 0x4C, "iq_release_device" },
         { 0x4D, 0x4D, "cs_delink" },    { 0x4E, 0x4E, "oc_ret" },
         { 0x50, 0x50, "cs_die" },       { 0x51, 0x52, "ks_read_map" }, { 0x53, 0x53, "ks_set_map" },
-        { 0x54, 0x54, "iq_add_callback" }, { 0x55, 0x55, "cs_handler" },
+        { 0x54, 0x54, "iq_add_callback" }, { 0x55, 0x55, "ks_more" },
         { 0x56, 0x56, "ks_ecf" },       { 0x57, 0x57, "ks_serial" },
-        { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "cs_changed" },
+        { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "ks_more" },
         { 0x5B, 0x5B, "cs_crc" },
         { 0x5C, 0x5C, "ks_ram_area" },   { 0x5D, 0x5D, "ks_print_char" },
         { 0x4F, 0x4F, "cs_sort" },      { 0xC0, 0xC0, "cs_standard" },
@@ -114,9 +113,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* ---- small ones ---- */
 
-    /* OS_BreakCtrl, OS_UnusedSWI: there was no handler. */
-    L("cs_none");
-    I(A_MOV_IMM(0, 0));
     L("cs_ret_r0");
     I(A_STR(0, 13, F_R0));
     B("oc_ret");
@@ -139,9 +135,13 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("cs_palette");
     CALL("cs_colour");
     I(A_LDRB(1, 13, F_R1));
-    I(A_ORR_REG(2, 2, 1));
-    I(A_STR(2, 13, F_R2));
-    I(A_STR(2, 13, F_R3));
+    I(A_ORR_REG(4, 2, 1));
+    I(A_STR(4, 13, F_R2));
+    I(A_CMP_IMM(3, 0));                         /* the second colour */
+    I(COND_MI(A_LSR_IMM(3, 3, 16)));
+    CALL("cs_colour_of");
+    I(A_ORR_REG(4, 2, 1));
+    I(A_STR(4, 13, F_R3));
     B("oc_ret");
     /* Colour r0, of type r1 (24: the border, 25: the pointer) -> r2 = &BBGGRR00, with the low
      * digits 0, as the hardware has only 4 bits of each.  Uses r0, r3. */
@@ -154,6 +154,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_ADD_IMM(0, 0, 16)));
     I(A_MOV_IMM(3, 0x1B00));
     I(A_LDR_INDEX(3, 3, 0));                    /* &BGR */
+    L("cs_colour_of");
     I(A_AND_IMM(2, 3, 0xF));
     I(A_MOV_LSL(2, 2, 12));
     I(A_AND_IMM(0, 3, 0xF0));
@@ -234,22 +235,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_IMM(12, 13, F_R0));
     I(A_LDM_NOWB(12, 0x0007u));
     SWI_(OS_Exit);
-    /* OS_ReadDefaultHandler: r0 = number -> r1-r3 */
-    L("cs_handler");
-    I(A_MOV_IMM(4, 0));
-    I(A_STR(4, 13, F_R2));
-    I(A_STR(4, 13, F_R3));
-    I(A_CMP_IMM(0, 6));
-    I(COND_NE(A_CMP_IMM(0, 9)));
-    I(COND_NE(A_CMP_IMM(0, 10)));
-    I(COND_NE(A_CMP_IMM(0, 11)));
-    BNE("cs_handler_set");
-    I(A_MOV_IMM(4, ROM_BASE_ADDR));
-    I(A_ADD_IMM(4, 4, OC_DEFAULT & 0xFF000u));
-    I(A_ADD_IMM(4, 4, OC_DEFAULT & 0xFFFu));
-    L("cs_handler_set");
-    I(A_STR(4, 13, F_R1));
-    B("oc_ret");
     /* OS_ReadSysInfo: 0: r0 = size of the screen memory */
     L("cs_sysinfo");
     I(A_CMP_IMM(0, 0));
@@ -301,43 +286,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("cs_crc_end");
     I(A_STR(0, 13, F_R0));
     B("oc_ret");
-    /* OS_ChangedBox: r0 = 0: off, 1: on, 2: nothing has changed, -1: read ->
-     * r0 = off or on before, r1 -> {off or on, box in pixels}.  The box is the
-     * whole screen. */
-    L("cs_changed");
-    CS(4, CS_CHANGED);
-    I(A_LDR(5, 4, 0));
-    I(A_STR(5, 13, F_R0));
-    I(A_STR(4, 13, F_R1));
-    I(A_CMP_IMM(0, 2));
-    I(COND_LO(A_STR(0, 4, 0)));
-    I(A_MOV_IMM(5, 0));
-    I(A_STR(5, 4, 4));
-    I(A_STR(5, 4, 8));
-    for (unsigned i = 0; i < 2; i++) {          /* its size - 1 */
-        I(A_SUB_IMM(0, 5, 1));                  /* -1: this mode */
-        I(A_MOV_IMM(1, 11 + i));
-        SWI_(0x35);                              /* OS_ReadModeVariable */
-        I(A_STR(2, 4, 12 + 4 * i));
-    }
-    B("oc_ret");
-    /* OS_InstallKeyHandler: remembered, not used. */
-    L("cs_keys");
-    CS(4, CS_KEYS);
-    I(A_LDR(5, 4, 0));
-    I(A_CMP_IMM(0, 1));
-    I(COND_HI(A_STR(0, 4, 0)));
-    I(A_MOV_REG(0, 5));
-    B("cs_ret_r0");
-    /* OS_ClaimScreenMemory: there is none to spare. */
-    L("cs_screen");
-    I(A_CMP_IMM(0, 0));
-    BEQ("cs_carry_clear");
-    CARRY_SET();
-    I(A_MOV_IMM(0, 0));
-    I(A_STR(0, 13, F_R1));
-    B("oc_ret");
-
     /* ---- screen modes ---- */
 
     /* r0 = mode or -1 -> r4 = its entry in the table, r0 = mode; C set if
@@ -347,6 +295,11 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_MOV_IMM(4, 0x780)));
     I(COND_EQ(A_LDR(0, 4, 36)));
     I(A_BIC_IMM(0, 0, 0x80));                   /* shadow modes */
+    I(A_CMP_IMM(0, 29));
+    BLO("vd_mode_entry");
+    PUSH(0x400Fu);                              /* perhaps a module has it */
+    CALL("kc_mode_check");
+    POP(0x400Fu);
     B("vd_mode_entry");
     /* OS_CheckModeValid: C set if it is not: r0 = -1, or -2 for not enough
      * memory, r1 = the mode that VDU 22 would use, or -2 for none. */
@@ -1597,9 +1550,11 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * a line, 31 is a space inside a word, 27 and a number is an entry of the
      * dictionary: {length, text, 0} from 1. */
     L("cs_pretty");
-    I(A_MOV_REG(5, 1));
     I(A_MOV_REG(6, 2));
     I(A_MOV_REG(4, 0));
+    I(A_MOV_REG(0, 1));
+    CALL("kc_dictionary");
+    I(A_MOV_REG(5, 0));
     CALL("cs_print");
     B("oc_ret");
     L("cs_print");

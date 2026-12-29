@@ -14,7 +14,7 @@ static int variable(int n)
 
 /* ---- colours ---- */
 
-static const u32 desktop_palette[20] = {        /* &BBGGRR00 */
+const u32 desktop_palette[20] = {               /* &BBGGRR00 */
     0xFFFFFF00, 0xDDDDDD00, 0xBBBBBB00, 0x99999900, 0x77777700, 0x55555500, 0x33333300, 0,
     0x99440000, 0x00EEEE00, 0x00CC0000, 0x0000DD00, 0xBBEEEE00, 0x00885500, 0x00BBFF00, 0xFFBB0000,
     0x77777700, 0xFFFF0000, 0x99000000, 0x0000FF00
@@ -90,7 +90,8 @@ void screen_changed(void)
     if (!W->palette[0]) mem_copy(W->palette, desktop_palette, sizeof desktop_palette);
     read_mode();
     set_palette();
-    os(0x100 + 5, 0, 0, 0, 0);                  /* text at the graphics cursor */
+    /* text at the graphics cursor, which goes on past the edge */
+    os(OS_WriteN, (u32)"\5\27\20\100\277\0\0\0\0\0\0", 11, 0, 0);
     W->drawing = 0;
     W->drag.shown = 0;
     W->dirty.n = 0;

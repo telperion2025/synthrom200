@@ -200,6 +200,12 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* The user gave up: no more printing.  And no more typing from a key or a
      * file.  Keep all. */
     L("in_escaped");
+    PUSH(0x0001u);
+    VD(0);
+    I(A_LDRB(0, 0, BY(230)));                   /* without any effects? */
+    I(A_CMP_IMM(0, 0));
+    POP(0x0001u);
+    I(COND_NE(A_MOV_REG(15, 14)));
     PUSH(0x500Fu);
     CALL("kc_escaped");
     POP(0x500Fu);

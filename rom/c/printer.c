@@ -38,8 +38,8 @@ static struct {
     u32 file_type;                              /* the printer that HANDLE is for */
 } P __attribute__((section(".kernel_bss")));
 
-static ERR(no_printer, 0x1C7, "There is no such printer");
-static ERR(escape, 0x11, "Escape");
+ROM_ERROR(no_printer, 0x1C7, "There is no such printer");
+ROM_ERROR(escape, 0x11, "Escape");
 #define GIVEN_UP ((err)1)                       /* by Escape: not an error yet */
 
 void fdc_poll(u32 which);                       /* calls.S: the clock, the keyboard */
@@ -140,12 +140,12 @@ static err open_file(u32 type)
     r[2] = PATH;
     r[3] = 0;
     r[4] = 3;
-    if (swi(OS_ReadVarVal, r)) return E(no_printer);
+    if (swi(OS_ReadVarVal, r)) return no_printer;
     path[r[2]] = 0;
     r[0] = 0x80;
     r[1] = (u32)path;
     if ((e = swi(OS_Find, r))) return e;
-    if (!r[0]) return E(no_printer);
+    if (!r[0]) return no_printer;
     HANDLE = r[0];
     P.file_type = type;
     return 0;
@@ -233,7 +233,7 @@ static err special(const char *s, u32 *type)
             return 0;
         }
     }
-    if (swi(OS_ReadUnsigned, r) || *(char *)r[1] || r[2] > 255) return E(no_printer);
+    if (swi(OS_ReadUnsigned, r) || *(char *)r[1] || r[2] > 255) return no_printer;
     *type = r[2];
     return 0;
 }
@@ -242,7 +242,7 @@ static err device_put(u32 type, u32 c)
     err e = put(type, c);
     if (e != GIVEN_UP) return e;
     os(OS_Byte, 126, 0, 0, 0);
-    return E(escape);
+    return escape;
 }
 /* As a routine of a filing system in a module: from redirect.c */
 err printer_call(u32 which, u32 *r)

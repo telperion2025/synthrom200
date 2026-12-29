@@ -74,7 +74,7 @@ typedef struct event {
     u32 data[1];
 } event;
 
-enum { ENV_WORDS = 39, MAX_PAGES = 256 };
+enum { ENV_WORDS = 51, MAX_PAGES = 256 };
 struct task {
     task *next;
     u32 handle;
@@ -174,6 +174,7 @@ task *task_of(u32 handle);
 int   wild(const char *pattern, const char *name);
 
 err   wimp_sprites_command(const char *s);
+err   wimp_palette_command(const char *s);
 err   start_task(const char *line, u32 *handle);
 err   start_code(void (*f)(void), const char *name, int memory);
 err   desktop_starts(void);
@@ -241,6 +242,7 @@ void draw_icon(const window *w, const icon *i, int ox, int oy, box clip);
 void draw_border(const window *w);
 void read_mode(void);
 void set_palette(void);
+extern const u32 desktop_palette[20];
 u32 *find_sprite(const char *name, const u32 *area);
 void icon_text(const icon *i, const char **s, u32 *n);
 void plot_sprite(const u32 *sprite, int x, int y, u32 flags);

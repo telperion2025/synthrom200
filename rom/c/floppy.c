@@ -12,8 +12,8 @@
  * first.  IRQs are off, as in any SWI; poll does what cannot wait.
  */
 #include "kernel.h"
+#include "hooks.h"
 
-typedef const oserror *err;
 err   problem(u32 number, const char *text);    /* wimp.c */
 void *get_room(u32 n);
 void  give_back(void *p);
@@ -240,8 +240,12 @@ static int transfer(u32 write, u32 sector, u8 *p, u32 n)
 /* n sectors of 256 bytes from or to p -> 1, or 0 if there was an error. */
 u32 k_floppy(u32 write, u32 sector, u8 *p, u32 n)
 {
-    u32 irqs = irqs_off(), ok = transfer(write, sector, p, n);
+    u32 irqs, ok;
+    tell(0x0C, 0, 0, 0);                        /* Service_ClaimFIQ and ReleaseFIQ */
+    irqs = irqs_off();
+    ok = transfer(write, sector, p, n);
     irqs_back(irqs);
+    tell(0x0B, 0, 0, 0);
     return ok;
 }
 /* What DiscOp does with a disc of any shape: op 1 = reads a sector of size

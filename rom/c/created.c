@@ -21,8 +21,8 @@ static created *C __attribute__((section(".kernel_bss")));
 #define NAME ((char *)0x5D60)                   /* "name::", also for ../commands.h */
 #define NUMBER BYTE(0x5D7C)
 
-static ERR(too_many, 0x108D6, "There can only be one more filing system with discs");
-static ERR(no_name, 0x108AA, "Bad parameters for the filing system");
+ROM_ERROR(too_many, 0x108D6, "There can only be one more filing system with discs");
+ROM_ERROR(no_name, 0x108AA, "Bad parameters for the filing system");
 
 u32 created_number(void) { return C ? NUMBER : 0; }
 u32 created_drive(void) { return C ? C->drive : 6; }
@@ -120,9 +120,9 @@ err created_create(u32 *r)
     char instance[32];
     u32 n, a[11] = { 14, (u32)instance };
     err e;
-    if (C) return E(too_many);
+    if (C) return too_many;
     for (n = 0; (u8)name[n] > ' '; n++) ;
-    if (!n || n > 15) return E(no_name);
+    if (!n || n > 15) return no_name;
     if (fs_number_of(name, n)) return fs_exists;
     if (!(C = get_room(sizeof *C))) return fs_no_memory;
     mem_set(C, 0, sizeof *C);
@@ -142,7 +142,7 @@ err created_create(u32 *r)
     if ((e = swi(OS_Module, a)) || !C->word) {
         give_back(C);
         C = 0;
-        return e ? e : E(no_name);
+        return e ? e : no_name;
     }
     r[0] = C->word;
     r[1] = r[2] = r[3] = (u32)created_nothing;  /* nothing goes on in the background */

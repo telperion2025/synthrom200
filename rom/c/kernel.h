@@ -145,6 +145,7 @@ void sound_default(u32 v);
 void sprite_reset(u32 pages);                    /* sprite.c */
 void *sprite_area(u32 *size);
 u32 sprite_change(int bytes);
+u32 font_cache(int more);                       /* bytes more or fewer -> how large it is */
 void name_sprite(u32 get, u32 n);
 void no_directory(void);                        /* *NoDir */
 void k_dismounted(u32 drive);
@@ -174,4 +175,5 @@ u32 k_serial_buffer(u32 n, u32 why, u32 c);
 void k_serial_out(u32 c);
 const oserror *serial_none(void);
 void k_flush(u32 n);
+void os_event(u32 n, u32 a, u32 b);                /* hooks.c: if it is enabled */
 #endif
