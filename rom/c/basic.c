@@ -115,7 +115,7 @@ static void raise(int number) __attribute__((noreturn));
 static COLD void raise(int number)
 {
     err = number;
-    erl = line_of(pc);
+    erl = line_of(pc > page ? pc - 1 : pc);     /* pc may be after a statement */
     if (!erl) erl = line_of(here);      /* pc may be in the text of an EVAL */
     if (!on_error.pc)
         jump_to(base, 1);
@@ -922,6 +922,19 @@ static COLD void do_restore(void)
 
 /* ---- DIM and arrays ---- */
 
+/* So much for the variables: some of what is for the stack, too, but only while
+ * no loop, procedure or function is there. */
+static COLD int room_for(u32 n)
+{
+    u8 here, *old = limit, *new = (u8 *)(((u32)heap + n + 67) & ~3u);
+    if (n + 64 <= (u32)(limit - heap)) return 1;
+    if (ctop != limit || n > (u32)(himem - heap) || new + 1700 > &here) return 0;
+    new += (u32)(&here - new - 1700) / 4 * 3 & ~3u;    /* some for variables */
+    ctop = ttop = limit = new;
+    if (on_error.ctop == old) on_error.ctop = new;
+    return 1;
+}
+
 static COLD void do_dim(void)
 {
     do {
@@ -945,7 +958,7 @@ static COLD void do_dim(void)
             } while (comma());
             need(')');
             bytes = total * (l.k == L_INTS ? 4 : l.k == L_FPS ? 5 : 8);
-            if (bytes > limit - heap - 64) error(11, "No room for this DIM");
+            if (!room_for((u32)(8 + 4 * n + bytes))) error(11, "No room for this DIM");
             a = claim((u32)(16 + 4 * n + bytes));
             a = (array *)((int *)a + 2);
             DIMS(a) = n; TOTAL(a) = a->size[n + 1] = total; a->size[n] = 0;
@@ -959,7 +972,7 @@ static COLD void do_dim(void)
             if (!lvalue(&l, 1)) syntax();
             n = expr_int();
             if (n < -1) error(10, "Bad DIM statement");
-            if (n + 64 > limit - heap) error(11, "No room for this DIM");
+            if (!room_for((u32)n + 1)) error(11, "No room for this DIM");
             p = claim((u32)n + 1);
             v.t = V_INT; v.u.i = (int)p;
             store(&l, &v);
@@ -1287,6 +1300,7 @@ static int by(void)                     /* MOVE BY and so on */
 }
 
 static void session(int how);
+static COLD void set_himem(int more);
 static const u8 *resume;
 
 /* LEFT$(a$, n) =, RIGHT$(a$, n) = and MID$(a$, m, n) = change what is there. */
@@ -2140,13 +2154,33 @@ static COLD void star(void)
     command(t);
 }
 
+/* HIMEM=, and END=, which asks the window manager for memory if x is past
+ * what there is; it does not give any back. */
+static COLD void set_himem(int more)
+{
+    int x = expr_int() & ~3;
+    if (more) {
+        u32 r[10] = { (u32)x - 0x8000, ~0u };
+        if (x <= (int)himem) return;
+        if (x > (int)memory_end) {
+            fail(swi(0x400EC, r));      /* Wimp_SlotSize */
+            memory_end = (u8 *)(r[0] + 0x8000);
+        }
+        if (x > (int)memory_end) error(0, "No room");
+        x = (int)memory_end;
+    }
+    if (ftop || x < (int)heap + 4096 || x > (int)memory_end)
+        error(0, "Attempt to use badly placed HIMEM");
+    himem = (u8 *)x;                    /* the stack moves too */
+    if (!at_end()) syntax();
+    resume = pc;
+    set_limit();
+    on_stack(himem, session, 1);
+}
+
 static COLD void do_end(void)
 {
-    if (spaces() == '=') {              /* END= memory */
-        pc++;
-        expr_int();
-        return;
-    }
+    if (spaces() == '=') { pc++; set_himem(1); return; }
     finish();
 }
 
@@ -2440,16 +2474,7 @@ static void statement(void)
         lomem = (u8 *)x;
         clear();
         break;
-    case T_LHIMEM:
-        need('=');
-        x = expr_int() & ~3;
-        if (x < (int)heap + 4096 || x > (int)memory_end) error(0, "Attempt to use badly placed HIMEM");
-        if (ftop) error(0, "HIMEM cannot be changed here");
-        himem = (u8 *)x;                /* the stack moves too */
-        if (!at_end()) syntax();
-        resume = pc;
-        set_limit();
-        on_stack(himem, session, 1);
+    case T_LHIMEM: need('='); set_himem(0); break;
     case T_CLEAR: clear(); break;
     case T_RUN: start(); return;
     case T_CHAIN: load_program(expr_name()); pc = page; return;
@@ -2560,6 +2585,22 @@ static COLD void file_name(const char **s)   /* the next word -> line */
     line[n] = 0;
 }
 
+/* -quit @start,end: a program that is in memory. */
+static COLD void program_at(const char *s)
+{
+    u32 r[11] = { 16, (u32)s + 1 }, at;
+    fail(swi(OS_ReadUnsigned, r));
+    at = r[2];
+    if (*(char *)r[1] != ',') error(0, "Bad program");
+    r[0] = 16; r[1]++;
+    fail(swi(OS_ReadUnsigned, r));
+    if (at < 0x8000 || r[2] < at || r[2] - at > (u32)(himem - page)) error(0, "Bad program");
+    if (at < (u32)page) error(0, "Bad program");
+    mem_copy(page, (void *)at, r[2] - at);      /* down */
+    find_top();
+    clear();
+}
+
 /* The prompt, on a stack that ends at HIMEM.  how: 0 at the start, 1 to go on
  * at resume. */
 static COLD void session(int how)
@@ -2589,8 +2630,11 @@ static COLD void session(int how)
             else if (*s == '-') s = "";
             if (*s) {
                 file_name(&s);
-                load_program(line);
-                if (quit_after) { crunch(15); clear(); }
+                if (line[0] == '@') program_at(line);
+                else {
+                    load_program(line);
+                    if (quit_after) { crunch(15); clear(); }
+                }
                 if (go_on) { pc = page; run(); }
             }
         } else {

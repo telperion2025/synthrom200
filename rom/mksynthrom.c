@@ -153,12 +153,12 @@ enum {
 #define ROM_BASE_ADDR 0x03800000u
 
 /* Video memory lives 192K into DRAM: MEMC can only show the first 512K, and
- * the largest mode takes 320K.  The module area is before it, as the shapes of
- * the pointer have to be in there, too. */
+ * nothing needs more than 480K.  This is so during the boot; then the screen
+ * goes to the start: c/kernel.c, screen_first. */
 #define RMA_PHYSICAL    0x00028000u
 #define R2_SCREEN_OFF   0x00030000u
 #define VIDEO_SIZE      0x00028000u     /* 160K up to 1 MB of RAM, */
-#define VIDEO_MORE      0x00028000u     /* and as much again with more */
+#define VIDEO_MORE      0x00050000u     /* and 480K with more */
 #define VIDEO(code)     (VIDEO_SIZE + ((code) > 1 ? VIDEO_MORE : 0))
 /* Logical memory above application space, where RISC OS 2 puts it.  See
  * r2_logical_of() for the physical pages behind it. */
@@ -2091,10 +2091,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, 0);         pc += 4;
     *c++ = A_SUB_IMM(2, 2, 1);      pc += 4;
     *c++ = A_STRB(0, 2, 0);         pc += 4;
+    *c++ = A_LDRB(0, 4, 0);         pc += 4;   /* it can be in quotes */
+    *c++ = A_MOV_IMM(2, ' ');       pc += 4;
+    *c++ = A_CMP_IMM(0, '"');       pc += 4;
+    *c++ = COND_EQ(A_MOV_IMM(2, '"')); pc += 4;
+    *c++ = COND_EQ(A_ADD_IMM(4, 4, 1)); pc += 4;
     *c++ = A_MOV_REG(1, 4);         pc += 4;
     uint32_t run_word = pc;
     *c++ = A_LDRB_POST(0, 1, 1);    pc += 4;
-    *c++ = A_CMP_IMM(0, ' ');       pc += 4;
+    *c++ = A_CMP_R(0, 2);           pc += 4;
     *c++ = COND_NE(A_CMP_IMM(0, 0)); pc += 4;
     *c++ = A_BNE(pc, run_word);     pc += 4;
     *c++ = A_MOV_IMM(0, 0);         pc += 4;

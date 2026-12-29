@@ -7,7 +7,7 @@
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
 LOW  = 0x03800100;
-CODE = 0x03820800;
+CODE = 0x03820980;
 IN_ROM = CODE;
 HIGH = 0x0387BE00;
 ENTRY(basic_module)
@@ -32,6 +32,7 @@ SECTIONS
         */country.o(.rodata .rodata.*)
         */backup.o(.text .text.* .rodata .rodata.*)
         */clibtime.o(.text .text.* .rodata .rodata.*)
+        */basic.o(.text.unlikely.load_text)
         */cache.o(.text.cached .text.sectors_forget .text.k_file_sector .text.cache_start)
         . = ALIGN(4);
     }
@@ -52,10 +53,12 @@ SECTIONS
     . = 0x03876A00;
     .gap2 : { */debugmod.o(.text .text.*) */deskmod.o(.text .text.*) */fontmod.o(.text .text.*)
             */wimp.o(.text.read_looks .text.changed_look .text.look_of)
-            */basic.o(.text.unlikely.crunch .text.unlikely.apart .text.unlikely.wordy) }
+            */basic.o(.text.unlikely.crunch .text.unlikely.apart .text.unlikely.wordy)
+            */basic.o(.text.unlikely.set_himem .text.unlikely.replace .text.unlikely.do_auto) }
     ASSERT(. <= 0x03878000, "the C code in gap 2 is too large")
     . = 0x038789C0;
-    .gap3 : { */hourglass.o(.text .text.* .rodata .rodata.*) }
+    .gap3 : { */hourglass.o(.text .text.* .rodata .rodata.*)
+            */basic.o(.text.unlikely.room_for) }
     ASSERT(. <= 0x03879000, "the C code in gap 3 is too large")
     . = 0x03872100;
     .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.*)

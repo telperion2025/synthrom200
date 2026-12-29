@@ -32,6 +32,11 @@ static struct {
 /* The stack pointer of IRQ mode, while sound_enter needs it. */
 u32 sound_stack __attribute__((section(".kernel_bss")));
 
+/* What the private word of SoundDMA points to.  Programs that show the music
+ * look at two things in it: [3] = the buffer, and the last byte of [4] = log2
+ * of the channels. */
+u32 sound_dma[5] __attribute__((section(".kernel_bss")));
+
 static void channels_fill(u32 *r);
 static const u32 own_handler[4] = { 0, 0, (u32)TO_LOG, (u32)LOG_SCALE };
 
@@ -368,6 +373,8 @@ void k_sound(u32 busy)
     if (S.handler == (u32)own_handler) channels_fill(r);
     else sound_enter(r, *(u32 *)S.handler);
     play(S.next);
+    sound_dma[3] = (u32)buffer;
+    sound_dma[4] = (u32)(S.channels >> 3 ? 3 : S.channels >> 1) << 24;
     S.next ^= 1;
     if (S.on) IOC(0x28) |= SOUND_IRQ;
 }
@@ -378,6 +385,7 @@ void sound_reset(void)
     mem_set(&S, 0, sizeof S);
     mem_set(BLOCKS, 0, CHANNELS * sizeof(channel_block));
     sound_stack = 0;
+    sound_dma[3] = (u32)BUFFERS;
     S.physical = k_physical((u32)BUFFERS);
     S.handler = (u32)own_handler;
     S.tuning = 0x4000;

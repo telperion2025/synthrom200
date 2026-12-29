@@ -38,7 +38,7 @@ struct block { u32 size, used; struct block *next; };
 
 static u32 page_size(void) { return 1u << k_page_shift(); }
 /* The most memory for the screen, which the boot has mapped for it. */
-static u32 screen_most(void) { return RAM > 0x100000 ? 0x50000 : 0x28000; }
+static u32 screen_most(void) { return RAM > 0x100000 ? 0x78000 : 0x28000; }
 u32 screen_size(void) { return SCREEN_SIZE; }
 static int for_screen(u32 page) { return page << k_page_shift() < screen_most(); }
 static u32 heap_first(void)                     /* what the boot gives it */
@@ -66,23 +66,38 @@ static void new_end(u32 end)
     if (ENV[0] == APP_END) ENV[0] = end;
     APP_END = end;
 }
+/* Pages come from the application space: without the desktop, or if all it has
+ * is the program or prompt that was there before, as after *IconSprites. */
+static int from_program(void)
+{
+    return !W || (!W->free && !W->tasks->next && !W->tasks->known);
+}
+/* The program gets a page more, or loses its last one. */
+static void add_page(u32 page)
+{
+    k_put_page(page, APP_END);
+    if (W) W->tasks->page[W->tasks->pages++] = page;
+    new_end(APP_END + page_size());
+}
 /* The last page of the application space, or a free one -> it, or ~0. */
 static u32 last_page(void)
 {
     u32 size = page_size(), page;
-    if (W) return W->free ? W->free_page[--W->free] : ~0u;
+    if (!from_program()) return W->free ? W->free_page[--W->free] : ~0u;
     if (APP_END < 0x8000 + LEAST_LEFT + size) return ~0u;
     page = k_page_at(APP_END - size);
     new_end(APP_END - size);
+    if (W) W->tasks->pages--;
     k_put_page(page, ~0u);
     return page;
 }
 /* The same, but not one that the screen could need. */
 static u32 take_page(void)
 {
+    int program = from_program();
     u32 page = last_page(), size = page_size(), at, i, other;
     if (page == ~0u || !for_screen(page)) return page;
-    if (W) {
+    if (!program) {
         for (i = 0; i < W->free; i++)
             if (!for_screen(W->free_page[i])) {
                 other = W->free_page[i];
@@ -97,18 +112,15 @@ static u32 take_page(void)
             move_page(other, page);
             return other;
         }
-    k_put_page(page, APP_END);
-    new_end(APP_END + size);
+    add_page(page);
     return ~0u;
 }
 static void give_page(u32 page)
 {
-    if (W) {
+    if (from_program()) add_page(page);
+    else {
         k_put_page(page, ~0u);
         W->free_page[W->free++] = page;
-    } else {
-        k_put_page(page, APP_END);
-        new_end(APP_END + page_size());
     }
 }
 
@@ -301,15 +313,15 @@ const oserror *k_ram_area(swi_frame *f)
     }
     if (!by) return 0;
     if (f->r0 < 1 || f->r0 > 5) return no_move;
-    if (!W && RUNNING && by > 0 && f->r0 != 3 && f->r0 != 4) {              /* it may agree */
+    if (from_program() && RUNNING && by > 0 && f->r0 != 3 && f->r0 != 4) {              /* it may agree */
         u32 r[11] = { 257, f->r1 }, q[11] = { by, 0, ENV[3 * 15] ? ENV[3 * 15] : 0x8000 };
         if (service(0x11, q)) return in_use;             /* Service_Memory */
         if (swi(0x33, r) || r[0]) return in_use;
     }
-    bytes = by < 0 ? -(u32)by : (u32)by;
-    if (bytes > 0x1000000) bytes = 0x1000000;
-    pages = (bytes + size - 1) / size;
-    if (by < 0) pages = -pages;
+    if (by > 0x1000000) by = 0x1000000;
+    if (by < -0x1000000) by = -0x1000000;
+    pages = (by + (int)size - 1) >> k_page_shift();     /* up, also if it is less than 0 */
+    bytes = (pages < 0 ? -pages : pages) * size;
     if (f->r0 == 3) moved = sprite_change(pages * (int)size);
     else if (f->r0 == 4) {
         int had = font_cache(0);
@@ -330,7 +342,7 @@ const oserror *k_ram_area(swi_frame *f)
 u32 k_heap_grow(u32 bytes)
 {
     u32 size;
-    if (!k_page_shift() || (!W && RUNNING) || bytes > HEAP_TOP - HEAP) return 0;
+    if (!k_page_shift() || (RUNNING && from_program()) || bytes > HEAP_TOP - HEAP) return 0;
     size = page_size();
     return change_heap((bytes + sizeof(struct block) + size - 1) / size);
 }

@@ -7,7 +7,8 @@
 
 /* 24K of RAM, which the sound hardware can reach (k_physical).  1.75K of it
  * from 0x01C04000 stays as it is: with small pages it is the start of the
- * physical RAM, where the boot test leaves its results.  The last 1K is the
+ * physical RAM, where the boot test leaves its results; the shapes of the
+ * pointer are in a gap of these, and after WAVES (kernel.c).  The last 1K is the
  * stack of IRQ mode: see ../irq.h. */
 #define BUFFERS    ((u8 *)0x01C02000)                   /* two */
 #define LOG_SCALE  ((u8 *)0x01C04700)                   /* 256 bytes: log -> log

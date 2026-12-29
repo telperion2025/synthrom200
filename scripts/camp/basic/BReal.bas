@@ -50,7 +50,7 @@ s%=FNarea(2):PROCn("the screen",s%,FNscreen):SYS "OS_ReadDynamicArea",2 TO a%:PR
 SYS "OS_ChangeDynamicArea",2,-2*p% TO ,m%:PROCn("smaller",m%,2*p%):PROCn("so much",FNarea(2),s%-2*p%):PROCn("known",FNscreen,s%-2*p%)
 MODE 0:PRINT TAB(0,31)"Q";:PROCn("still shows",FNchar,ASC"Q")
 SYS "OS_ChangeDynamicArea",2,2*p% TO ,m%:PROCn("larger",m%,2*p%):PROCn("all",FNarea(2),s%):PROCn("kept",FNchar,ASC"Q")
-SYS "XOS_ChangeDynamicArea",2,-1E6:PROCn("no less than the mode",FNarea(2),24*1024)
+SYS "XOS_ChangeDynamicArea",2,-1E6:PROCn("no less than the mode",FNarea(2),(20479 DIV p%+1)*p%)
 SYS "XOS_ChangeDynamicArea",2,s%-FNarea(2):PROCn("again",FNarea(2),s%)
 h%=FNarea(1)
 SYS "OS_ChangeDynamicArea",1,p%:PROCn("modules",FNarea(1),h%+p%):SYS "OS_ChangeDynamicArea",1,-p%:PROCn("and less",FNarea(1),h%)
@@ -60,12 +60,40 @@ SYS "XOS_ChangeDynamicArea",1,h%-FNarea(1):PROCn("as it was",FNarea(1),h%)
 s%=FNarea(3):SYS "OS_ChangeDynamicArea",3,p% TO ,m%:PROCn("sprites",FNarea(3),s%+p%):PROCn("by",m%,p%)
 SYS "OS_SpriteOp",8 TO ,,a%,b%:PROCn("known to sprites",a%,s%+p%):PROCn("none yet",b%,0)
 SYS "OS_ChangeDynamicArea",3,-p%:PROCn("as before",FNarea(3),s%)
+link=14:score=5
+FOR pass%=0 TO 2 STEP 2:P%=code%:[OPTpass%:STMFDR13!,{link}:STMFD (13)!,{link}:MOVscore,#6:ADDSR0,score,#1:BLsub:BLTsub:LDMFD(13)!,{link}:LDMFDR13!,{PC}:.sub ADDR0,R0,#10:movpc,link:]:NEXT
+PROCn("no spaces",USR code%,17)
+DIM most% HIMEM-END-4000:PROCn("nearly all",most%+HIMEM-END-4000<HIMEM,TRUE)
+FOR pass%=0 TO 2 STEP 2:P%=code%:[OPT pass%:MOV R0,#1:CMP R0,R0:B after:EQUB 0:EQUB 0:EQUB &80:.after MOV PC,R14:]:NEXT
+PROCn("branch",USR code%,1)
+P%=code%:[OPT 2:EQUB 1:.odd MOV R0,#7:EQUB 2:EQUD 3:]
+PROCn("aligned",code%!4,&E3A00007):PROCn("odd",odd,code%+1):PROCn("data",code%!9,3):PROCn("end",P%,code%+13)
+SYS "Wimp_GetPointerInfo",,q%:s%=FNarea(2):SYS "OS_ChangeDynamicArea",2,-p%:PROCn("smaller with windows",FNarea(2),s%-p%)
+SYS "OS_ChangeDynamicArea",2,p%:PROCn("larger with windows",FNarea(2),s%)
 SYS "Wimp_CloseDown"
+FOR pass%=0 TO 2 STEP 2:P%=code%:[OPT pass%:STMFD 13!,{0-3,14}:MOV R3,#5:LDMFD 13!,{0-3,15}:.bytev:STMFD R13!,{R3,R10,R11,R12,R14}
+LDR R3,before:ADD R3,R3,#1:STR R3,before:STMFD R13!,{R15}:ADD R12,R13,#8:LDMIA R12,{R10,R11,R12,R15}:MOV R0,R0:LDR R12,after:ADD R12,R12,#1:STR R12,after:LDMFD R13!,{R3,R10,R11,R12,R14,R15}
+.before EQUD 0:.after EQUD 0:.player EQUD fill:EQUD fix:EQUD fix:.fill LDR R0,fills:ADD R0,R0,#1:STR R0,fills:LDMFD R13!,{PC}^:.fix MOVS PC,R14:.fills EQUD 0:]:NEXT
+PROCn("list",!code%,&E92D400F)
+SYS "OS_Claim",6,bytev,0:SYS "OS_Claim",6,bytev,4:x%=POS:VDU 32,32:PROCn("rest of a vector",POS-x%,2):PROCn("passed on",!before>1 AND !before=!after,TRUE)
+SYS "OS_Release",6,bytev,0:SYS "OS_Release",6,bytev,4
+SYS "Sound_Configure",0,0,0,player,0 TO ,,,x%:T%=TIME:REPEAT UNTIL TIME>T%+20:SYS "Sound_Configure",0,0,0,x%,0:PROCn("sound handler",!fills>1,TRUE)
+SYS "OS_Module",18,"SoundDMA" TO ,,,,x%:PROCn("sound buffer",x%!12>=&1C02000 AND x%!12<&1C04000 AND x%?19<4,TRUE)
+PROCn("chosen",FNor("")="none",TRUE):PROCn("and else",FNor("x")="x",TRUE)
+*Set 3$Real abc
+SYS "OS_GSTrans","<3$Real>d",q%,99 TO ,,l%:q%?l%=13:PROCn("digit first",$q%="abcd",TRUE):*Unset 3$Real
+SYS "OS_File",10,"RealLd",&FFD,,code%,code%+64
+OSCLI"Load""RealLd"" "+STR$~q%:PROCn("load in quotes",!q%,!code%)
+!v%=148:v%!4=-1:SYS "OS_ReadVduVariables",v%,v%+8:x%=v%!8:OSCLI"Load RealLd "+STR$~x%:PROCn("load to the screen",x%!4,code%!4):CLS
+SYS "OS_Find",1,"RealLd" TO x%:PROCn("find 1",BGET#x%,?code%):CLOSE#x%:*Delete RealLd
+*RMReInit WaveSynth
+x%=END:END=END+20000:PROCn("END=",HIMEM-x%>=20000,TRUE)
 *Delete RealOb
 *Delete RealTr
 IF bad$="" THEN bad$="Real programs passed "+STR$ok%
 SYS "OS_SetVarVal","BReal$Result",bad$,LENbad$,0,0
 END
+DEFFNor(a$):IFa$="" ="none" ELSE =a$
 DEFFNput(n%):LOCAL I%:FOR I%=1 TO n%
 [OPT pass%
 ADD R0,R0,#1

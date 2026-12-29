@@ -975,6 +975,7 @@ err wimp_sprites_command(const char *s)
     err e = swi(OS_File, r);
     if (e) return e;
     if (r[0] != 1) return problem(0xD6, "File not found");
+    if ((e = sprite_file(r))) return e;
     if (!W) start_wimp();
     if (!W) return no_room();
     size = r[4] + (W->sprites ? W->sprites[0] : 16) + 4;
@@ -1133,12 +1134,12 @@ static err swis(u32 *r, u32 number)
         return 0;
     }
     case 0x0D:
-        if (!(w = find_window(b[0]))) return bad_window();
+        if (!(w = b[0] == ~0u ? W->bar : find_window(b[0]))) return bad_window();
         if (b[1] >= (u32)w->icons) return problem(0x28C, "There is no such icon");
         set_icon(w, b[1], b[2], b[3]);
         return 0;
     case 0x0E:
-        if (!(w = find_window(b[0]))) return bad_window();
+        if (!(w = b[0] == ~0u ? W->bar : find_window(b[0]))) return bad_window();
         if (b[1] >= (u32)w->icons) return problem(0x28C, "There is no such icon");
         mem_copy(b + 2, &w->icon[b[1]], 32);
         return 0;

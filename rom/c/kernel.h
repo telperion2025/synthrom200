@@ -173,6 +173,7 @@ void *sprite_area(u32 *size);
 u32 sprite_change(int bytes);
 u32 font_cache(int more);                       /* bytes more or fewer -> how large it is */
 void name_sprite(u32 get, u32 n);
+const oserror *sprite_file(const u32 *r);
 void no_directory(void);                        /* *NoDir */
 void k_dismounted(u32 drive);
 u32 k_resolve(const char *s, u32 *r);

@@ -40,7 +40,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   (128 KB, 256 KB with 2 MB, 512 KB with 4 MB, and what `*Configure RMASize`
   adds) and the screen just below &2000000.
 - **Memory areas** (`rom/c/areas.c`): the screen has 160 KB, or what
-  `*Configure ScreenSize` says, up to 160 KB with 1 MB and 320 KB with more.
+  `*Configure ScreenSize` says, up to 160 KB with 1 MB and 480 KB with more.
   Modes 21, 24 and 28 need more than 160 KB. `OS_ChangeDynamicArea` changes the
   size of the module area, the screen, the sprite area and the RAM disc, and the
   module area
@@ -447,13 +447,25 @@ download and are not in this repository:
 - **MegaDemo** (Arc Angels): the menu works with the mouse, and the parts tried
   start.
 - **The Rolling Ball Demonstration** (J. P. Doherty): runs, on a machine with 4 MB.
-- **Rotating3D** and other demos by Paolo Baerlocher: they need a RAM disc of 72 KB. `JUMP12` still stops with an abort, and
-  `WaterDEMO` wants 480 KB of screen memory.
+- **Rotating3D** and other demos by Paolo Baerlocher: they need a RAM disc of 72 KB.
+- **WaterDEMO**: it takes 480 KB of screen memory by itself, so it needs 2 MB.
+- **About 110 demos of 1989 to 1992**, free ones from the archives of the time,
+  started from the desktop. Nearly all run, among them 1stChapter, 2DWaves,
+  3DLife, Agony, Animal Animator (Gallop), BouncyNut, Demolition, Froggy,
+  JollyDemo, Mania, Nirvana, Pirates, Rotate, SoundDemo, TransMortal and Wurld.
+  Music players work, also those with a sound handler of their own. What does not
+  run:
+  - **Armatas** reads the private memory of Acorn's kernel (at &10C0).
+  - **Tut-Anch** writes 32 bytes past the end of its own table.
+  - **PV_Demo**, **Spin** and **Crimbo90** need `!System`, which is not free.
+  - **SinDemo** and **MEGAdemo** need 320 KB of screen memory, so set that first
+    with `*Configure ScreenSize`.
+- **FastWipe** (*Acorn User*, February 1994) wipes a floppy disc correctly.
+  **FastForm** needs the module ABCLibrary, which is not free.
 - **The Acorn User disc of February 1994:** its menu and windows, the read-only
   ArcFS 0.63 (archives open as directories in the desktop), `!Stroke`,
   `!FEMS`, the C interpreter and the texts. `!Larger` needs RISC OS 3.10. ArcFS
-  itself refuses `*Cat` on RISC OS 2. `FastWipe` and `FastForm` need the SWIs of
-  FileCore, which are missing.
+  itself refuses `*Cat` on RISC OS 2.
 
 By hand, in a separate ARM2 emulator, with copies that are not in this
 repository:

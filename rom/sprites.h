@@ -1508,6 +1508,15 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_LDR(4, 8, S_IMAGE));
     I(A_SUBS_IMM(4, 4, S_HEADER));              /* bytes of palette */
     BLT("sp_file_short");
+    I(A_LDR(5, 8, S_MODE));                     /* it goes to its own mode */
+    I(A_MOV_IMM(0, 135));
+    SWI_(OS_Byte);
+    I(A_CMP_R(2, 5));
+    BEQ("sp_screen_load_mode");
+    SWI_(0x100 + 22);
+    I(A_MOV_REG(0, 5));
+    SWI_(OS_WriteC);
+    L("sp_screen_load_mode");
     SPV(0, SP_BPC);
     V(1, VD_BPC);
     SPV(5, SP_ROWLEN);

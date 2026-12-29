@@ -113,6 +113,14 @@ static err two(u32 reason, const char *s)
 err scopy_command(const char *s) { return two(27, s); }
 err srename_command(const char *s) { return two(26, s); }
 
+/* What is in the file is taken as it is, so it has to be of sprites: r2 = its
+ * load address */
+err sprite_file(const u32 *r)
+{
+    if (r[0] == 1 && r[2] >> 20 == 0xFFF && (r[2] >> 8 & 0xFFF) != 0xFF9)
+        return problem(0x8A, "Not a sprite file");
+    return 0;
+}
 static err with_file(u32 reason, const char *s)
 {
     char name[256];
@@ -120,11 +128,10 @@ static err with_file(u32 reason, const char *s)
     if (n > 255) return problem(0xCC, "Bad name");
     mem_copy(name, s, n);
     name[n] = 0;
-    /* What is in the file is taken as it is, so it has to be of sprites. */
     if (reason < 12) {
         u32 r[11] = { 5, (u32)name };
-        if (!swi(OS_File, r) && r[0] == 1 && r[2] >> 20 == 0xFFF && (r[2] >> 8 & 0xFFF) != 0xFF9)
-            return problem(0x8A, "Not a sprite file");
+        err e = swi(OS_File, r);
+        if (!e && (e = sprite_file(r))) return e;
     }
     return do_op(reason, name);
 }

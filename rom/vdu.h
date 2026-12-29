@@ -202,6 +202,7 @@ static void vdu_tables(uint8_t *data)
 #define IN_VD(off)    ((off) / 4)       /* at r11 */
 #define IN_BLOCK(off) (0x40 | (off) / 4)        /* at &780 */
 #define IS(value)     (0x80 | (value))
+#define IS_SHOWN      0xFD
 #define IS_SCREEN     0xFE
 #define IS_SIZE       0xFF
     static const uint8_t vars[43] = {
@@ -210,7 +211,7 @@ static void vdu_tables(uint8_t *data)
         IN_VD(VD_ORGX), IN_VD(VD_ORGY), IN_VD(VD_EX), IN_VD(VD_EY),
         IN_VD(VD_P2), IN_VD(VD_P2 + 4), IN_VD(VD_P1), IN_VD(VD_P1 + 4),
         IN_VD(VD_P0), IN_VD(VD_P0 + 4), IN_VD(VD_P0), IN_VD(VD_P0 + 4),
-        IS_SCREEN, IS_SCREEN, IS_SIZE, IN_VD(VD_GFA), IN_VD(VD_GBA),
+        IS_SCREEN, IS_SHOWN, IS_SIZE, IN_VD(VD_GFA), IN_VD(VD_GBA),
         IN_VD(VD_GFC), IN_VD(VD_GBC), IN_VD(VD_TFC), IN_VD(VD_TBC),
         IN_VD(VD_GFT), IN_VD(VD_GBT), IN_VD(VD_TFT), IN_VD(VD_TBT),
         IS(15), IN_VD(VD_CHARS), IN_VD(VD_CHARS + 4), IN_VD(VD_CHARS + 8), IN_VD(VD_CHARS + 12), IS(0), IS(8), IS(8), IS(8), IN_VD(VD_CELLH) };
@@ -2703,11 +2704,21 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(1, 43));
     BHS("vd_vars_got");
     I(A_LDRB_REG(3, 7, 1));
-    I(A_CMP_IMM(3, IS_SCREEN));
+    I(A_CMP_IMM(3, IS_SHOWN));
     BLO("vd_vars_simple");
     VIDEO_LIMIT(2);
     I(A_CMP_IMM(3, IS_SCREEN));
     BHI("vd_vars_got");
+    BEQ("vd_vars_written");
+    I(A_LDRB(1, 11, BY(251)));                  /* the bank that is shown */
+    I(A_SUBS_IMM(1, 1, 1));
+    I(COND_LO(A_MOV_IMM(1, 0)));
+    I(A_LDR(3, 10, 48));
+    I(A_MUL(4, 3, 1));
+    I(A_RSB_IMM(2, 2, 0x2000000));
+    I(A_ADD_REG(2, 2, 4));
+    B("vd_vars_got");
+    L("vd_vars_written");
     I(A_RSB_IMM(3, 2, 0x2000000));              /* where it is for programs */
     I(A_LDR(2, 10, B_SCREEN));
     I(A_SUB_IMM(2, 2, 0x2000000));

@@ -41,7 +41,8 @@
 #define IQ_SPEAKER 0x200u   /* bit 5: the loudspeaker is off */
 #define IQ_FLAGS   0x204u   /* for the next call of iq_vector: C and V of the caller, as
                              * bit 31 = C, 30 = C EOR V */
-#define IQ_SIZE    0x208u
+#define IQ_DIRECT  0x208u   /* vector + 1: its SWI is to go to the ROM's own routine, once */
+#define IQ_SIZE    0x20Cu
 
 /* What the next reset is to know of this one: see reset.h. */
 #define RS_BASE    (RMA_BASE + 0x7F00u)
@@ -817,7 +818,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* Calls the claimants of vector r12, the latest first, with r0-r9 and
      * their own r12.  One returns to r14 to pass the call on, or to the
      * address on the stack to keep it.  Returns r12 = 1 if one kept it; r10
-     * is used, r0-r9 are what they left.  They also get the caller's r11. */
+     * is used, r0-r9 are what they left.  They also get the caller's r11.
+     * One may first call the rest, and the ROM's routine, with an address of its
+     * own on the stack: r10 tells who is next, so it is to be kept for that. */
     L("iq_vector");
     PUSH(0x4800u);
     IQ(10);                                     /* for once */
@@ -838,21 +841,33 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_IMM(12, 12, 1));
     I(A_CMP_R(11, 12));
     BNE("iq_vector_skip");
-    I(A_LDR(12, 10, 8));
-    I(A_LDR(10, 10, 4));
     I(A_LDR(11, 13, 8));
     CALL("iq_vector_call");
-    /* kept */
+    uint32_t kept = ra_label(ra, "iq_vector_kept", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     I(A_MOV_IMM(12, 1));
     I(A_ADD_IMM(13, 13, 12));
     POP(0x8000u);
     L("iq_vector_call");
     PUSH(0x4000u);
     I(A_LDR(14, 13, 8));
-    I(A_ADDS_REG(14, 14, 14));                  /* C and V */
+    I(A_AND_IMM(14, 14, 0xC0000000u));
+    I(A_ORR_REG(10, 10, 14));
+    I(A_MOV_REG(12, 10));
+    L("iq_vector_enter");
+    I(A_BIC_IMM(12, 12, 0xC0000000u));
+    I(A_LDR(14, 12, 4));
+    PUSH(0x4000u);
+    I(A_LDR(12, 12, 8));
+    I(A_ADDS_REG(14, 10, 10));                  /* C and V */
     I(A_MOV_REG(14, 15));
-    I(A_MOV_REG(15, 10));
-    I(A_ADD_IMM(13, 13, 4));                    /* passed on */
+    POP(0x8000u);
+    /* passed on */
+    I(A_LDR(14, 13, 0));
+    I(A_BIC_IMM(14, 14, 0xFC000003u));
+    I(A_SUB_IMM(12, 15, ROM_BASE_ADDR + (uint32_t)(c - rom) * 4 + 8 - kept));
+    I(A_CMP_R(14, 12));
+    BNE("iq_vector_rest");
+    I(A_ADD_IMM(13, 13, 4));
     L("iq_vector_skip");
     POP(0x0800u);
     I(A_SUBS_IMM(11, 11, 12));
@@ -869,6 +884,38 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { OS_Word, 0x07 }, { OS_File, 0x08 }, { OS_Args, 0x09 }, { OS_BGet, 0x0A },
         { OS_BPut, 0x0B }, { OS_GBPB, 0x0C }, { OS_Find, 0x0D }, { OS_ReadLine, 0x0E },
         { 0x29, 0x0F }, { 0x1C, 0x1A }, { 0x33, 0x1D }, { 0x40, 0x1E }, { 0x2E, 0x1F } };
+    /* The claimants before the one whose entry is at r10; then its SWI. */
+    L("iq_vector_rest");
+    I(A_BIC_IMM(12, 10, 0xC0000000u));
+    IQ(14);
+    I(A_ADD_IMM(14, 14, IQ_VECTORS));
+    I(A_SUB_REG(14, 12, 14));
+    I(A_CMP_IMM(14, IQ_NVEC * 12));
+    I(COND_CS(A_LDR_POST(15, 13, 4)));          /* r10 is not one */
+    PUSH(0x0300u);
+    I(A_LDR(9, 12, 0));
+    L("iq_rest_next");
+    I(A_SUBS_IMM(14, 14, 12));
+    BMI("iq_rest_none");
+    I(A_SUB_IMM(12, 12, 12));
+    I(A_LDR(8, 12, 0));
+    I(A_CMP_R(8, 9));
+    BNE("iq_rest_next");
+    POP(0x0300u);
+    I(A_AND_IMM(10, 10, 0xC0000000u));
+    I(A_ORR_REG(10, 10, 12));
+    B("iq_vector_enter");
+    L("iq_rest_none");
+    I(A_MOV_REG(12, 9));
+    POP(0x0300u);
+    IQ(14);
+    I(A_STR(12, 14, IQ_DIRECT));
+    for (unsigned i = 0; i < sizeof vectors / 2; i++) {
+        I(A_CMP_IMM(12, vectors[i][1] + 1u));
+        I(COND_EQ(A_SWI(vectors[i][0] | OS_X)));
+        if (i % 6 == 5) I(COND_EQ(A_LDR_POST(15, 13, 4)));
+    }
+    POP(0x8000u);
     L("iq_swi");
     IQ(4);
     I(A_LDR(5, 4, IQ_CLAIMED));
@@ -879,6 +926,12 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         I(A_CMP_IMM(12, vectors[i][0]));
         I(COND_EQ(A_MOV_IMM(5, vectors[i][1])));
     }
+    I(A_LDR(6, 4, IQ_DIRECT));
+    I(A_SUB_IMM(6, 6, 1));
+    I(A_CMP_R(5, 6));
+    I(COND_EQ(A_MOV_IMM(6, 0)));
+    I(COND_EQ(A_STR(6, 4, IQ_DIRECT)));
+    BEQ("iq_swi_default");
     I(A_CMP_IMM(5, 0));
     BNE("iq_swi_call");
     /* Text goes through WrchV one character at a time. */

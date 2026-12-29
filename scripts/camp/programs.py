@@ -45,9 +45,10 @@ ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20
 MODULE_NAMES = ('UtilityModule', 'FileSwitch', 'Desktop', 'BASIC', 'WindowManager', 'Filer', 'TaskManager',
                 'SoundDMA', 'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary',
                 'FontManager', 'ColourTrans', 'Draw', 'Hourglass', 'ADFS', 'International',
-                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS', 'FileCore', 'RamFS')
+                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS',
+                'WaveSynth', 'StringLib', 'Percussion', 'FileCore', 'RamFS')
 ROM_MODULES = ['No. Position Workspace Name'] + [
-    re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
+    re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} {"018[0-9A-F]{5}" if name == "SoundDMA" else "00000000"}  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -452,6 +453,7 @@ COMMAND_CHECKS = [
     # the system sprites
     ('snew', []),
     ('sload SpriteFile', ['Not a sprite file']),        # a program
+    ('iconsprites SpriteFile', ['Not a sprite file']),
     ('sload Pics', []),
     ('slist', ['one', 'two']),
     ('sinfo', ['Sprite status', '8 Kbytes sprite workspace', '7848 byte(s) free', '2 sprite(s) defined']),
@@ -608,7 +610,7 @@ BASIC_CHECKS = [
      'show BFont$Result'),
     (['BASIC -quit BRam', 'show BRam$Result'], ['BRam$Result : RAM disc passed 36'],
      'show BRam$Result'),
-    (['BASIC -quit BReal', 'show BReal$Result'], ['BReal$Result : Real programs passed 49'],
+    (['BASIC -quit BReal', 'show BReal$Result'], ['BReal$Result : Real programs passed 70'],
      'show BReal$Result'),
     (['BASIC -quit BColour', 'show BColour$Result'], ['BColour$Result : Colours passed 52'],
      'show BColour$Result'),
@@ -930,7 +932,7 @@ NO_SERIAL_CHECKS = [
 
 # OsTest clears the screen, says which of its lines were wrong, and how many.
 SYSTEM_CHECKS = [
-    ('OsTest', ['System: 559 right, 0 wrong'], None),
+    ('OsTest', ['System: 562 right, 0 wrong'], None),
     # a key, and Escape, while it watches the events
     ('OsTest keys<Enter><Wait>a<Wait><Escape><Stop>', ['System: 16 right, 0 wrong'], None),
 ]
@@ -964,12 +966,12 @@ CARD_CHECKS = AFTER_RESET + [
     ('podulesave 4 Copy 10', ['Bad podule number']),
     ('podulesave 0 Copy', ['Syntax: *PoduleSave <expansion card number> <filename> <size> [<offset>]']),
     ('poduleload 0', ['Syntax: *PoduleLoad <expansion card number> <filename> [<offset>]']),
-    ('rommodules', rom_list(*(m + 'Active' for m in CARD_MODULES))),
+    ('rommodules', rom_list(*(m + 'Active' for m in CARD_MODULES)), None),   # it fills the screen
     ('unplug CardMod', []),
     ('unplug', ['CardMod']),
     ('CardMod', ['Unknown command']),
     ('rmkill CardTwo', []),
-    ('rommodules', rom_list(CARD_MODULES[0] + 'Unplugged', CARD_MODULES[1] + 'Dormant')),
+    ('rommodules', rom_list(CARD_MODULES[0] + 'Unplugged', CARD_MODULES[1] + 'Dormant'), None),
     ('rmreinit CardMod', []),
     ('rmreinit CardTwo', []),
     ('unplug', ['No modules are unplugged']),
