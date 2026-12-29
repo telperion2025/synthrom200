@@ -333,7 +333,7 @@ static int line_number(void)            /* at pc: written or worked out */
     return expr_int();
 }
 
-static HOT void skip_line(void)
+static void skip_line(void)
 {
     while (*pc != 13) pc += skip_token(pc);
 }
@@ -356,7 +356,7 @@ static int last_token(const u8 *p)      /* of the line */
 }
 
 /* To after the ELSE or ENDIF of the block that has just started. */
-static HOT void skip_if(int stop_at_else)
+static void skip_if(int stop_at_else)
 {
     int depth = 0;
     for (;;) {
@@ -441,7 +441,7 @@ static void do_case(void)
     }
 }
 
-static HOT void do_while(void)
+static void do_while(void)
 {
     const u8 *start = pc;
     if (expr_int()) {
@@ -463,7 +463,7 @@ static HOT void do_while(void)
 
 /* ---- procedures and functions ---- */
 
-static HOT proc *search(const u8 *l, const u8 *name, int len, int kind)
+static proc *search(const u8 *l, const u8 *name, int len, int kind)
 {
     for (; l[1] != 0xFF; l += l[3]) {
         const u8 *p = l + 4;
@@ -1089,7 +1089,7 @@ static void assign_array(const lval *l, int op)
 
 /* ---- assignment ---- */
 
-static HOT void assign(void)
+static void assign(void)
 {
     lval l;
     val v, w;
@@ -1132,7 +1132,7 @@ static HOT void assign(void)
 
 /* ---- FOR ---- */
 
-static HOT void do_for(void)
+static void do_for(void)
 {
     lval l;
     val v;
@@ -1168,7 +1168,7 @@ static HOT void do_for(void)
     *f = keep;
 }
 
-static HOT void do_next(void)
+static void do_next(void)
 {
     do {
         fr_for *f = (fr_for *)back_to(FR_FOR);
@@ -1918,7 +1918,7 @@ static void leave(int code)
     leave_basic();
 }
 
-HOT void end_of_statement(void)
+void end_of_statement(void)
 {
     ttop = ctop;
     here = pc;
@@ -1968,7 +1968,7 @@ static void do_local(void)
     } while (comma());
 }
 
-static HOT void do_if(void)
+static void do_if(void)
 {
     int yes = expr_int();
     if (spaces() == T_THEN) {

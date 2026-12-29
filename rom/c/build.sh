@@ -53,7 +53,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config area
         } &
         jobs="$jobs $!"
     else
-        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 -Os" ;; basic|expr) more="-Os -fno-inline-functions-called-once" ;; *) more=-Os ;; esac
+        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 -Os" ;; basic|expr) more="-fno-inline-functions-called-once" ;; *) more=-Os ;; esac
         # shellcheck disable=SC2086
         $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"

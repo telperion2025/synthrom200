@@ -9,7 +9,6 @@
  * r9 is the place in the program that is being executed, everywhere.
  */
 #ifndef BASIC_H
-#define HOT __attribute__((optimize("O2")))          /* build.sh makes the rest small */
 #define BASIC_H
 #include "sys.h"
 #include "fp.h"

@@ -230,7 +230,7 @@ void number_of(const char *p, int len, val *v)
 /* ---- variables ---- */
 
 /* The rest of a name at pc is k letters long.  kind = L_* */
-static HOT var *find(const char *name, int len, int kind, int make)
+static var *find(const char *name, int len, int kind, int make)
 {
     var **list = &names[(name[0] * 5 + name[len - 1] + len) & (NHASH - 1)], *v;
     static const u8 room[] = { 0, 4, 8, 8, 0, 0, 0, 4, 4, 4 };
@@ -274,7 +274,7 @@ static int element(array *a, int kind, lval *l)
 
 /* A variable, element or whole array at pc.  make 1: made if it is not there;
  * 2: for DIM, where an array has its bracket next. */
-static HOT int variable(lval *l, int make)
+static int variable(lval *l, int make)
 {
     const u8 *s = pc;
     int len, kind, c = *s;
@@ -311,7 +311,7 @@ static HOT int variable(lval *l, int make)
 
 static int operand(void);               /* an address or offset, integer */
 
-HOT int lvalue(lval *l, int make)
+int lvalue(lval *l, int make)
 {
     int c = spaces(), k = L_NONE;
     if (c == '!') k = L_INT;
@@ -364,7 +364,7 @@ static int peek4(const u8 *a)
     return a[0] | a[1] << 8 | a[2] << 16 | a[3] << 24;
 }
 
-HOT void load(const lval *l, val *v)
+void load(const lval *l, val *v)
 {
     switch (l->k) {
     case L_INT:  set_int(v, peek4(l->a)); break;
@@ -408,7 +408,7 @@ void free_text(strvar *s)
     s->room = 0; s->len = 0;
 }
 
-static HOT void store_text(strvar *s, const char *p, int len)
+static void store_text(strvar *s, const char *p, int len)
 {
     int room = (len + 3) >> 2, i;
     if (room > s->room) {
@@ -425,7 +425,7 @@ static HOT void store_text(strvar *s, const char *p, int len)
     s->len = (u8)len;
 }
 
-HOT void store(const lval *l, const val *v)
+void store(const lval *l, const val *v)
 {
     switch (l->k) {
     case L_INT: {
@@ -478,7 +478,7 @@ int at_end(void)
 
 static void factor(val *v);
 
-static HOT int operand(void)
+static int operand(void)
 {
     val v;
     factor(&v);
@@ -662,7 +662,7 @@ static void function(val *v, int c);
 
 /* Functions of a program can be deep inside each other, so this and what
  * leads to it should not need much of the stack. */
-static HOT void factor(val *v)
+static void factor(val *v)
 {
     int c = spaces(), i;
     lval l;
@@ -978,7 +978,7 @@ static void join(val *a, const val *b)
 }
 
 /* a = a op b for two single values */
-HOT void operate(val *a, int op, const val *b)
+void operate(val *a, int op, const val *b)
 {
     int x, y, r;
     switch (op) {
@@ -1045,7 +1045,7 @@ static inline int binds(int c)
 static void binary(val *v, int least);
 
 /* v op what follows, for = < > and the shifts; after the first character */
-static HOT void compare(val *v, int c)
+static void compare(val *v, int c)
 {
     val w;
     int d = *pc, r;
@@ -1081,7 +1081,7 @@ static HOT void compare(val *v, int c)
 }
 
 /* An expression of operators that bind at least so tightly. */
-static HOT void binary(val *v, int least)
+static void binary(val *v, int least)
 {
     val w;
     int c, b;

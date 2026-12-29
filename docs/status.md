@@ -514,7 +514,7 @@ The code of these three is in the space before the older code of the ROM, at
 &3800100, because the other C code did not leave room for them. More of the C
 code is at the end of the ROM, from &387BE00 on, and in three gaps between older
 tables (`rom/c/link.ld`). It is compiled to be small (`rom/c/build.sh`), but not
-floating point and those functions of BASIC that a loop needs most (`HOT`).
+floating point and BASIC, which have to be fast.
 
 ## Fixed in the Arculator bring-up (December 2026)
 

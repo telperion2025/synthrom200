@@ -164,18 +164,40 @@ void wimp_reset(void)
 {
     W = 0;
 }
+/* The sprites in the ROM, as pack() of art.py left them */
+extern const u32 art_size;
+extern const u8 packed_art[];
+static void unpack(u8 *to)
+{
+    const u8 *p = packed_art, *end = to + art_size;
+    while (to < end) {
+        u32 n = *p++;
+        const u8 *from = p;
+        if (n < 128) p += ++n;
+        else {
+            n -= 125;
+            from = to - (p[0] | p[1] << 8);
+            p += 2;
+        }
+        while (n--) *to++ = *from++;            /* they can overlap */
+    }
+}
 static void start_wimp(void)
 {
     u32 r[11], a;
     task *t;
+    u32 *art = get_room(art_size);
+    if (!art) return;
     W = get_room(sizeof *W);
-    if (!W) return;
+    if (!W) { give_back(art); return; }
+    unpack((u8 *)art);
     mem_set(W, 0, sizeof *W);
+    W->art = art;
     swi(0x51, r);
     W->page_size = r[0];
     W->next_slot = 640 * 1024;
     t = new_task();
-    if (!t) { give_back(W); W = 0; return; }
+    if (!t) { give_back(art); give_back(W); W = 0; return; }
     for (a = 0x8000; a < APP_END; a += W->page_size) t->page[t->pages++] = k_page_at(a);
     W->now = W->mapped = t;
 }
@@ -206,6 +228,7 @@ static void stop_wimp(void)
     command_window(~0u);
     if (W->width) desktop_keys(0);
     give_back(W->sprites);
+    give_back(W->art);
     give_back((void *)W->template);
     give_back(t->stack);
     give_back(t);
