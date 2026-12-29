@@ -1409,8 +1409,9 @@ def spritefile():
            (730, 804, 6), (732, 804, 0), (730, 808, 0), (600, 600, -1))
     a.mov(0, 3); a.mov(1, 16); a.swi(X | ReadPalette); a.check('E', VS)
     a.w(0xE1A02422); a.eq('E', 2, 0xF000F0)       # &BBGGRR
-    vdu(22, 0); a.op('F', 3, None, b'Screen', bad=VC); a.error('F', 0x19)
-    a.op('F', 3, None, b'Pics2', bad=VC); a.op('F', 3, None, b'ReadMe', bad=VC)
+    vdu(22, 0); a.op('F', 3, None, b'Screen')     # back to mode 12
+    points('F', (0, 0, 6), (6, 4, 6), (8, 4, 3))
+    a.op('F', 3, None, b'ReadMe', bad=VC)
     # the type of a file, set again with the time kept
     a.op('G', 2, None, b'Screen', 0); a.mov(0, 17); a.lea(1, a.name_at(b'Screen'))
     a.swi(X | File); a.eq('G', 0, 1); a.movr(6, 2); a.movr(7, 3)
