@@ -718,7 +718,7 @@ void k_name(const char *s, char *to)
         ram = on_ram(s);
         if (colon == s || colon[-1] == ':') {
             for (s = p; (u8)*p > ' ' && *p != '.'; p++) ;
-            if (p - s == 1 && (u32)(*s - '<') < 3) {        /* it is one of these */
+            if (p - s == 1 && (u32)(*s - '<') < 4) {        /* one of these, or ":?" */
                 *to++ = ':';
                 while ((u8)*s > ' ' && to < end) *to++ = *s++;
                 *to = 0;
@@ -735,7 +735,7 @@ void k_name(const char *s, char *to)
         } else if (ram != fs_group(CSD)) {
             /* A file of a filing system that is not there does not exist: programs
              * ask for some, to see if there are any. */
-            missing = ram == NO_SYSTEM && (u8)*p > ' ' ? 0 : NO_DISC;
+            missing = ram == NO_SYSTEM ? 0 : NO_DISC;
             mem_copy(to, ":?.", 4);
             if (!ram || (ram != NO_SYSTEM && hard_ready(8 - ram))) to[1] = '<' + ram;
             to += 2;

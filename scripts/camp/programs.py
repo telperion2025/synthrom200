@@ -1222,7 +1222,7 @@ def size_of(mode):
 def modes():
     """The modes 16 to 28, with the three kinds of monitor that have some of them."""
     def run(cfg, tag, kind, numbers, *more, screen=327680):
-        disc = f'{camp.OUT}/{tag}.adf'
+        disc = f'{camp.OUT}/{tag}.adl'
         mkadfs.build(disc, {**{f'Mode{m}': progs.modetest(m, screen) for m in numbers},
                             'Screens': progs.screens(progs.NEW_SCREENS)})
         return session(cfg, disc, tag, [(f'Mode{m}', [f'Mode {m} passed']) for m in numbers] + list(more),
@@ -1232,7 +1232,7 @@ def modes():
               (['configure monitortype', 'status monitortype'],
                ['This option needs a number', '* status monitortype', 'MonitorType 1'],
                'configure monitortype'))
-    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adf', progs.NEW_SCREENS, monitor(1, 10), size_of)
+    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adl', progs.NEW_SCREENS, monitor(1, 10), size_of)
     res += run('a440_4m_mono', 'mono', 2, [23], ('status monitortype', ['MonitorType 2']))
     res += run('a3000_1m_vga', 'vga', 3, [25, 26, 27], ('status monitortype', ['MonitorType 3']), screen=163840)
     return res
@@ -1335,7 +1335,7 @@ CORE_CHECKS = [
     ('cat Core::Nope', ['Disc not known']),
     ('rmload CoreFS', []),
     ('rmkill CoreFS', []),
-    ('cat core:', ['Disc not found']),
+    ('cat core:', ['File not found']),
     ('rmload CoreFS', []),
     ('core', []),
     ('cat', CORE),
