@@ -98,7 +98,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `Shell_Destroy` are named in the index of the manuals, but have no public
   description. `Font_MakeBitmap` gives an error. `Sound_QRemove`,
   `Sound_QSDispatch` and `Sound_QInterface` are for the scheduler itself and
-  do nothing. `OS_Module` 17 is for expansion cards.
+  do nothing.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. Files are looked for along
   `File$Path`, a path or a variable given to `OS_File` 12 to 15 or
@@ -179,8 +179,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   all handlers of `OS_ChangeEnvironment` work. Memory areas cannot change their size.
 - **Service calls:** the ROM issues those of RISC OS 2 for errors, unknown
   `OS_Byte`, `OS_Word`, `*Help`, `*Configure` and `*Status`, changes of mode, resets, FIQs,
-  filing systems, the desktop and the filer. It does not issue the ones for Econet
-  and expansion cards, `Service_Sound`, `Service_FSRedeclare`, `Service_Print` or
+  filing systems, the desktop and the filer. It does not issue the ones for Econet,
+  `Service_Sound`, `Service_FSRedeclare`, `Service_Print` or
   `Service_ClaimFIQinBackground`.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
@@ -387,11 +387,38 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Debugger** (`rom/c/debug.c`, `disasm.c`): `*Memory`, `*MemoryA`, `*MemoryI`,
   `*BreakSet`, `*BreakClr`, `*BreakList`, `*Continue`, `*ShowRegs`, `*InitStore`,
   `*Debug`, and the SWI `Debugger_Disassemble`.
+- **Expansion cards** (`rom/c/podule.c`): `*Podules`, `*PoduleLoad`,
+  `*PoduleSave`; see below.
 - **DeskFS** (`rom/c/deskfs.c`): `*DeskFS` and the files
   `DeskFS:Templates.Filer`, `Palette`, `Switcher` and `Wimp`, to be copied and
   changed. `Wimp$Path` is `DeskFS:` after a reset. Their windows are those of this
   ROM, not Acorn's. The desktop itself does not read them, so a changed copy
   in `Wimp$Path` does not change its own windows.
+
+## Expansion cards
+
+The module `Podule` (`rom/c/podule.c`, SWIs &40280 to &40289) knows the cards in
+the four slots:
+
+- **What is there:** simple and extended identities, the list of chunks in the
+  card and, once its loader has been read, the one in its code space. All chunks are
+  looked at after each reset, which reads the loaders.
+- **Modules on cards** start after a hard reset, after those of the ROM, and get the
+  address of the card in r11, also from `*RMReInit` and `*RMTidy`. `*ROMModules`
+  lists them, `*Unplug` keeps the first 8 of a card from starting, and `OS_Module` 17,
+  19 and 20 know them.
+- **Interrupts:** `OS_ClaimDeviceVector` 8 and 13 take up to 12 routines, each with the
+  place and the bits that show its interrupt, and the latest one that fits is called.
+  If none fits and nobody has IrqV, the interrupt is masked.
+- **Before a reset without the switch** the loaders are told to reset, because the
+  cards do not hear of it and their identities have to be readable.
+
+A guess, or not done: the offset of `Podule_RawRead` and `RawWrite` counts the bytes
+of the card, one in each word, up to &FFF, as the manual of RISC OS 3 has it; that of
+RISC OS 2 says &3FFF, and larger ones give an error here. Only the 8 bit wide mode is
+there, as in RISC OS 2. What `*Podules` prints for a card with an extended identity
+and no description is this project's own. No real card, and no ROM of one, has been
+tried: the tests use the cards of `scripts/testcard.c` and `scripts/camp/cards.py`.
 
 ## Real software tried
 
@@ -623,7 +650,7 @@ behaviour no real Archimedes has:
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
 - There is only one layout of the keyboard.
-- The podule commands and the commands of the network are missing.
+- The commands of the network are missing.
 - 512 KB machines are not supported.
 - The floppy driver now moves the heads as a real WD1772 needs it (it once
   relied on emulators), but discs have not been tried on a real Archimedes.

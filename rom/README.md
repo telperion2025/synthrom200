@@ -11,7 +11,7 @@ the top-level [NOTICE](../NOTICE)).
 - `latin1.h` draws characters 128 to 255 and says which of them Alt types.
 - `c/` holds the parts written in C: BBC BASIC, the mouse, pointer, memory
   map and patterns of the kernel (`kernel.c`), the printer and serial ports
-  (`printer.c`, `serial.c`), handlers and the smaller calls (`more.c`), vectors,
+  (`printer.c`, `serial.c`), expansion cards (`podule.c`), handlers and the smaller calls (`more.c`), vectors,
   events and service calls (`hooks.c`), some sprite calls (`sprops.c`), `*Configure` and what is
   started after a reset (`config.c`), paths (`path.c`), `OS_FSControl` (`fscontrol.c`),
   the filing systems of modules (`fsmodule.c`), discs and

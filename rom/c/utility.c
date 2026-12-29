@@ -9,6 +9,7 @@
 #include "kernel.h"
 #include "command.h"
 #include "more.h"
+#include "podule.h"
 
 extern u32 *IN_ROM[];                           /* all in the ROM, 0 at the end */
 #define ROM     0x03800000u
@@ -99,14 +100,19 @@ void unplug_all(void)
     for (i = 0; IN_ROM[i]; i++)
         if (unplugged(i) && loaded(IN_ROM[i])) kill(AT(IN_ROM[i], TITLE));
 }
-/* *RMReInit: a module of the ROM that is called s but is not there may come
- * back -> its address, or 0 */
+/* *RMReInit: a module of the ROM or of a card that is called s but is not
+ * there may come back -> its address, or 0 */
 u32 k_plug_in(const char *s)
 {
     u32 i = rom_module(s);
     module *m;
-    if (i == ~0u) return 0;
+    u32 slot = 0, n = 0;
+    if (i == ~0u && !card_module_called(s, &slot, &n)) return 0;
     for (m = LOADED; m; m = m->next) if (is_word(s, AT(m->base, TITLE))) return 0;
+    if (i == ~0u) {
+        card_module_plug(slot, n, 0);
+        return card_module_load(slot, n);
+    }
     if (unplugged(i)) plug(i, 0);
     return (u32)IN_ROM[i];
 }
@@ -127,41 +133,62 @@ err k_modules(void)
     }
     return 0;
 }
+static const char *state(u32 v) { return v == ~0u ? "Unplugged" : v ? "Active" : "Dormant"; }
 err rommodules_command(void)
 {
-    u32 i;
+    u32 i, slot, at, v;
     say_line("No. Position      Module Name      Status");
     for (i = 0; IN_ROM[i]; i++) {
         say_number(i + 1, 3);
         say(" System ROM    ");
         say_name(AT(IN_ROM[i], TITLE), 17);
-        say_line(unplugged(i) ? "Unplugged" : loaded(IN_ROM[i]) ? "Active" : "Dormant");
+        say_line(state(unplugged(i) ? ~0u : (u32)loaded(IN_ROM[i])));
     }
+    for (slot = 0; slot < 4; slot++)
+        for (i = 0; (v = card_module(slot, i, &at)) != NO_MODULE; i++) {
+            say_number(i + 1, 3);
+            say(" Podule ");
+            say_number(slot, 0);
+            say("      ");
+            say_name(card_module_name(), 17);
+            say_line(state(v));
+        }
     return 0;
 }
-/* OS_Module 19 and 20: r1 = number in section r2, -1: the ROM.  There are no
- * other ones. */
+/* OS_Module 19 and 20: r1 = number in section r2, -1: the ROM, or a card */
 err module_in_rom(swi_frame *f)
 {
     u32 i = f->r1, v = 0;
     const char *s;
-    for (v = 0; IN_ROM[v]; v++) ;
-    if (f->r2 != ~0u || i >= v) return problem(0x107, "No more modules");
+    if (f->r2 != ~0u) {
+        u32 at, is = card_module(f->r2, i, &at);
+        if (is == NO_MODULE) goto none;
+        f->r4 = is;
+        f->r5 = at;
+        f->r3 = (u32)card_module_name();
+        s = f->r0 == 19 ? "" : card_module_help(f->r2, at);
+    } else {
+        for (v = 0; IN_ROM[v]; v++) ;
+        if (i >= v) goto none;
+        f->r3 = (u32)AT(IN_ROM[i], TITLE);
+        f->r4 = unplugged(i) ? ~0u : loaded(IN_ROM[i]) ? 1 : 0;
+        if (f->r0 == 20) f->r5 = 0;
+        s = AT(IN_ROM[i], HELP);
+    }
     f->r1++;
-    f->r3 = (u32)AT(IN_ROM[i], TITLE);
-    module *m = loaded(IN_ROM[i]);
-    f->r4 = unplugged(i) ? ~0u : m ? 1 : 0;
     if (f->r0 == 19) return 0;
-    f->r5 = 0;
-    for (s = AT(IN_ROM[i], HELP); *s && *s != '\t'; s++) ;
+    for (; *s && *s != '\t'; s++) ;
     for (v = 0; *s && *s != '('; s++)
         if ((u8)(*s - '0') < 10) v = v << 4 | (*s - '0');
     f->r6 = v << 8;
+    if (f->r2 != ~0u) card_module(f->r2, i, &v);        /* its name again */
     return 0;
+none:
+    return problem(0x107, "No more modules");
 }
 err unplug_command(const char *s)
 {
-    u32 i, any = 0;
+    u32 i, slot, n, any = 0, any_at;
     if (!length_of(s)) {
         for (i = 0; IN_ROM[i]; i++) {
             if (!unplugged(i)) continue;
@@ -169,10 +196,18 @@ err unplug_command(const char *s)
             new_line();
             any = 1;
         }
+        for (slot = 0; slot < 4; slot++)
+            for (i = 0; (n = card_module(slot, i, &any_at)) != NO_MODULE; i++)
+                if (n == ~0u) { say_line(card_module_name()); any = 1; }
         if (!any) say_line("No modules are unplugged");
         return 0;
     }
-    if ((i = rom_module(s)) == ~0u) return no_module();
+    if ((i = rom_module(s)) == ~0u) {
+        if (!card_module_called(s, &slot, &n)) return no_module();
+        any = card_module(slot, n, &any_at) == 1;
+        card_module_plug(slot, n, 1);
+        return any ? kill(card_module_name()) : 0;
+    }
     plug(i, 1);
     return loaded(IN_ROM[i]) ? kill(AT(IN_ROM[i], TITLE)) : 0;
 }
@@ -197,7 +232,7 @@ static err begin(module *m)
     module *n;
     u32 r[3] = { (u32)"", 0, 0 }, number = 0;
     for (n = LOADED; n != m; n = n->next) number += n->base == m->base;
-    return m->base[INIT] ? module_enter((u32)m->base + m->base[INIT], &m->private, r, r[0], number)
+    return m->base[INIT] ? module_enter((u32)m->base + m->base[INIT], &m->private, r, r[0], m->card ? m->card : number)
                          : 0;
 }
 static void moved(module *m, u32 by)            /* its code is that much lower */

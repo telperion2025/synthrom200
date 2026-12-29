@@ -33,6 +33,7 @@
         .word   k_flash_colour, k_paged, k_claim_screen, k_more_byte, k_more_word
         .word   k_sprite_op, k_changed, k_dictionary, k_cursor, k_draw_graphic, k_teletext, k_teletext_blank
         .word   k_font_plot, k_font_text
+        .word   k_card_module, k_card_of, k_card_claim, k_card_irq, k_card_drop, k_card_settle
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
 @ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags

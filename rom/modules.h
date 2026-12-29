@@ -23,7 +23,8 @@
 #define MN_CHUNK   20u          /* number of its first SWI */
 #define MN_SWI     24u          /* its SWI handler, or 0 */
 #define MN_NAME    28u          /* name of the instance, up to 15 letters */
-#define MN_SIZE    44u
+#define MN_CARD    44u          /* the expansion card it is from, or 0: c/podule.c */
+#define MN_SIZE    48u
 
 #define MH_START   0x00u        /* the module header: offsets from it */
 #define MH_INIT    0x04u
@@ -393,7 +394,9 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_ADD_REG(3, 3, 1));
     I(A_MOV_REG(10, 11));
     I(A_MOV_REG(0, 11));
-    I(A_MOV_REG(11, 2));
+    I(A_LDR(11, 7, MN_CARD));                   /* or its number */
+    I(A_CMP_IMM(11, 0));
+    I(COND_EQ(A_MOV_REG(11, 2)));
     I(A_ADD_IMM(12, 7, MN_PRIVATE));
     CALL("md_enter");
     BEQ("md_init_end");
@@ -504,6 +507,9 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     for (uint32_t i = 0; i < MN_SIZE; i += 4)
         I(A_STR(0, 7, i));
     I(A_STR(5, 7, MN_BASE));
+    I(A_MOV_REG(0, 5));
+    CALL("kc_card_of");
+    I(A_STR(0, 7, MN_CARD));
     static const uint8_t to[2][2] = {
         { MH_SERVICE, MN_SERVICE }, { MH_COMMANDS, MN_COMMANDS } };
     for (unsigned i = 0; i < 2; i++) {
@@ -572,12 +578,23 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
         "md_run", "md_load", "md_start_named", "md_reinit", "md_delete",
         "md_describe", "md_claim_block_for", "md_free_block", "md_tidy",
         "md_clear", "md_add", "md_add_copy", "md_list", "md_extend",
-        "md_instance", "md_rename", "md_prefer", "md_no_reason", "md_lookup",
+        "md_instance", "md_rename", "md_prefer", "md_card", "md_lookup",
         "ks_more", "ks_more" };
     for (unsigned i = 0; i < 21; i++)
         B(reason[i]);
-    L("md_no_reason");
-    FAIL(E_REASON);
+
+    /* r1 = parameters, r2 = chunk, r3 = expansion card: its module */
+    L("md_card");
+    I(A_MOV_REG(0, 13));
+    CALL("kc_card_module");
+    I(A_CMP_IMM(0, 0));
+    BNE("ks_end");
+    I(A_MOV_REG(5, 1));
+    I(A_LDR(11, 13, F_R1));
+    I(A_MOV_IMM(8, 0x1000000));
+    I(A_MOV_IMM(9, 1));
+    CALL("md_insert");
+    B("oc_ret");
 
     L("md_claim_block_for");
     CALL("md_claim");
@@ -771,6 +788,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_MOV_REG(5, 0));
     I(A_MOV_IMM(8, 0x1000000));
     I(A_MOV_IMM(9, 0));
+    I(A_CMP_IMM(5, ROM_BASE_ADDR));             /* or a copy, from a card */
+    I(COND_LO(A_MOV_IMM(9, 1)));
     CALL("md_insert");
     B("oc_ret");
     L("md_reinit");
@@ -989,6 +1008,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
         I(i == MN_PRIVATE ? A_MOV_IMM(0, 0) : A_LDR(0, 7, i));
         I(A_STR(0, 2, i));
     }
+    I(A_MOV_IMM(0, 0));
+    I(A_STR(0, 2, MN_CARD));
     I(A_LDR(1, 7, MN_BASE));
     L("md_instance_last");
     I(A_MOV_REG(6, 7));

@@ -145,6 +145,9 @@ jobs:
       - name: Make system calls and watch vectors, events and service calls
         if: success() || failure()
         run: python3 scripts/camp/programs.py system
+      - name: Use expansion cards
+        if: success() || failure()
+        run: python3 scripts/camp/programs.py cards
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

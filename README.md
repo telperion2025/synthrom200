@@ -45,6 +45,7 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
 - has the debugger, sprite, country and module commands of RISC OS 2
   (`*Memory`, `*SLoad`, `*Country`, `*Unplug`, ...) and nearly all options of
   `*Configure`;
+- finds expansion cards, starts the modules they carry and passes on their interrupts;
 - plays sounds: the bell, `*Sound`, BASIC's `SOUND`, voices and the queue;
 - reports faults ("Abort on data transfer at &xxxxxxxx", ...) and returns to
   the prompt.
