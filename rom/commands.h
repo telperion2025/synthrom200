@@ -1006,19 +1006,19 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
         if (i == 3) PRINT(" (Exec)");
         L(opt[i]);
     }
+    static const char *const unset[] = { "cm_cat_csd", "cm_cat_lib", "cm_cat_urd" };
     for (unsigned i = 0; i < 3; i++) {
         SWI_(OS_NewLine);
         if (i == 0) PRINT("CSD  ");
         if (i == 1) PRINT("Lib. ");
         if (i == 2) PRINT("URD  ");
-        I(A_MOV_IMM(5, 0x1F00));
-        if (i < 2) I(A_LDR(5, 5, i ? 0xB0 : 0x90));
-        else {                                  /* $ of the same disc */
-            I(A_LDR(5, 5, 0x90));
-            I(A_LSR_IMM(5, 5, 29));
-            I(A_MOV_LSL(5, 5, 29));
-        }
+        I(A_MOV_IMM(0, i));
+        CALL("kc_shown");
+        I(A_CMP_IMM(0, 0));
+        I(COND_NE(A_MOV_REG(5, 0)));
+        BEQ(unset[i]);
         CALL("cm_dirpath");
+        L(unset[i]);
     }
     SWI_(OS_NewLine);
     POP(0x0100u);
@@ -1083,10 +1083,10 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* ---- *Dir, *Lib, *Up, *CDir ---- */
     L("cm_dir");
-    I(A_MOV_IMM(6, 0x90));
+    I(A_MOV_IMM(6, 0));
     B("cm_dir_set");
     L("cm_lib");
-    I(A_MOV_IMM(6, 0xB0));
+    I(A_MOV_IMM(6, 1));
     L("cm_dir_set");
     PUSH(0x0040u);
     WORK(1, W_A);
@@ -1096,14 +1096,19 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("cm_last");
     CALL("cm_sector");
     POP(0x0040u);
-    I(A_ADD_IMM(6, 6, 0x1F00));
-    I(A_STR(5, 6, 0));
+    I(A_MOV_REG(0, 5));
+    I(A_MOV_REG(1, 6));
+    CALL("kc_set_dir");
     B("cm_exit");
     L("cm_up");
     CALL("cm_hex");
     I(A_MOV_REG(7, 0));
     I(COND_EQ(A_MOV_IMM(7, 1)));
     CALL("cm_last");
+    I(A_MOV_IMM(0, 0x1F00));
+    I(A_LDR(0, 0, 0x90));
+    I(A_MOV_IMM(1, 0));
+    CALL("kc_set_dir");                         /* for *Back */
     L("cm_up_next");
     I(A_CMP_IMM(7, 0));
     BEQ("cm_exit");
@@ -1375,19 +1380,10 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_REG(7, 5));
     CALL("cm_type_number");
     I(A_MOV_IMM(9, 0));
-    I(A_CMP_IMM(5, 0x80));
-    BLO("cm_type_low");
-    PRINT("|!");
-    I(A_SUB_IMM(5, 5, 0x80));
-    L("cm_type_low");
-    I(A_CMP_IMM(5, 0x20));
-    I(COND_LO(A_SWI(OS_X | (OS_WriteI + '|'))));
-    I(A_CMP_IMM(5, 0x20));
-    I(COND_LO(A_ADD_IMM(5, 5, 0x40)));
-    I(A_CMP_IMM(5, 127));
-    I(COND_EQ(A_SWI(OS_X | (OS_WriteI + '|'))));
-    I(A_CMP_IMM(5, 127));
-    I(COND_EQ(A_MOV_IMM(5, '?')));
+    I(A_MOV_REG(0, 5));
+    I(A_MOV_IMM(1, 0));
+    CALL("kc_show_char");
+    B("cm_type_byte");
     L("cm_type_raw");
     I(A_MOV_REG(0, 5));
     SWI_(OS_WriteC);
@@ -1469,11 +1465,8 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(8, 0));
     L("cm_dump_char");
     I(A_LDRB_REG(0, 7, 8));
-    I(A_CMP_IMM(0, 0x20));
-    I(COND_LO(A_MOV_IMM(0, '.')));
-    I(A_CMP_IMM(0, 127));
-    I(COND_CS(A_MOV_IMM(0, '.')));
-    SWI_(OS_WriteC);
+    I(A_MOV_IMM(1, 1));
+    CALL("kc_show_char");
     I(A_ADD_IMM(8, 8, 1));
     I(A_CMP_R(8, 5));
     BNE("cm_dump_char");
@@ -2125,10 +2118,12 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("cm_mount");
     CALL("cm_on_drive");
     I(A_MOV_REG(0, 5));
+    CALL("kc_mounted");
+    B("cm_exit");
     L("cm_mount_set");
     I(A_ADD_IMM(0, 0, 2));
-    I(A_MOV_IMM(1, 0x1F00));
-    I(A_STR(0, 1, 0x90));
+    I(A_MOV_IMM(1, 0));
+    CALL("kc_set_dir");
     B("cm_exit");
     /* *Dismount closes the files on a disc and leaves its directories. */
     L("cm_dismount");
@@ -2165,6 +2160,8 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
         I(COND_EQ(A_MOV_IMM(0, 0)));
         I(COND_EQ(A_STR(0, 1, i ? 0xB0 : 0x90)));
     }
+    I(A_MOV_REG(0, 5));
+    CALL("kc_dismounted");
     B("cm_exit");
     L("cm_free");
     CALL("cm_on_drive");

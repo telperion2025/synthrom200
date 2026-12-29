@@ -373,6 +373,96 @@ u32 new_option(u32 option)
     return write_back();
 }
 
+u32 new_name(const char *name)                  /* 10 characters */
+{
+    mem_copy(RECORD + 22, name, 10);
+    return write_back();
+}
+/* ---- *CheckMap and *Defect ---- */
+
+/* Which of the two maps on the disc are good: bits 0 and 1.  The first of
+ * those is in M then. */
+u32 new_copies(u32 d)
+{
+    u32 bits = 0;
+    if (!new_map(d)) return 0;
+    N.drive = 0;
+    if (k_floppy(0, d << 29 | 4, M, 4) && good()) bits = 2;
+    if (k_floppy(0, d << 29, M, 4) && good()) bits |= 1;
+    new_map(d);
+    return bits;
+}
+u32 new_repair(void) { return write_back(); }   /* both are as M is */
+
+/* The object that sector at of the disc belongs to -> its number, with that of
+ * the sector in it, or 0 if it is free, and *spare = the fragment there */
+u32 new_holder(u32 d, u32 at, u32 *spare)
+{
+    const u32 bit = START + (at << 8 >> N.shift);
+    u32 id = 0, off = 0, found = 0;
+    piece q;
+    for (q = first(); step(&q); )
+        if (bit >= q.at && bit < q.at + q.n) {
+            *spare = q.at;
+            if (q.free) return 0;
+            id = get(q.at);
+            found = q.at;
+        }
+    if (!found) return ~0u;                     /* not on the disc */
+    for (q = first(); step(&q) && q.at != found; )
+        if (!q.free && get(q.at) == id) off += sectors(q.n);
+    return d << 29 | 1u << 28 | id << 12 | (off + sectors(bit - found));
+}
+/* Sector at, in the free fragment at spare, will not be used: it and as much
+ * as a fragment needs belong to object 1. */
+u32 new_defect(u32 at, u32 spare)
+{
+    const u32 bit = START + (at << 8 >> N.shift), n = length(spare), end = spare + n;
+    u32 next = next_free(spare), before, from, to;
+    from = START + ((bit - START) & -N.unit);
+    if (from + N.least > end) from = end - N.least;
+    if (from - spare < N.least) from = spare;
+    to = from + N.least;
+    if (to <= bit) to = bit + 1;
+    if (end - to < N.least) to = end;
+    for (before = HEAD; next_free(before) != spare; before = next_free(before)) ;
+    if (to < end) {
+        fragment(to, end - to, 0);
+        link(to, next);
+        next = to;
+    }
+    fragment(from, to - from, 1);
+    if (from > spare) {
+        fragment(spare, from - spare, 0);
+        link(spare, next);
+        next = spare;
+    }
+    link(before, next);
+    return write_back();
+}
+/* Marks what an object uses, and the maps and bad places, in used[] -> 0 if
+ * there is less of it than n sectors */
+u32 new_mark(u32 s, u32 n, u32 *used)
+{
+    u32 has = 0;
+    piece q;
+    if (!new_map(s >> 29)) return 0;
+    for (q = first(); step(&q); )
+        if (!q.free && get(q.at) == ID(s)) has += sectors(q.n);
+    used[ID(s) >> 5] |= 1u << (ID(s) & 31);
+    return has >= OFF(s) + n;
+}
+/* Is there an object that is not in used[]? */
+u32 new_unknown(u32 d, const u32 *used)
+{
+    u32 id;
+    piece q;
+    if (!new_map(d)) return 1;
+    for (q = first(); step(&q); )
+        if (!q.free && (id = get(q.at)) > 2 && !(used[id >> 5] >> (id & 31) & 1)) return 1;
+    return 0;
+}
+
 /* The map of a new disc in drive d; the root directory is missing yet. */
 u32 new_map_create(u32 d, const char *name)
 {

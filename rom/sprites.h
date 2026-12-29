@@ -138,8 +138,13 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     SP_FAIL_ON(IF_EQ, E_REASON);
     I(A_TST_IMM(4, N_AREA));
     BEQ("sp_go");
-    I(A_CMP_IMM(5, 1));
-    SP_FAIL_ON(0x3A000000u, E_NOSPRITES);          /* LO */
+    I(A_CMP_IMM(5, 0));
+    BNE("sp_user");
+    V(9, VD_SYSTEM);                            /* names in the system area */
+    I(A_MOV_IMM(5, 1));
+    I(A_CMP_IMM(9, 0));
+    SP_FAIL_ON(IF_EQ, E_NOSPRITES);
+    L("sp_user");
     I(A_CMP_IMM(5, 2));
     SP_FAIL_ON(IF_HI, E_REASON);
     BEQ("sp_go");
@@ -405,7 +410,21 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     SSP(5, SP_R(4), 12);
     B("sp_end");
     L("sp_select");
+    SPV(0, SP_R(0));
+    I(A_CMP_IMM(0, 256));
+    BLO("sp_choose");
     SSP(8, SP_R(2), 12);
+    SV(9, VD_CHOSEN);
+    SV(8, VD_CHOSEN + 4);
+    B("sp_end");
+    L("sp_choose");
+    I(A_MOV_IMM(0, 0));
+    SV(0, VD_CHOSEN);
+    SP(12);
+    I(A_ADD_IMM(12, 12, SP_NAME));
+    I(A_LDM_NOWB(12, 0x0007u));
+    I(A_ADD_IMM(12, 11, VD_CHOSEN + 4));
+    I(A_STMIA(12, 0x0007u));
     B("sp_end");
     L("sp_delete");
     CALL("sp_remove");
@@ -1150,8 +1169,14 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     SPV(4, SP_R(2));
     I(A_CMP_IMM(4, 0));
     BEQ("sp_output_known");
+    I(A_CMP_IMM(5, 0));
+    BNE("sp_output_user");
+    V(9, VD_SYSTEM);
+    I(A_MOV_IMM(5, 1));
+    I(A_CMP_IMM(9, 0));
+    SP_FAIL_ON(IF_EQ, E_NOSPRITES);
+    L("sp_output_user");
     I(A_CMP_IMM(5, 1));
-    SP_FAIL_ON(0x3A000000u, E_NOSPRITES);
     TO(0x0B000000u, "sp_need");
     CALL("sp_look");
     SPV(0, SP_ROWLEN);

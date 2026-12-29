@@ -913,7 +913,7 @@ def testmodule():
     a.swi(X | NewLine); a.w(0xE8FD8001)     # LDMFD r13!,{r0,pc}^
     return a.done()
 
-ROMMODULES = 15            # as listed by *Modules
+ROMMODULES = 22            # as listed by *Modules
 
 def modtest():
     """The SWIs, service calls and workspace of the loaded TestMod."""
@@ -1287,7 +1287,7 @@ def spritetest():
         user(letter, 40, name)
         for r, v in zip((3, 4, 5, 6), want): a.eq(letter, r, v)
     a.area('A'); counts('A', 0, 16)
-    a.op('A', 24, 0, b'one', bad=VC); a.error('A', 0x82)
+    a.op('A', 24, 0, b'one', bad=VC); a.error('A', 0x86)      # in the system area
     user('A', 24, b'one', bad=VC); a.error('A', 0x86); user('A', 1, b'one', bad=VC)
     # 10 x 4 pixels of 4 bits: 2 words in a row
     vdu(22, 12); user('B', 15, b'One', 0, 10, 4, 12); counts('B', 1, 16 + 44 + 32)

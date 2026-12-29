@@ -34,7 +34,7 @@ void  fdc_poll(u32 which);
 #define ON(d, s)   ((u32)(d) << 29 | (s))
 #define NUMBER(s)  ((s) & 0x1FFFFFFFu)
 
-enum { RESTORE = 0x03, SEEK = 0x13, READ = 0x80, WRITE = 0xA0, FORMAT = 0xF4, STOP = 0xD0 };
+enum { RESTORE = 0x00, SEEK = 0x10, READ = 0x80, WRITE = 0xA0, FORMAT = 0xF4, STOP = 0xD0 };
 enum { BUSY = 1, LOST = 4, BAD_DATA = 8, NOT_FOUND = 0x10, PROTECTED = 0x40, NEVER = 0x100 };
 enum { SECOND = 100000 };                       /* turns of a waiting loop, about */
 enum { TRACKS = 80, BLOCK = 1024, UNKNOWN = 255, STARTED = 0x466C6F70 };
@@ -87,7 +87,7 @@ static int place(u32 d, u32 track, u32 side)
     idle(SECOND / 20);
     S.status = NEVER;
     if (S.head[d] >= TRACKS) {
-        COMMAND = RESTORE;
+        COMMAND = RESTORE | config_step(d);
         if (!idle(3 * SECOND)) return 0;
         S.head[d] = 0;
     }
@@ -95,7 +95,7 @@ static int place(u32 d, u32 track, u32 side)
     TRACK = S.head[d];
     DATA = track;
     S.head[d] = UNKNOWN;
-    COMMAND = SEEK;
+    COMMAND = SEEK | config_step(d);
     if (!idle(SECOND + far * (SECOND / 40))) return 0;
     S.head[d] = track;
     return 1;

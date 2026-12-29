@@ -103,7 +103,17 @@ commands:
         .word   0x00010000
         .word   pointer_syntax - wimp_module
         .word   pointer_help - wimp_module
+        .asciz  "WimpPalette"
+        .align  2
+        .word   palette_command - wimp_module
+        .word   0x00010001
+        .word   palette_syntax - wimp_module
+        .word   palette_help - wimp_module
         .word   0
+palette_help:
+        .ascii  "*WimpPalette gives the desktop the colours in a file of type Palette.\r"
+palette_syntax:
+        .asciz  "Syntax: *WimpPalette <file name>"
 slot_help:
         .ascii  "*WimpSlot sets how much memory the task, or the next one, gets.\r"
 slot_syntax:
@@ -136,6 +146,7 @@ pointer_syntax:
         command task_command, wimp_task_command
         command sprites_command, wimp_sprites_command
         command pointer_command, wimp_pointer_command
+        command palette_command, wimp_palette_command
 
 @ SWI &400C0 + r11: wimp_swi gets the registers and gives an error or 0.
 swi_entry:

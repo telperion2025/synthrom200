@@ -42,6 +42,9 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
   `*Copy`, `*Type`, `*Build`, `*Wipe`, ...), and reports errors such as
   `Unknown command`;
 - draws text with outline fonts from a disc, smoothed, also in the desktop;
+- has the debugger, sprite, country and module commands of RISC OS 2
+  (`*Memory`, `*SLoad`, `*Country`, `*Unplug`, ...) and nearly all options of
+  `*Configure`;
 - plays sounds: the bell, `*Sound`, BASIC's `SOUND`, voices and the queue;
 - reports faults ("Abort on data transfer at &xxxxxxxx", ...) and returns to
   the prompt.

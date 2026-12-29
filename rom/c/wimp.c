@@ -184,7 +184,10 @@ static void start_screen(void)
 {
     desktop_keys(1);
     os(OS_Byte, 229, 1, 0, 0);                  /* no Escape */
-    if (BLOCK(36) != 12) { os(0x100 + 22, 0, 0, 0, 0); os(0x100 + 12, 0, 0, 0, 0); }
+    if (BLOCK(36) != config_wimp_mode()) {
+        os(0x100 + 22, 0, 0, 0, 0);
+        os(OS_WriteC, config_wimp_mode(), 0, 0, 0);
+    }
     screen_changed();
     wimp_pointer(1);
 }
@@ -198,7 +201,7 @@ static void stop_wimp(void)
         os(OS_Byte, 229, 0, 0, 0);
         os(OS_Byte, 106, 0, 0, 0);
         os(0x100 + 22, 0, 0, 0, 0);
-        os(0x100 + 0, 0, 0, 0, 0);
+        os(OS_WriteC, config_mode(), 0, 0, 0);
     }
     command_window(~0u);
     if (W->width) desktop_keys(0);
@@ -878,6 +881,36 @@ err wimp_pointer_command(const char *s)
     while (*s == ' ') s++;
     wimp_pointer(*s != '0');
     return 0;
+}
+
+/* 20 colours, of 3 bytes: red, green and blue; or as VDU 19 has them */
+err wimp_palette_command(const char *s)
+{
+    u32 r[11] = { 5, (u32)s }, i, step;
+    u8 data[120];
+    err e = swi(OS_File, r);
+    if (e) return e;
+    if (r[0] != 1) return problem(0xD6, "File not found");
+    if ((r[2] >> 8 & 0xFFF) != 0xFED || r[2] >> 20 != 0xFFF || (r[4] != 60 && r[4] != 120)) goto bad;
+    step = r[4] / 20;
+    r[0] = 16; r[1] = (u32)s; r[2] = (u32)data; r[3] = 0;
+    if ((e = swi(OS_File, r))) return e;
+    for (i = 0; step == 6 && i < 20; i++) if (data[6 * i] != 19) goto bad;
+    if (!W) start_wimp();
+    if (!W) return no_room();
+    for (i = 0; i < 20; i++) {
+        const u8 *c = data + step * i + step - 3;
+        W->palette[i] = c[0] << 8 | c[1] << 16 | (u32)c[2] << 24;
+    }
+    if (W->width) {
+        u32 m[5] = { 20, 0, 0, 0, 9 };          /* Message_PaletteChange */
+        set_palette();
+        send_message(E_MESSAGE, m, 0, 0, 0);
+        spoil(0, screen_box());
+    }
+    return 0;
+bad:
+    return problem(0x28D, "Error in palette file");
 }
 
 static err swis(u32 *r, u32 number)
