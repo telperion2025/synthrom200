@@ -156,12 +156,12 @@ enum {
 #define ROM_BASE_ADDR 0x03800000u
 
 /* Video memory lives 192K into DRAM: MEMC can only show the first 512K, and
- * the largest mode takes 320K.  The module area is before it, as the shapes of
- * the pointer have to be in there, too. */
+ * nothing needs more than 480K.  This is so during the boot; then the screen
+ * goes to the start: c/kernel.c, screen_first. */
 #define RMA_PHYSICAL    0x00028000u
 #define R2_SCREEN_OFF   0x00030000u
 #define VIDEO_SIZE      0x00028000u     /* 160K up to 1 MB of RAM, */
-#define VIDEO_MORE      0x00028000u     /* and as much again with more */
+#define VIDEO_MORE      0x00050000u     /* and 480K with more */
 #define VIDEO(code)     (VIDEO_SIZE + ((code) > 1 ? VIDEO_MORE : 0))
 /* Logical memory above application space, where RISC OS 2 puts it.  See
  * r2_logical_of() for the physical pages behind it. */
@@ -1227,8 +1227,8 @@ static void marker_base(uint32_t **cp, uint32_t *pcp)
     *c++ = A_LDR(3, 3, RS_RAM);
     *c++ = A_CMP_IMM(3, 0x100000);
     *c++ = A_MOV_IMM(3, 0x02000000u);
-    *c++ = COND_HI(A_ADD_IMM(3, 3, 0x20000));
-    *c++ = A_ADD_IMM(3, 3, 0x30000);
+    *c++ = COND_HI(A_ADD_IMM(3, 3, VIDEO_MORE - 0x8000));
+    *c++ = A_ADD_IMM(3, 3, R2_SCREEN_OFF);
     *c++ = A_CMP_IMM(5, 0);
     *c++ = 0x03A03402u;                         /* MOVEQ r3, #0x02000000 */
     *cp = c;

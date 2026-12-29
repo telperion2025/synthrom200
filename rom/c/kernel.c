@@ -13,10 +13,7 @@ enum { SHAPES = 4, CLICKS = 8, PAGES = 256 };
 enum { ADJUST = 1, MENU = 2, SELECT = 4 };
 struct click { int x, y; u32 buttons, time; };
 
-/* The start of the workspace, K_BASE in ../kernel.h, is at a multiple of 16
- * bytes as the hardware wants it for the pointer. */
 static struct {
-    u32 image[SHAPES][64];                      /* 8 bytes a row */
     struct { u8 width, height, x, y; } shape[SHAPES];
     int x, y;                                   /* the mouse, in OS units from
                                                  * the bottom left corner */
@@ -76,7 +73,7 @@ static void read_pages(void)
     u32 ram = RAM, i;
     u32 heap = clamp(ram, 0x100000, 0x400000) >> 3;
     u32 low = heap == 0x20000 ? 0x10000 : 0;
-    u32 end = ram > 0x100000 ? 0x80000 : 0x58000;       /* of the screen */
+    u32 end = ram > 0x100000 ? 0xA8000 : 0x58000;       /* of the screen */
     k.page_shift = ram > 0x200000 ? 15 : ram > 0x100000 ? 14 : 13;
     k.pages = ram >> k.page_shift;
     if (k.pages > PAGES) k.pages = PAGES;
@@ -99,14 +96,15 @@ static void read_pages(void)
 /* Programs that give the MEMC addresses themselves expect the screen at the
  * start of RAM.  What the boot has there changes places with the end of its
  * screen memory: the kernel's memory, and if that is larger than 160K the
- * module area up to its blocks, too.  This is below 512K, for sound and
- * pointer.  The first part of the boot undoes it after a soft reset. */
+ * module area up to its blocks, too.  The first 32K of it, with the buffers of
+ * the sound and the pointer, stay below 512K, where the MEMC reaches them.  The
+ * first part of the boot undoes it after a soft reset. */
 void swap_pages(u8 *a, u8 *b, u32 size, u32 first, u32 second);
 static void screen_first(void)
 {
     u8 *const ram = (u8 *)0x2000000;
     u32 size = 1u << k.page_shift, i, l, more = RAM > 0x100000;
-    u32 screen = more ? 0x50000 : 0x28000, up = more ? 0x50000 : 0x30000;
+    u32 screen = more ? 0x78000 : 0x28000, up = more ? 0x78000 : 0x30000;
     u32 low = more ? 0x30000 : 0x28000;
     WORD(0x01807F7C) = 0xA55A5AA5;              /* RS_LOW */
     for (i = 0; i < low; i += size) {
@@ -241,6 +239,11 @@ static int signed16(const u8 *b)
     return (b[0] | b[1] << 8) << 16 >> 16;
 }
 
+/* A shape, in gaps of the memory that ../c/sound.h describes: 8 bytes a row.
+ * The hourglass wants the last two one after the other. */
+enum { IMAGE = 256 };
+static u8 *image(u32 n) { return (u8 *)(n ? 0x1C04100 + n * IMAGE : 0x1C06F00); }
+
 /* OS_Word 21: b[0] = what to do. */
 void k_word21(u8 *b)
 {
@@ -250,8 +253,8 @@ void k_word21(u8 *b)
         u32 n = b[1] - 1u, w = b[2], h = b[3], row, i;
         const u8 *from = (const u8 *)(b[6] | b[7] << 8 | b[8] << 16 | (u32)b[9] << 24);
         if (n >= SHAPES || w > 8 || h > 32) return;
-        u8 *to = (u8 *)k.image[n];
-        mem_set(to, 0, sizeof k.image[n]);
+        u8 *to = image(n);
+        mem_set(to, 0, IMAGE);
         for (row = 0; row < h; row++, to += 8)
             for (i = 0; i < w; i++) to[i] = *from++;
         k.shape[n].width = w;
@@ -306,7 +309,7 @@ u32 k_byte106(u32 shape)
 
 static void show_pointer(void)
 {
-    int busy = hourglass_tick(k.image[2]);      /* pointer 3 or 4 */
+    int busy = hourglass_tick((u32 *)image(2));      /* pointer 3 or 4 */
     u32 n = busy < 0 ? (k.pointer & 0x7F) - 1 : (u32)busy + 2;
     u32 start = 0x3FF, end = 0x3FF;             /* never */
     u32 height, px = 16, py = 12;               /* where the hourglass points */
@@ -324,7 +327,7 @@ static void show_pointer(void)
         start = VD_POINTY + y;
         end = start + height;
         WORD(VIDC) = 0x98000000u | (x & 0x7FF) << 13;
-        memc(0x03660000 + (k_physical((u32)k.image[n]) >> 2));
+        memc(0x03660000 + (k_physical((u32)image(n)) >> 2));
     }
     WORD(VIDC) = 0xB8000000u | (start & 0x3FF) << 14;
     WORD(VIDC) = 0xBC000000u | (end & 0x3FF) << 14;

@@ -40,7 +40,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   (128 KB, 256 KB with 2 MB, 512 KB with 4 MB, and what `*Configure RMASize`
   adds) and the screen just below &2000000.
 - **Memory areas** (`rom/c/areas.c`): the screen has 160 KB, or what
-  `*Configure ScreenSize` says, up to 160 KB with 1 MB and 320 KB with more.
+  `*Configure ScreenSize` says, up to 160 KB with 1 MB and 480 KB with more.
   Modes 21, 24 and 28 need more than 160 KB. `OS_ChangeDynamicArea` changes the
   size of the module area, the screen, the sprite area and the RAM disc, and the
   module area
@@ -348,8 +348,8 @@ download and are not in this repository:
 - **MegaDemo** (Arc Angels): the menu works with the mouse, and the parts tried
   start.
 - **The Rolling Ball Demonstration** (J. P. Doherty): runs, on a machine with 4 MB.
-- **Rotating3D** and other demos by Paolo Baerlocher: they need a RAM disc of 72 KB. `JUMP12` still stops with an abort, and
-  `WaterDEMO` wants 480 KB of screen memory.
+- **Rotating3D** and other demos by Paolo Baerlocher: they need a RAM disc of 72 KB.
+- **WaterDEMO**: it takes 480 KB of screen memory by itself, so it needs 2 MB.
 - **The Acorn User disc of February 1994:** its menu and windows, the read-only
   ArcFS 0.63 (archives open as directories in the desktop), `!Stroke`,
   `!FEMS`, the C interpreter and the texts. `!Larger` needs RISC OS 3.10. ArcFS

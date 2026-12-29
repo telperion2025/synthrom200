@@ -448,6 +448,7 @@ COMMAND_CHECKS = [
     # the system sprites
     ('snew', []),
     ('sload SpriteFile', ['Not a sprite file']),        # a program
+    ('iconsprites SpriteFile', ['Not a sprite file']),
     ('sload Pics', []),
     ('slist', ['one', 'two']),
     ('sinfo', ['Sprite status', '8 Kbytes sprite workspace', '7848 byte(s) free', '2 sprite(s) defined']),
@@ -604,7 +605,7 @@ BASIC_CHECKS = [
      'show BFont$Result'),
     (['BASIC -quit BRam', 'show BRam$Result'], ['BRam$Result : RAM disc passed 36'],
      'show BRam$Result'),
-    (['BASIC -quit BReal', 'show BReal$Result'], ['BReal$Result : Real programs passed 49'],
+    (['BASIC -quit BReal', 'show BReal$Result'], ['BReal$Result : Real programs passed 56'],
      'show BReal$Result'),
     (['BASIC -quit BColour', 'show BColour$Result'], ['BColour$Result : Colours passed 52'],
      'show BColour$Result'),

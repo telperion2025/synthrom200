@@ -288,7 +288,9 @@ static void instruction(const char *t)
             return;
         }
         case K_BRANCH: {
-            int d = expr_int() - (PP + 8);      /* a label can follow odd bytes */
+            /* A label can follow odd bytes: the instruction after it is at
+             * the next word. */
+            int d = expr_int() + 3 - (PP + 8);
             emit(cond | (o->code ? 0xB000000u : 0xA000000u) | ((u32)d >> 2 & 0xFFFFFF), 4);
             return;
         }

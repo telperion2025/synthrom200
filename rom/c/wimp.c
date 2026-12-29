@@ -891,6 +891,7 @@ err wimp_sprites_command(const char *s)
     err e = swi(OS_File, r);
     if (e) return e;
     if (r[0] != 1) return problem(0xD6, "File not found");
+    if ((e = sprite_file(r))) return e;
     if (!W) start_wimp();
     if (!W) return no_room();
     size = r[4] + (W->sprites ? W->sprites[0] : 16) + 4;

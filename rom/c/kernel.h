@@ -109,6 +109,7 @@ void sprite_reset(u32 pages);                    /* sprite.c */
 void *sprite_area(u32 *size);
 u32 sprite_change(int bytes);
 void name_sprite(u32 get, u32 n);
+const oserror *sprite_file(const u32 *r);
 void no_directory(void);                        /* *NoDir */
 void k_dismounted(u32 drive);
 u32 k_resolve(const char *s, u32 *r);

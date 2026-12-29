@@ -50,7 +50,7 @@ s%=FNarea(2):PROCn("the screen",s%,FNscreen):SYS "OS_ReadDynamicArea",2 TO a%:PR
 SYS "OS_ChangeDynamicArea",2,-2*p% TO ,m%:PROCn("smaller",m%,2*p%):PROCn("so much",FNarea(2),s%-2*p%):PROCn("known",FNscreen,s%-2*p%)
 MODE 0:PRINT TAB(0,31)"Q";:PROCn("still shows",FNchar,ASC"Q")
 SYS "OS_ChangeDynamicArea",2,2*p% TO ,m%:PROCn("larger",m%,2*p%):PROCn("all",FNarea(2),s%):PROCn("kept",FNchar,ASC"Q")
-SYS "XOS_ChangeDynamicArea",2,-1E6:PROCn("no less than the mode",FNarea(2),24*1024)
+SYS "XOS_ChangeDynamicArea",2,-1E6:PROCn("no less than the mode",FNarea(2),(20479 DIV p%+1)*p%)
 SYS "XOS_ChangeDynamicArea",2,s%-FNarea(2):PROCn("again",FNarea(2),s%)
 h%=FNarea(1)
 SYS "OS_ChangeDynamicArea",1,p%:PROCn("modules",FNarea(1),h%+p%):SYS "OS_ChangeDynamicArea",1,-p%:PROCn("and less",FNarea(1),h%)
@@ -60,6 +60,12 @@ SYS "XOS_ChangeDynamicArea",1,h%-FNarea(1):PROCn("as it was",FNarea(1),h%)
 s%=FNarea(3):SYS "OS_ChangeDynamicArea",3,p% TO ,m%:PROCn("sprites",FNarea(3),s%+p%):PROCn("by",m%,p%)
 SYS "OS_SpriteOp",8 TO ,,a%,b%:PROCn("known to sprites",a%,s%+p%):PROCn("none yet",b%,0)
 SYS "OS_ChangeDynamicArea",3,-p%:PROCn("as before",FNarea(3),s%)
+FOR pass%=0 TO 2 STEP 2:P%=code%:[OPT pass%:MOV R0,#1:CMP R0,R0:B after:EQUB 0:EQUB 0:EQUB &80:.after MOV PC,R14:]:NEXT
+PROCn("branch",USR code%,1)
+P%=code%:[OPT 2:EQUB 1:.odd MOV R0,#7:EQUB 2:EQUD 3:]
+PROCn("aligned",code%!4,&E3A00007):PROCn("odd",odd,code%+1):PROCn("data",code%!9,3):PROCn("end",P%,code%+13)
+SYS "Wimp_GetPointerInfo",,q%:s%=FNarea(2):SYS "OS_ChangeDynamicArea",2,-p%:PROCn("smaller with windows",FNarea(2),s%-p%)
+SYS "OS_ChangeDynamicArea",2,p%:PROCn("larger with windows",FNarea(2),s%)
 SYS "Wimp_CloseDown"
 *Delete RealOb
 *Delete RealTr
