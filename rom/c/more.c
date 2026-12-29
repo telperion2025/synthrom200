@@ -306,6 +306,8 @@ const oserror *k_more(swi_frame *f)
             tell(0x44, 0, 1, 0);                /* Service_KeyHandler */
         }
         break;
+    case 0x25: case 0x26: k_gs(f, f->number & 1); break;
+    case 0xE9: case 0xEA: return k_station(f);
     case 0x40:
         environment(r);
         mem_copy(&f->r0, r, 16);

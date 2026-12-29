@@ -31,9 +31,11 @@ flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
 small="-Os -fno-move-loop-invariants -fno-tree-loop-optimize -fno-tree-sra -fno-shrink-wrap
        -frename-registers -fno-tree-sink -fno-caller-saves -fno-tree-dominator-opts"
 objects= jobs=
+# More options for one file
+own() { sed -n "s/^$1 //p" flags.txt; }
 for name in basicmod calls crt basic expr call tokens assembler fp kernel vducodes teletext config areas sprops path disc hard floppy newmap ramdisc \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
-            printer serial redirect keys more hooks desktopmod manager palette filer \
+            printer serial redirect keys more gs hooks desktopmod manager palette filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \
@@ -46,7 +48,7 @@ for name in basicmod calls crt basic expr call tokens assembler fp kernel vducod
         # shellcheck disable=SC2086
         {
             case $name in clibmath) more= ;; *) more=$small ;; esac
-            $CC $flags $more -ffixed-r10 -fno-optimize-sibling-calls \
+            $CC $flags $more $(own "$name") -ffixed-r10 -fno-optimize-sibling-calls \
                 -S -o "$tmp/$name.s" "$name.c"
             sed -e 's/^\tmov\(..\)\{0,1\}\tpc, lr/\tmovs\1\tpc, lr/' \
                 -e 's/^\tldr\tpc, \[sp\], #4/\tldmfd\tsp!, {pc}^/' \
@@ -57,7 +59,7 @@ for name in basicmod calls crt basic expr call tokens assembler fp kernel vducod
     else
         case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 $small" ;; basic|expr) more= ;; *) more=$small ;; esac
         # shellcheck disable=SC2086
-        $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
+        $CC $flags -ffixed-r9 $more $(own "$name") -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"
     fi
     objects="$objects $tmp/$name.o"

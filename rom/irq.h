@@ -51,7 +51,7 @@
 #define RS_KIND    0x1Cu    /* what OS_Byte 253 returns: 0 after a soft reset, */
 #define RS_POWER   1u       /* switching on, */
 #define RS_HARD    2u       /* or a hard reset */
-#define RS_PRINTER 0x20u    /* OS_Byte 5, 6 and 182, over a soft one */
+#define RS_PRINTER 0x20u    /* OS_Byte 5, 6, 182 and 255, over a soft one */
 #define RS_DISC    0x24u    /* the size of the RAM disc, over a soft one, */
 #define RS_SCREEN  0x28u    /* the size of the screen memory */
 #define RS_HEAP    0x2Cu    /* what the module area has got since the boot, over a

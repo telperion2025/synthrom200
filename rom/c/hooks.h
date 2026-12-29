@@ -10,7 +10,7 @@ typedef const oserror *err;
 #endif
 
 /* After the workspace of the prompt; a reset clears it.  ../vdu.h knows where
- * mode and entry are. */
+ * mode, entry and blocks are. */
 struct hooks {
     u32 mode, entry[12];                        /* one more screen mode */
     u32 *vidc;
@@ -19,6 +19,9 @@ struct hooks {
     u8 second;                                  /* what flashes shows its second colour */
     u8 lights;                                  /* 8 + what the keyboard was told */
     u8 claimed;                                 /* the rest of the screen's memory */
+    u32 blocks;                                 /* a program knows the colour blocks of gs.c */
+    char *value;                                /* of a variable, for OS_GSRead */
+    u32 length;
 };
 #define X (*(struct hooks *)0x018001AC)
 _Static_assert(sizeof(struct hooks) <= 0x54, "no room");

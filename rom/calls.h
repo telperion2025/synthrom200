@@ -14,9 +14,8 @@
 #define CS_PARTS   0x040u       /* date: words P_* */
 #define CS_STAMP   0x080u       /* time stamp: +0 top byte, +4 low word */
 #define CS_SORT    0x088u       /* OS_HeapSort: type or routine, its r12 */
-#define CS_GSEND   0x090u       /* OS_GSInit: end of the text */
 #define CS_CHANGED 0x098u       /* OS_ChangedBox: 5 words, c/hooks.c */
-#define CS_GS      0x100u       /* text made by OS_GSInit */
+#define CS_ROOM    0x100u       /* OS_HeapSort: room for an element */
 #define CS_FORMAT  0x200u       /* Sys$DateFormat; OS_ReadArgs: a number */
 #define CS_SIZE    0x300u
 #define CS_ROM     0x79000u     /* ROM offset of the tables below */
@@ -79,7 +78,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     static const struct { uint8_t first, last; const char *to; } calls[] = {
         { 0x12, 0x12, "cs_setenv" },    { 0x15, 0x15, "ks_more" },      { 0x17, 0x19, "ks_more" },      { 0x1A, 0x1A, "cs_memc" },
         { 0x1C, 0x1C, "ks_mouse" },     { 0x1D, 0x1D, "cs_heap" },
-        { 0x25, 0x25, "cs_gsinit" },    { 0x26, 0x26, "cs_gsread" },
+        { 0x25, 0x26, "ks_more" },
         { 0x28, 0x28, "cs_convert" },   { 0x2A, 0x2A, "ks_ram_area" },
         { 0x2E, 0x2E, "sp_swi" },       { 0x32, 0x32, "vd_swi_read" },  { 0x45, 0x45, "vd_swi_plot" },
         { 0x34, 0x34, "iq_call_vector" }, { 0x2F, 0x2F, "cs_palette" },   { 0x35, 0x35, "cs_modevar" },
@@ -96,12 +95,12 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x5B, 0x5B, "cs_crc" },
         { 0x5C, 0x5C, "ks_ram_area" },   { 0x5D, 0x5D, "ks_print_char" },
         { 0x4F, 0x4F, "cs_sort" },      { 0xC0, 0xC0, "cs_standard" },
-        { 0xC1, 0xC1, "cs_date" },      { 0xD0, 0xE8, "cs_convert" },
+        { 0xC1, 0xC1, "cs_date" },      { 0xD0, 0xE8, "cs_convert" }, { 0xE9, 0xEA, "ks_more" },
         { 0xEB, 0xEC, "cs_filesize" } };
     enum { NCALLS = 0xF0 };
     L("cs_swi");
     I(A_CMP_IMM(12, NCALLS));
-    BHS("md_swi");
+    BHS("cs_swi_more");
     I(A_ADD_REG_LSL(15, 15, 12, 2));
     I(A_MOV_REG(0, 0));
     for (unsigned n = 0; n < NCALLS; n++) {
@@ -110,6 +109,11 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
             if (n >= calls[i].first && n <= calls[i].last) to = calls[i].to;
         B(to);
     }
+
+    L("cs_swi_more");
+    I(A_CMP_IMM(12, 0x240));                    /* IIC_Control */
+    BNE("md_swi");
+    B("ks_iic");
 
     /* ---- small ones ---- */
 
@@ -744,56 +748,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(2, 13, F_R2));
     B("oc_ret");
 
-    /* ---- OS_GSInit and OS_GSRead ---- */
-
-    /* OS_GSInit: r0 = text, r2 = flags -> r0, r2 for OS_GSRead, r1 = the first
-     * character.  All of the text is translated here. */
-    L("cs_gsinit");
-    I(A_MOV_REG(4, 0));
-    I(A_AND_IMM(8, 2, 0xE0000000u));
-    L("cs_gsinit_space");
-    I(A_LDRB_POST(1, 0, 1));
-    I(A_CMP_IMM(1, ' '));
-    BEQ("cs_gsinit_space");
-    I(A_STR(1, 13, F_R1));
-    CS(5, CS_GS);
-    I(A_ADD_IMM(6, 5, 0x100));
-    CALL("gs_trans");
-    CALL("cs_gs_back");
-    CS(0, CS_GSEND);
-    I(A_STR(4, 0, 0));
-    I(A_STR(5, 13, F_R2));
-    CS(0, CS_GS);
-    B("cs_ret_r0");
-    /* r4 as gs_trans left it -> at the character that ended the text, or past
-     * its last quote.  Uses r0. */
-    L("cs_gs_back");
-    I(0xE5540001u);                             /* LDRB r0, [r4, #-1] */
-    I(A_CMP_IMM(0, '"'));
-    I(COND_NE(A_SUB_IMM(4, 4, 1)));
-    RET();
-    /* OS_GSRead: -> r1 = the next character, or C set and r0 = the end of the
-     * original text. */
-    L("cs_gsread");
-    CS(4, CS_GS);
-    I(A_CMP_R(0, 4));
-    BLO("cs_gsread_end");
-    I(A_CMP_R(0, 2));
-    BHS("cs_gsread_last");
-    I(A_LDRB_POST(1, 0, 1));
-    I(A_STR(1, 13, F_R1));
-    I(A_STR(0, 13, F_R0));
-    B("cs_carry_clear");
-    L("cs_gsread_last");
-    CS(4, CS_GSEND);
-    I(A_LDR(0, 4, 0));
-    I(A_STR(0, 13, F_R0));
-    L("cs_gsread_end");
-    I(A_LDRB(1, 0, 0));
-    I(A_STR(1, 13, F_R1));
-    CARRY_SET();
-    B("oc_ret");
-
     /* ---- OS_Heap ----
      * At the start of a heap are "Heap", the offset from here (+4) to the
      * first free block or 0, and the size of the heap twice.  A free block
@@ -1143,7 +1097,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * r8 = room, r9 = index of one, r10 = the place being filled. */
     I(A_LDR(6, 13, F_R4));
     I(A_LDR(7, 13, F_R5));
-    CS(8, CS_GS);
+    CS(8, CS_ROOM);
     I(A_TST_IMM(1, 0x20000000u));
     I(COND_NE(A_LDR(8, 13, F_R6)));
     BNE("cs_sort_room");
@@ -1422,7 +1376,9 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LSR_IMM(0, 0, 8));
     I(A_STRB(0, 7, 1));
     I(A_MOV_REG(7, 5));
-    CALL("cs_gs_back");
+    I(0xE5540001u);                             /* LDRB r0, [r4, #-1]: back to the end */
+    I(A_CMP_IMM(0, '"'));
+    I(COND_NE(A_SUB_IMM(4, 4, 1)));             /* of the word, or after its quote */
     I(A_MOV_REG(5, 4));
     B("cs_args_next");
     L("cs_args_end");
