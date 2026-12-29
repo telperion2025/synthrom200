@@ -147,6 +147,7 @@ typedef struct {
 
     u32 refs;                                   /* of messages */
     u32 *sprites;                               /* the pool */
+    u32 *art;                                   /* those of the ROM, unpacked */
     int text_window, desktop;                   /* 1: opens when needed, 2: open */
     char text_title[44];
     window *hot;                                /* had the last key */
@@ -225,7 +226,7 @@ int  next_rectangle(u32 *b);
 void move_part(window *w, box to, int dx, int dy);
 
 /* wimpdraw.c */
-extern const u32 rom_sprites[];
+#define rom_sprites (W->art)
 void wimp_pointer(int on);
 err  pixel_table(u32 *r);
 void set_text_colour(u32 c);
