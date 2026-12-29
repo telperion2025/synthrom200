@@ -503,7 +503,7 @@ static void say(const char *s) { os(OS_Write0, (u32)s, 0, 0, 0); }
 /* Count: of those selected, or all */
 static void count_files(dir *d, int all)
 {
-    enum { COUNT = 28, RECURSE = 1, VERBOSE = 8 };
+    enum { COUNT = 28, RECURSE = 1, VERBOSE = 16 };
     u32 files = 0, bytes = 0;
     char text[64];
     command_window((u32)"Count");
@@ -526,15 +526,22 @@ static void make_access(void)
 {
     static const char *const names[FLAGS] = {
         "Locked", "Owner read", "Owner write", "Public read", "Public write" };
-    static const u32 block[22] = { 400, 400, 672, 716, 0, 0, ~0u, W_NEW | W_MOVE | W_TITLE,
+    static const u32 block[22] = { 400, 400, 672, 716, 0, 0, ~0u, W_NEW | W_MOVE | W_AUTO | W_TITLE,
         0x01070207, 0x000C0103, 0, -316, 272, 0, I_TEXT | I_HCENTRE | I_VCENTRE, 0, 0, 0,
         0x65636341, 0x7373, 0, 0 };             /* "Access" */
     static const u32 update[9] = { 0, 64, -304, 208, -256, I_TEXT | I_HCENTRE | I_VCENTRE | I_BORDER
         | I_FILL | 3 << 12 | 7 << 24 | 1u << 28, 0x61647055, 0x6574, 0 };       /* "Update" */
     u32 w = F->access_window = wimp(1, 0, (void *)block, 0, 0);
     for (int i = 0; i < FLAGS; i++) {
-        u32 icon[9] = { w, 8, -52 - 48 * i, 264, -8 - 48 * i, I_TEXT | I_SPRITE | I_VCENTRE | I_INDIRECT
-            | 3 << 12 | 7 << 24 | 1u << 28, (u32)names[i], (u32)"Soptoff,opton", 16 };
+        u32 icon[9] = { w, 8, -52 - 48 * i, 52, -8 - 48 * i, I_TEXT | I_SPRITE | I_VCENTRE | I_INDIRECT
+            | 3 << 12 | 7 << 24 | 1u << 28, (u32)"", (u32)"Soptoff,opton", 1 };
+        wimp(2, 0, icon, 0, 0);
+        icon[1] = 56;                           /* the name does not change */
+        icon[3] = 264;
+        icon[5] &= ~I_SPRITE;
+        icon[6] = (u32)names[i];
+        icon[7] = ~0u;
+        icon[8] = 16;
         wimp(2, 0, icon, 0, 0);
     }
     {
@@ -546,17 +553,17 @@ static void make_access(void)
 }
 static void show_flag(int i)
 {
-    u32 b[4] = { F->access_window, i, F->flags & flag_bits[i] ? I_SELECTED : 0, I_SELECTED };
+    u32 b[4] = { F->access_window, 2 * i, F->flags & flag_bits[i] ? I_SELECTED : 0, I_SELECTED };
     wimp(0x0D, 0, b, 0, 0);
 }
 static void access_clicked(u32 icon)
 {
     char text[12] = " ";
     dir *d = F->of;
-    if (icon < FLAGS) {
-        F->flags ^= flag_bits[icon];
-        show_flag(icon);
-    } else if (icon == FLAGS && d) {
+    if (icon < 2 * FLAGS) {
+        F->flags ^= flag_bits[icon / 2];
+        show_flag(icon / 2);
+    } else if (icon == 2 * FLAGS && d) {
         access_text(text + 1, F->flags);
         wimp(0x14, 0, (void *)~0u, 0, 0);
         for_each(d, "Access ", text);

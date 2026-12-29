@@ -212,6 +212,7 @@ static void dropped(void)
     u32 p[5], *m = P->block;
     const char *s, *leaf = P->name;
     wimp(0x0F, 0, p, 0, 0);
+    if (p[3] == ~0u) return;
     mem_set(m, 0, 64);
     for (s = leaf; *s; s++) if (*s == '.' || *s == ':') leaf = s + 1;
     m[4] = 1;                                   /* Message_DataSave */
@@ -246,7 +247,7 @@ static void make_windows(void)
     static const u32 colours[22] = { 700, 300, 700 + WIDE, 300 + HIGH, 0, 0, ~0u,
         W_NEW | W_MOVE | W_BACK | W_CLOSE | W_TITLE, 0x01070207, 0x000C0103, 0, -HIGH, WIDE, 0,
         I_TEXT | I_HCENTRE | I_VCENTRE, 3 << 12, 0, 0, 0x656C6150, 0x657474, 0, 0 };    /* "Palette" */
-    u32 b[22 + 3 * 8] = { 400, 400, 664, 596, 0, 0, ~0u, W_NEW | W_MOVE | W_TITLE,
+    u32 b[22 + 3 * 8] = { 400, 400, 664, 596, 0, 0, ~0u, W_NEW | W_MOVE | W_AUTO | W_TITLE,
         0x01070207, 0x000C0103, 0, -196, 264, 0, I_TEXT | I_HCENTRE | I_VCENTRE, 0, 0, 0,
         0x65766153, 0x736120, 0, 3,             /* "Save as" */
         196, -180, 256, -132, I_TEXT | I_HCENTRE | I_VCENTRE | I_BORDER | I_FILL | 3 << 12

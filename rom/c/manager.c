@@ -122,6 +122,7 @@ typedef struct {
 static manager *M __attribute__((section(".kernel_bss")));
 
 static int is_title(u32 what) { return what == APPS_TITLE || what == MODULES_TITLE || what == SYSTEM_TITLE; }
+static int is_free(u32 what) { return what == NEXT || what == FREE; }
 static int is_task(u32 what) { return what >= KINDS; }
 static u32 area_size(u32 what)
 {
@@ -133,8 +134,10 @@ static void read_memory(u32 *k)
 {
     u32 r[11] = { 5 }, i, shift = k_page_shift();
     mem_set(k, 0, KINDS * 4);
-    k[NEXT] = W->next_slot >> 10;
-    k[FREE] = k[APPS_FREE] = W->free << shift >> 10;
+    k[APPS_FREE] = W->free << shift >> 10;
+    k[NEXT] = W->next_slot >> 10;               /* a part of what is free */
+    if (k[NEXT] > k[APPS_FREE]) k[NEXT] = k[APPS_FREE];
+    k[FREE] = k[APPS_FREE] - k[NEXT];
     if (!swi(0x1E, r)) {                        /* OS_Module */
         k[HEAP_FREE] = r[3] >> 10;
         k[HEAP_BLOCK] = r[2] >> 10;
@@ -192,7 +195,7 @@ static void draw_tasks(void)
             if (what == TOTAL) continue;
             if (size > WIDE - BARS - 16) size = WIDE - BARS - 16;
             fill((box){ x + BARS, top - 28, x + BARS + (size & -4), top - 4 },
-                 what == NEXT || (!is_task(what) && areas[what]) ? 11 : 10);
+                 is_free(what) || (!is_task(what) && areas[what]) ? 11 : 10);
         }
     }
 }
@@ -307,9 +310,11 @@ static void pull(void)
     size = ((int)p[0] - (w->vis.x0 - w->sx) - BARS) * SCALE;        /* in K */
     if (size < 0) size = 0;
     size <<= 10;
-    if (M->pulled == NEXT) {
+    if (is_free(M->pulled)) {
+        int all = W->free * W->page_size;
+        if (size > all) size = all;
         r[0] = r[2] = ~0u;
-        r[1] = size;
+        r[1] = M->pulled == NEXT ? size : all - size;
         swi(0x400C0 + 0x2C, r);
     } else {
         r[0] = areas[M->pulled] - 1;
@@ -406,7 +411,7 @@ void manager_task(void)
                 if (is_task(what)) M->chosen = what;
                 open_menu(x - 64, b[3] == M->window ? y : 96 + 6 * 44 + 24);
             } else if (b[3] == ~1u) rows_changed(1);
-            else if (what == NEXT || (!is_task(what) && areas[what])) M->pulled = what;
+            else if (is_free(what) || (!is_task(what) && areas[what])) M->pulled = what;
             break;
         }
         case E_MENU: menu_choice(b); break;
