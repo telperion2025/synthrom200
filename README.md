@@ -29,7 +29,9 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
 - loads and runs Absolute programs from an ADFS floppy (`Hello`, `*Run Hello`,
   `/Hello`), with SWIs decoded from the instruction, RISC OS 2 numbers and the
   X bit;
-- edits the command line (Backspace, Delete, cursor keys, Ctrl-U);
+- edits the command line (Backspace, Delete, Ctrl-U, copying with the cursor keys);
+- redirects commands (`{ > file }`, `{ < file }`, `{ >> file }`), also to devices such as
+  `null:` and `vdu:`;
 - starts applications (`!App` directories), Obey files and aliases, and looks for
   programs along `Run$Path`;
 - loads and runs relocatable modules (`*RMLoad`, `*Modules`, `*Help <name>`, ...);

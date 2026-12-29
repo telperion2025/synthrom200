@@ -88,8 +88,8 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0, "by_version" }, { 5, "by_printer" }, { 128, "by_space" }, { 15, "by_flush_all" }, { 21, "by_flush" }, { 19, "by_sync" },
         { 20, "by_font" }, { 25, "by_font" }, { 106, "by_pointer" },
         { 112, "by_bank" }, { 113, "by_shown" },
-        { 117, "by_status" }, { 121, "by_scan" }, { 122, "by_scan_most" },
-        { 127, "by_eof" }, { 134, "by_cursor" }, { 165, "by_cursor" }, { 135, "by_read" },
+        { 117, "by_c" }, { 121, "by_scan" }, { 122, "by_scan_most" },
+        { 127, "by_eof" }, { 134, "by_c" }, { 165, "by_c" }, { 135, "by_c" }, { 216, "by_c" },
         { 138, "by_insert" }, { 145, "by_remove" }, { 152, "by_next" }, { 160, "by_vdu" },
         { 161, "by_cmos" }, { 162, "by_cmos_write" }, { 163, "by_dots" },
         { 198, "by_old" }, { 199, "by_old" } };
@@ -242,26 +242,6 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(1, 5));
     B("by_return_one");
 
-    /* 117: bit 0 VDU 2, 3 a text window, 5 VDU 5, 7 VDU 21 */
-    L("by_status");
-    V(0, VD_FLAGS);
-    I(A_MOV_IMM(1, 0));
-    I(A_TST_IMM(0, 4));
-    I(COND_NE(A_ORR_IMM(1, 1, 1)));
-    I(A_TST_IMM(0, 1));
-    I(COND_NE(A_ORR_IMM(1, 1, 0x20)));
-    I(A_TST_IMM(0, 2));
-    I(COND_NE(A_ORR_IMM(1, 1, 0x80)));
-    I(A_LDM_NOWB(10, 0x00FCu));                 /* columns, rows, window */
-    I(A_SUB_IMM(2, 2, 1));
-    I(A_SUB_IMM(3, 3, 1));
-    I(A_CMP_IMM(4, 0));
-    I(COND_EQ(A_CMP_R(5, 3)));
-    I(COND_EQ(A_CMP_R(6, 2)));
-    I(COND_EQ(A_CMP_IMM(7, 0)));
-    I(COND_NE(A_ORR_IMM(1, 1, 8)));
-    B("by_return_one");
-
     /* 127: is file r1 at its end? */
     L("by_eof");
     I(A_MOV_IMM(0, 5));
@@ -270,69 +250,12 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(1, 2));
     B("by_return_one");
 
-    /* 134, 165: the cursor's column and row in the window */
-    L("by_cursor");
-    I(A_LDR(1, 10, B_X));
-    I(A_LDR(2, 10, B_LEFT));
-    I(A_SUB_REG(1, 1, 2));
-    I(A_LDR(2, 10, B_Y));
-    I(A_LDR(3, 10, B_TOP));
-    I(A_SUB_REG(2, 2, 3));
-    B("by_return");
-
-    /* 135: the character at the cursor, or 0; and the mode */
-    L("by_read");
-    HIDE_CURSOR(12);
-    I(A_MOV_IMM(8, 0));                         /* its 8 rows: r6, r7 */
-    L("by_read_row");
-    I(A_MOV_IMM(9, 0));
-    L("by_read_pixel");
-    I(A_LDR(0, 10, B_X));
-    I(A_ADD_REG_LSL(0, 9, 0, 3));
-    I(A_LDR(1, 10, B_Y));
-    V(2, VD_CELLH);
-    I(A_MUL(3, 1, 2));
-    I(A_ADD_REG(3, 3, 8));
-    I(A_CMP_IMM(2, 16));                        /* each row is there twice */
-    I(COND_EQ(A_ADD_REG(3, 3, 8)));
-    V(1, VD_YMAX);
-    I(A_SUB_REG(1, 1, 3));
-    CALL("gp_address");
-    I(A_LDR(0, 0, 0));
-    V(2, VD_TBW);
-    I(A_EOR_REG(0, 0, 2));
-    I(A_LSR_REG(4, 0, 1));
-    CALL("gp_mask");
-    I(A_TST_REG(4, 1));                         /* C is not used */
-    I(A_MOV_LSL(5, 5, 1));
-    I(COND_NE(A_ORR_IMM(5, 5, 1)));
-    I(A_ADD_IMM(9, 9, 1));
-    I(A_CMP_IMM(9, 8));
-    BNE("by_read_pixel");
-    I(A_AND_IMM(5, 5, 0xFF));
-    I(A_CMP_IMM(8, 4));                         /* the bytes in their order */
-    I(A_LSR_IMM(7, 7, 8));
-    I(COND_LO(A_LSR_IMM(6, 6, 8)));
-    I(COND_LO(A_ORR_REG_LSL(6, 6, 5, 24)));
-    I(COND_CS(A_ORR_REG_LSL(7, 7, 5, 24)));
-    I(A_ADD_IMM(8, 8, 1));
-    I(A_CMP_IMM(8, 8));
-    BNE("by_read_row");
-    I(A_MOV_IMM(3, 0x7400));
-    I(A_MOV_IMM(1, 32));
-    L("by_read_next");
-    I(A_LDR_POST(4, 3, 4));
-    I(A_LDR_POST(5, 3, 4));
-    I(A_CMP_R(4, 6));
-    I(COND_EQ(A_CMP_R(5, 7)));
-    BEQ("by_read_end");
-    I(A_ADD_IMM(1, 1, 1));
-    I(A_CMP_IMM(1, 256));
-    BNE("by_read_next");
-    I(A_MOV_IMM(1, 0));
-    L("by_read_end");
-    I(A_LDR(2, 10, B_MODE));
-    B("by_return");
+    /* 117, 134, 135, 165, 216: in c/keys.c */
+    L("by_c");
+    I(A_MOV_REG(1, 0));
+    I(A_ADD_IMM(0, 13, F_R1));
+    CALL("kc_byte");
+    B("oc_ret");
 
     /* 5: another printer, when this one has everything */
     L("by_printer");

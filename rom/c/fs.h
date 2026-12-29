@@ -42,8 +42,12 @@ err fs_func_name(fsystem *s, u32 why, const char *name, const char *with);
 fsystem *fs_of(const char *name);               /* 0: ADFS or RAM */
 void fs_close_files(fsystem *s);
 int fs_same(const char *a, const char *b, int into);
+/* redirect.c: the devices are like filing systems of modules */
+enum { DEVICES = 6 };
+extern const fsystem devices[DEVICES];
+int is_device(const fsystem *s);
+err device_call(const fsystem *s, u32 which, u32 *r);
 /* printer.c */
-extern const fsystem printer_device;           /* printer: is like one of a module */
 err printer_call(u32 which, u32 *r);
 /* fscontrol.c */
 /* An error takes only as much room as its text. */

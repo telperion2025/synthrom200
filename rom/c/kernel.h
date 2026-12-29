@@ -98,4 +98,15 @@ u32 k_resolve(const char *s, u32 *r);
 int disc_same(const char *a, const char *b, int into);
 void *get_room(u32 n);                          /* wimp.c: in the module area */
 void give_back(void *p);
+int copy_cursor(u32 *x, u32 *y);                /* keys.c: 1 if there is an input cursor */
+void k_copy_end(void);
+void keys_reset(void);
+void desktop_keys(int on);
+void redirect_program_end(void);                /* redirect.c */
+void redirect_keep(u32 *to);                    /* 3 words */
+void redirect_set(const u32 *from);
+void redirect_off(void);
+int redirected(void);                           /* the output */
+void k_redirect_none(void);
+void k_closed(u32 handle);
 #endif
