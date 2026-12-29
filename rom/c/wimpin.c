@@ -966,15 +966,26 @@ static int error_box(const oserror *e, u32 flags, const char *name)
     return result;
 }
 
-/* It is on the screen even if the output of the task goes to a file. */
+/* It is on the screen even if the output of the task goes to a file.  If there
+ * is a text window, the error is part of the text.  If nothing was printed so
+ * far, the text window waits until the box is gone. */
 int report_error(const oserror *e, u32 flags, const char *name)
 {
     static const u32 none[3];
     u32 mine[3];
-    int result;
+    int was = W ? W->text_window : 0, result;
     redirect_keep(mine);
     redirect_set(none);
-    result = error_box(e, flags, name);
+    if (was == 2) {
+        os(OS_NewLine, 0, 0, 0, 0);
+        say(e->text);
+        command_window(0);
+        result = (flags & 3) == 2 ? 2 : 1;
+    } else {
+        if (was) command_window(~0u);
+        result = error_box(e, flags, name);
+        if (was) command_window((u32)W->text_title);
+    }
     redirect_set(mine);
     return result;
 }
@@ -1011,6 +1022,7 @@ err command_window(u32 title)
 {
     int was = W->text_window;
     if (title > 1 && title != ~0u) {
+        if (was == 2) { command_window(~0u); was = 0; }     /* of the command line */
         const char *s = (const char *)title;
         int n = text_length(s);
         if (n > 40) n = 40;
@@ -1047,6 +1059,7 @@ err command_window(u32 title)
         os(OS_WriteC, W->mode, 0, 0, 0);
     } else
         os(0x100 + 26, 0, 0, 0, 0);             /* text everywhere */
+    os(0x100 + 5, 0, 0, 0, 0);
     screen_changed();
     return 0;
 }

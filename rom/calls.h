@@ -95,7 +95,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x56, 0x56, "ks_ecf" },       { 0x57, 0x57, "cs_serial" },
         { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "cs_changed" },
         { 0x5B, 0x5B, "cs_crc" },
-        { 0x5C, 0x5C, "cs_dynamic" },   { 0x5D, 0x5D, "ks_print_char" },
+        { 0x5C, 0x5C, "ks_ram_area" },   { 0x5D, 0x5D, "ks_print_char" },
         { 0x4F, 0x4F, "cs_sort" },      { 0xC0, 0xC0, "cs_standard" },
         { 0xC1, 0xC1, "cs_date" },      { 0xD0, 0xE8, "cs_convert" },
         { 0xEB, 0xEC, "cs_filesize" } };
@@ -334,35 +334,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         SWI_(0x35);                              /* OS_ReadModeVariable */
         I(A_STR(2, 4, 12 + 4 * i));
     }
-    B("oc_ret");
-    /* OS_ReadDynamicArea: r0 = number -> r0, r1 = address, size */
-    L("cs_dynamic");
-    I(A_CMP_IMM(0, 6));
-    FAIL_IF(IF_HS, E_AREA);
-    I(A_MOV_IMM(1, 0));
-    I(A_CMP_IMM(0, 1));
-    BEQ("cs_dynamic_rma");
-    I(A_CMP_IMM(0, 2));
-    BEQ("cs_dynamic_screen");
-    I(COND_LO(A_MOV_IMM(4, 0x1C00000)));        /* 0: system heap */
-    I(A_CMP_IMM(0, 4));
-    I(COND_LO(A_CMP_IMM(0, 3)));
-    I(COND_EQ(A_MOV_IMM(4, 0x1400000)));        /* 3: sprites */
-    I(A_CMP_IMM(0, 4));
-    I(COND_EQ(A_MOV_IMM(4, 0x1E00000)));        /* fonts */
-    BHI("ks_ram_area");
-    B("cs_dynamic_set");
-    L("cs_dynamic_rma");
-    BOOT_LIMIT(4, 1);                           /* r1 = its size */
-    I(A_MOV_IMM(4, HEAP_BASE));
-    B("cs_dynamic_set");
-    L("cs_dynamic_screen");
-    I(A_MOV_IMM(4, 0x2000000));
-    I(A_ADD_IMM(4, 4, R2_SCREEN_OFF));
-    VIDEO_LIMIT(1);
-    L("cs_dynamic_set");
-    I(A_STR(4, 13, F_R0));
-    I(A_STR(1, 13, F_R1));
     B("oc_ret");
     /* OS_InstallKeyHandler: remembered, not used. */
     L("cs_keys");

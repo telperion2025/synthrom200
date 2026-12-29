@@ -576,20 +576,15 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     L("sp_get");
     I(A_ADD_IMM(12, 11, VD_P0));
     I(A_LDM_NOWB(12, 0x00F0u));
+    /* The sprite has the size of the box even if a part of that is outside the
+     * screen: programs save what is behind something that moves over the edge.
+     * There its words are 0. */
     L("sp_get_pixels");
     for (unsigned i = 0; i < 2; i++) {          /* r4 r5 = bottom left */
         I(A_CMP_R(4 + i, 6 + i));
         I(COND_GT(A_MOV_REG(0, 4 + i)));
         I(COND_GT(A_MOV_REG(4 + i, 6 + i)));
         I(COND_GT(A_MOV_REG(6 + i, 0)));
-        V(0, i ? VD_WB : VD_WL);
-        I(A_CMP_R(4 + i, 0));
-        I(COND_LT(A_MOV_REG(4 + i, 0)));
-        V(0, i ? VD_WT : VD_WR);
-        I(A_CMP_R(6 + i, 0));
-        I(COND_GT(A_MOV_REG(6 + i, 0)));
-        I(A_CMP_R(6 + i, 4 + i));
-        SP_FAIL_ON(0xBA000000u, E_SPRITESIZE);     /* LT */
     }
     PUSH(0x00F0u);
     I(A_SUB_REG(4, 6, 4));
@@ -603,6 +598,12 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     POP(0x00F0u);
     I(A_LDR(0, 8, S_IMAGE));
     I(A_ADD_REG(6, 0, 8));                      /* r6 = where to */
+    V(0, VD_BPR);
+    V(1, VD_YMAX);
+    I(A_MUL(2, 0, 1));
+    I(A_ADD_REG(2, 2, 0));
+    PUSH(0x0004u);                              /* the size of the screen */
+    SCREEN(10);
     L("sp_get_row");
     I(A_MOV_REG(0, 4));
     I(A_MOV_REG(1, 7));
@@ -612,8 +613,12 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_MOV_REG(9, 1));
     I(A_LDR(3, 8, S_WORDS));
     L("sp_get_word");
-    I(A_MOV_REG(0, 2));
-    CALL("gp_fetch");
+    I(A_LDR(0, 13, 4));
+    I(A_SUB_REG(1, 2, 10));
+    I(A_CMP_R(1, 0));
+    I(COND_CS(A_MOV_IMM(0, 0)));
+    I(COND_LO(A_MOV_REG(0, 2)));
+    TO(0x3B000000u, "gp_fetch");                /* BLLO */
     I(A_ADD_IMM(2, 2, 4));
     I(A_CMP_IMM(3, 0));                         /* in the last word nothing */
     I(COND_EQ(A_LDR(1, 8, S_LAST)));            /* after the last pixel */
@@ -627,6 +632,7 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_SUB_IMM(7, 7, 1));
     I(A_CMP_R(7, 5));
     BGE("sp_get_row");
+    I(A_ADD_IMM(13, 13, 4));
     B("sp_end");
 
     /* ---- changing them ---- */
@@ -910,10 +916,17 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
         } else {
             I(A_MOV_IMM(5, 8));
         }
-        if (puts_[i].table) I(A_LDR(7, 12, SP_R(7)));
-        else I(A_MOV_IMM(7, 0));
-        if (puts_[i].scale) I(A_LDR(6, 12, SP_R(6)));
-        else I(A_MOV_IMM(6, 0));
+        /* -1 is none, too: programs do that. */
+        if (puts_[i].table) {
+            I(A_LDR(7, 12, SP_R(7)));
+            I(A_CMN_IMM(7, 1));
+            I(COND_EQ(A_MOV_IMM(7, 0)));
+        } else I(A_MOV_IMM(7, 0));
+        if (puts_[i].scale) {
+            I(A_LDR(6, 12, SP_R(6)));
+            I(A_CMN_IMM(6, 1));
+            I(COND_EQ(A_MOV_IMM(6, 0)));
+        } else I(A_MOV_IMM(6, 0));
         I(A_STR(5, 12, SP_FLAGS));
         I(A_STR(7, 12, SP_TABLE));
         B(puts_[i].at ? "sp_draw_at" : "sp_draw_cursor");

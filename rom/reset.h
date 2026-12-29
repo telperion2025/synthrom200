@@ -46,6 +46,7 @@ static void emit_reset(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SVC_SP(c, pc);
     I(A_MOV_IMM(0, 1));
     CALL("rs_mark");
+    CALL("kc_heap_back");
     CALL("rs_blocks");
     I(COND_NE(A_MOV_IMM(8, RS_HARD)));
     TO(0x1A000000u, "rs_hard");
@@ -120,7 +121,10 @@ static void emit_reset(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * r0-r3, r5-r7. */
     L("rs_blocks");
     PUSH(0x4010u);
-    BOOT_LIMIT(1, 0);                           /* r0 = its size */
+    BOOT_LIMIT(1, 0);                           /* r0 = its size at first */
+    RS(1);
+    I(A_LDR(1, 1, RS_HEAP));
+    I(A_ADD_REG(0, 0, 1));
     I(A_MOV_IMM(4, HEAP_BASE));
     I(A_ADD_REG(1, 4, 0));                      /* the end */
     I(A_MOV_IMM(5, 0));                         /* the last block, if free */

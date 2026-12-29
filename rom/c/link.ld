@@ -7,7 +7,7 @@
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
 LOW  = 0x03800100;
-CODE = 0x03825800;
+CODE = 0x03825A00;
 IN_ROM = CODE;
 HIGH = 0x0387BE00;
 ENTRY(basic_module)
@@ -22,7 +22,8 @@ SECTIONS
         */newmap.o(.text .text.* .rodata .rodata.*)
         */floppy.o(.text .text.* .rodata .rodata.*)
         */country.o(.text .text.*)
-        */fscontrol.o(.text .text.* .rodata .rodata.*)
+        */voices.o(.text .text.* .rodata .rodata.*)
+        */fscontrol.o(.text .text.*)
         */fsmodule.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);
     }

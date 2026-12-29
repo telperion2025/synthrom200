@@ -59,19 +59,22 @@ static const struct option { char name[13]; u8 kind, at, shift, bits, value, mos
     { "Quiet", FLAG, 16, 1, 1, 0, 0 },
     { "RamFsSize", MEMORY, 144, 0, 8, 0, 255 }, /* the RAM disc */
     { "Repeat", NUMBER, 13, 0, 8, 0, 255 },
+    { "RMASize", MEMORY, 146, 0, 8, 0, 255 },   /* more for modules */
+    { "ScreenSize", MEMORY, 143, 0, 8, 0, 255 },        /* 0: 160K */
     { "Scroll", FLAG, 16, 3, 1, 0, 0 },
     { "ShCaps", FLAG, 11, 3, 3, 1, 0 },
     { "SoundDefault", NAMED, 148, 0, 8, 0, 255 },
     { "SpriteSize", MEMORY, 147, 0, 7, 0, 127 },
     { "Step", NAMED, 136, 0, 8, 0, 255 },       /* 2 bits for each floppy drive */
     { "Sync", NUMBER, 133, 0, 1, 0, 1 },
+    { "SystemSize", MEMORY, 145, 0, 8, 0, 255 },        /* not used */
     { "TV", NAMED, 10, 4, 4, 0, 255 },
     { "WimpFlags", NUMBER, 194, 0, 5, 0, 31 },
     { "WimpMode", NAMED, 193, 0, 8, 12, 127 } };
 enum { BUFFERS, DIRCACHE, BOOT, CAPS, COUNTRY, DELAY, DIR, DRIVE, DUMP, FILES, FLOPPIES,
        FONTMAX, FONTMAX1, FONTMAX2, FONTMAX3, FONTMAX4, FONTMAX5, FONTSIZE, HARD, IGNORE,
        LANGUAGE, LOUD, MODE, MONITOR, MOUSE, NOBOOT, NOCAPS, NODIR, NOSCROLL, PRINT, QUIET,
-       RAMSIZE, REPEAT, SCROLL, SHCAPS, SOUND, SPRITES, STEP, SYNC, TV, WIMPFLAGS, WIMPMODE,
+       RAMSIZE, REPEAT, RMASIZE, SCREENSIZE, SCROLL, SHCAPS, SOUND, SPRITES, STEP, SYNC, SYSTEMSIZE, TV, WIMPFLAGS, WIMPMODE,
        OPTIONS };
 #define MODE_TOP 2                              /* of byte 133 */
 
@@ -155,12 +158,12 @@ u32 k_config(u32 there)
         PRINTER[1] = value(IGNORE);
         NO_IGNORE = CMOS[FLAGS] & ALL ? 0x80 : 0;
     }
+    areas_reset(!KIND, value(RMASIZE), value(SCREENSIZE), value(RAMSIZE));
     sprite_reset(value(SPRITES));
     sound_default(value(SOUND));
     os(OS_Byte, 212, value(LOUD) ? 0x90 : 0xD0, 0, 0);
     mouse_step(value(MOUSE));
     no_scroll(value(NOSCROLL));
-    ram_disc_reset(!KIND, value(RAMSIZE));
     KEYS = (KEYS & ~(2 | SHIFT_CAPS)) | (value(CAPS) == 2 || !value(CAPS) ? 0 : 2)
          | (value(CAPS) == 1 ? SHIFT_CAPS : 0);
     step = BOOT_FILE;

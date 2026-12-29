@@ -35,12 +35,18 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 
 - **Memory:** probes RAM through the physical window with 8 KB pages, then
   selects the MEMC page size from the result (8 KB for 1 MB, 16 KB for
-  2 MB, 32 KB for 4 MB and up). Programs get one block from &8000: 640 KB
-  on a 1 MB machine, 1376 KB with 2 MB and 3168 KB with 4 MB. The kernel's
+  2 MB, 32 KB for 4 MB and up). Programs get one block from &8000. The kernel's
   module area is at &1800000, the heap for loaded modules at &1840000
-  (128 KB, 256 KB with 2 MB, 512 KB with 4 MB) and the screen just below
-  &2000000. The screen has 160 KB with 1 MB and 320 KB with more, always:
-  `*Configure ScreenSize` and `OS_ChangeDynamicArea` for it are missing.
+  (128 KB, 256 KB with 2 MB, 512 KB with 4 MB, and what `*Configure RMASize`
+  adds) and the screen just below &2000000.
+- **Memory areas** (`rom/c/areas.c`): the screen has 160 KB, or what
+  `*Configure ScreenSize` says, up to 160 KB with 1 MB and 320 KB with more.
+  Modes 21, 24 and 28 need more than 160 KB. `OS_ChangeDynamicArea` changes the
+  size of the module area, the screen, the sprite area and the RAM disc, and the
+  module area
+  grows by itself when no program outside the desktop is in the way.
+  `*Configure SystemSize` is only kept. The screen is the first memory of the
+  machine, at physical &2000000, as in RISC OS 2: games count on that.
   512 KB machines are not supported (Arculator has no 4 KB CAM decode).
 - **Exceptions:** the ARM2 vector table is complete: undefined instruction,
   prefetch abort, data abort and address exception print a RISC OS-style
@@ -55,8 +61,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
   menu leads to the prompt too. If the memory is blank it gets the defaults.
 - **`*Configure` and `*Status`** know all options of RISC OS 2 but `Baud`,
-  `Data`, `ScreenSize`, `SystemSize`, `RMASize` and those of the network, and
-  they have an effect: `Country`, `Mode`, `TV`, `Sync`, `Scroll`, `Caps`, `ShCaps`,
+  `Data` and those of the network, and they have an effect: `Country`, `Mode`, `TV`, `Sync`, `Scroll`, `Caps`, `ShCaps`,
   `Loud`, `SoundDefault`, `MouseStep`, `FileSystem`, `Drive`, `Dir`, `Step`,
   `HardDiscs`, `DumpFormat`, `SpriteSize`, `FontMax` to `FontMax5`, `WimpMode`,
   `WimpFlags` (which drags show the whole window, and the beep) and others. Only
@@ -128,8 +133,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   directory such as `!App` runs its `!Run` file. A file of another type is run
   by `Alias$@RunType_xxx`; Obey, Command and Text files need no such variable.
   `Alias$Name` makes a command, and `%Name` ignores it. `*Obey` takes `-v`
-  and parameters, and sets `Obey$Dir`. A program that calls `*Obey` gets its
-  commands done after it ends, not before the call returns.
+  and parameters, and sets `Obey$Dir`. Its commands are done before the call
+  returns, except when there are so many files inside others that the stack is
+  nearly full. Files of type &FFC (Transient) run in the module area.
 - **Programs:** `Name`, `*Run Name` and `/Name` load Absolute (&FF8) files and
   files with load/execution addresses from ADFS and run them in USR mode.
   A program can install error, escape and exit handlers with `OS_Control`
@@ -335,6 +341,21 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 
 ## Real software tried
 
+By hand in Arculator, on an A3000 with 4 MB, with discs that are free to
+download and are not in this repository:
+
+- **Poizone**, a game: plays a level.
+- **MegaDemo** (Arc Angels): the menu works with the mouse, and the parts tried
+  start.
+- **The Rolling Ball Demonstration** (J. P. Doherty): runs, on a machine with 4 MB.
+- **Rotating3D** and other demos by Paolo Baerlocher: they need a RAM disc of 72 KB. `JUMP12` still stops with an abort, and
+  `WaterDEMO` wants 480 KB of screen memory.
+- **The Acorn User disc of February 1994:** its menu and windows, the read-only
+  ArcFS 0.63 (archives open as directories in the desktop), `!Stroke`,
+  `!FEMS`, the C interpreter and the texts. `!Larger` needs RISC OS 3.10. ArcFS
+  itself refuses `*Cat` on RISC OS 2. `FastWipe` and `FastForm` need the SWIs of
+  FileCore, which are missing.
+
 By hand, in a separate ARM2 emulator, with copies that are not in this
 repository:
 
@@ -493,7 +514,7 @@ The code of these three is in the space before the older code of the ROM, at
 &3800100, because the other C code did not leave room for them. More of the C
 code is at the end of the ROM, from &387BE00 on, and in three gaps between older
 tables (`rom/c/link.ld`). It is compiled to be small (`rom/c/build.sh`), but not
-BASIC and floating point, which have to be fast.
+floating point and BASIC, which have to be fast.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
@@ -531,7 +552,8 @@ behaviour no real Archimedes has:
 - There is only one layout of the keyboard.
 - `*Backup`, the podule commands and the commands of the network are missing.
 - The boot path still runs the self-test probes that write the marker
-  words at physical 0x100-0x1FF and 0x540-0x67F.
+  words at physical 0x100-0x1FF and 0x540-0x67F; later that memory moves up, to
+  make room for the screen.
 - 512 KB machines are not supported.
 - The floppy driver now moves the heads as a real WD1772 needs it (it once
   relied on emulators), but discs have not been tried on a real Archimedes.

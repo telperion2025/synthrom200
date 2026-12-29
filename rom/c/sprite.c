@@ -31,6 +31,25 @@ void *sprite_area(u32 *size)
     return (void *)SYSTEM;
 }
 
+/* bytes more, or fewer if less than 0, for OS_ChangeDynamicArea -> how many it
+ * was.  The sprites stay, and move to another block. */
+u32 sprite_change(int bytes)
+{
+    u32 *area = (u32 *)SYSTEM, *to, size = area ? area[0] : 0, used = area ? area[3] : 16, now;
+    now = bytes < 0 && (u32)-bytes > size ? 0 : size + bytes;
+    if (bytes < 0 && now < used) now = used > 16 ? (used + 3) & ~3u : 0;
+    if (now == size) return 0;
+    if (!(to = now ? get_room(now) : 0) && now) return 0;
+    if (to) {
+        if (area) mem_copy(to, area, used);
+        else { to[1] = 0; to[2] = to[3] = 16; }
+        to[0] = now;
+    }
+    SYSTEM = (u32)to;
+    if (area) give_back(area);
+    return now > size ? now - size : size - now;
+}
+
 static err op(u32 *r, u32 reason, const void *r2, const void *r3)
 {
     r[0] = reason;
