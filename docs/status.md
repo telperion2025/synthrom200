@@ -92,8 +92,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   IrqV, EventV and TickerV and of devices (`OS_ClaimDeviceVector`) get
   interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
 - **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
-  `OS_SerialOp` finds no device, `OS_ChangedBox` gives the
-  whole screen.
+  `OS_ChangedBox` gives the whole screen.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. Files are looked for along
   `File$Path`, a path or a variable given to `OS_File` 12 to 15 or
@@ -206,12 +205,21 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   138, 145 and 152, event 0 when it is empty) to the parallel port, which
   works from interrupts. `*FX 5` and `*Configure Print` choose the printer: 0
   is none, 1 the parallel port, and 3 to 255 the file or device that
-  `PrinterType$n` names. 2, the serial port, gives an error. A file system
+  `PrinterType$n` names, and 2 the serial port. A file system
   `printer:` takes files, with `printer#parallel:` and other names for one
   printer. A printer that does not answer holds up a program when the buffer
   is full; Escape stops that. After an error `VDU 2` is off. The port has been
   tried only on Arculator with a printer added for the tests, not on a real
   machine. There are no printer drivers, so nothing prints graphics.
+- **Serial port** (`rom/c/serial.c`): the 6551, at 75 to 19200 baud in all
+  formats, with `OS_SerialOp` 0 to 6, `OS_Byte` 2, 3, 5, 7, 8, 156, 181, 192,
+  203 and 204, buffers 1 and 2 of the calls for buffers, event 7 for errors,
+  `*Configure Baud` and `Data` and the file system `serial:`. The handshake is
+  RTS and CTS, or XON and XOFF. A character with an error raises the event and
+  is not kept. When the rates for receiving and sending differ, the first
+  comes from a timer, and above 4800 baud it is up to 9% off. A machine
+  without the chip gives an error. Tried only on Arculator with a serial port
+  added for the tests (`scripts/serial6551.c`), not on a real machine.
 - **RAM disc** (`rom/c/ramdisc.c`): `RAM::RamDisc0.$`, or `RAM:` for its current
   directory. `*Configure RamFsSize <size>K` gives its size from the next hard
   reset on; without K the number is that of memory pages. At first there is

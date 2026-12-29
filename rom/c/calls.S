@@ -19,12 +19,13 @@
         .word   k_ram_area, k_filing_system
         .word   k_disc_map, k_address, k_set_option
         .word   k_fs_call, k_fs_command, k_fs_look, k_fs_whole, k_fs_base
-        .word   k_print, k_print_char, k_print_type, k_print_buffer, k_print_flush, k_print_go
+        .word   k_print, k_print_char, k_print_type, k_print_buffer, k_flush, k_print_go
         .word   k_mode_check, k_first_mode, k_country_byte, k_plug_in, k_modules, k_help, k_tidy
         .word   k_shown, k_set_dir, k_mounted, k_dismounted, k_show_char, k_keep_regs, k_plot_sprite
         .word   k_redirect, k_redirect_start, k_redirect_handler, k_redirect_none, k_alias_lines
         .word   k_obey_line, k_obey_end, k_closed, k_out, k_plot, k_input_end, k_escaped
         .word   k_typed, k_next_key, k_byte, k_readline, k_copy_end, k_scrolled
+        .word   k_serial_go, k_serial_op, k_serial_byte, k_serial_out, k_escape_char
         .word   k_heap_back, k_heap_grow, k_transient
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a

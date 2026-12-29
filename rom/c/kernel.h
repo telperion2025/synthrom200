@@ -127,4 +127,15 @@ void redirect_off(void);
 int redirected(void);                           /* the output */
 void k_redirect_none(void);
 void k_closed(u32 handle);
+u32 k_print_next(u32 take);                     /* printer.c */
+int k_print_pause(void);
+void k_print_flush(void);
+void serial_reset(u32 baud, u32 data);          /* serial.c */
+int serial_there(void);
+void k_serial_go(void);
+u32 k_serial_next(void);
+u32 k_serial_buffer(u32 n, u32 why, u32 c);
+void k_serial_out(u32 c);
+const oserror *serial_none(void);
+void k_flush(u32 n);
 #endif
