@@ -17,7 +17,7 @@ typedef const oserror *err;
 #define RECORD(i)  (0x5300 + 32 * (i))
 #define IN_MODULE  0x3600u                      /* OC_MODULE: the data of such a file */
 
-enum { ADFS = 8, RAMFS = 23, PATH = 127, MODULES = 8, SLOTS = 16 };
+enum { ADFS = 8, RAMFS = 23, PATH = 127, MODULES = 9, SLOTS = 16 };
 enum { FILE = 1, DIRECTORY = 2, READ_WRITE = 3, LOCKED = 8 };
 
 /* A filing system of a module, from the block it gave to OS_FSControl 12.
@@ -40,6 +40,7 @@ err fs_enter(u32 routine, u32 private, u32 *r); /* calls.S: r0-r7, then flags */
 err fs_func(fsystem *s, u32 why, u32 a, u32 b);
 err fs_func_name(fsystem *s, u32 why, const char *name, const char *with);
 fsystem *fs_of(const char *name);               /* 0: ADFS or RAM */
+int fs_like(const char *pattern, const char *s); /* s ends with 0 */
 void fs_close_files(fsystem *s);
 int fs_same(const char *a, const char *b, int into);
 /* redirect.c: the devices are like filing systems of modules */
@@ -50,6 +51,10 @@ err device_call(const fsystem *s, u32 which, u32 *r);
 /* printer.c */
 err printer_call(u32 which, u32 *r);
 err serial_call(u32 which, u32 *r);             /* serial.c */
+/* deskfs.c */
+extern const fsystem desk_device;               /* the last one of systems */
+extern u32 desk_directory;                      /* what is selected there */
+err desk_call(u32 which, u32 *r);
 /* fscontrol.c */
 /* An error takes only as much room as its text. */
 #define ERR(name, number, text) \

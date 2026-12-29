@@ -86,7 +86,8 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(10, 0x780));
     static const struct { uint8_t code; const char *to; } codes[] = {
         { 0, "by_version" }, { 5, "by_printer" }, { 128, "by_space" }, { 15, "by_flush_all" }, { 21, "by_flush" }, { 19, "by_sync" },
-        { 20, "by_font" }, { 25, "by_font" }, { 106, "by_pointer" },
+        { 20, "by_country" }, { 25, "by_country" }, { 70, "by_country" }, { 71, "by_country" },
+        { 114, "by_country" }, { 144, "by_country" }, { 106, "by_pointer" },
         { 112, "by_bank" }, { 113, "by_shown" },
         { 117, "by_c" }, { 121, "by_scan" }, { 122, "by_scan_most" },
         { 127, "by_eof" }, { 134, "by_c" }, { 165, "by_c" }, { 135, "by_c" }, { 216, "by_c" },
@@ -200,18 +201,6 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(1, 5));
     I(COND_LO(A_CMP_R(0, 4)));
     BEQ("by_sync_wait");
-    B("oc_ret");
-
-    /* 20, 25: the characters as they were at the start */
-    L("by_font");
-    ROMADDR(4, R2_FONT_OFF);
-    I(A_MOV_IMM(5, 0x7400));
-    I(A_ADD_IMM(7, 5, 224 * 8));
-    L("by_font_word");
-    I(A_LDR_POST(0, 4, 4));
-    I(A_STR_POST(0, 5, 4));
-    I(A_CMP_R(5, 7));
-    BLO("by_font_word");
     B("oc_ret");
 
     /* 112, 113: the bank of the screen that is written to, or is shown.  They

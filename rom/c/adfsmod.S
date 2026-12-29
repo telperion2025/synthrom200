@@ -2,51 +2,26 @@
 @ adfsmod.S - the header of the module ADFS: commands for discs.  The rest of
 @ the filing system is not a module here.
         .syntax unified
+        .set    OWN, 0x80000000         @ only while this filing system is selected
         .arch   armv2
         .arm
         .section .modules, "a"
         .word   adfs_module
 
-        .text
-        .align  2
-        .global adfs_module
-adfs_module:
-        .word   0, 0, 0, 0
-        .word   a_title - adfs_module, a_help - adfs_module
-        .word   a_commands - adfs_module, 0, 0, 0, 0
-a_title: .asciz "ADFS"
-a_help: .asciz  "ADFS\t\t2.00 (27 Dec 2026) synthrom200"
-        .align  2
-a_commands:
-        .asciz  "Format"
-        .align  2
-        .word   c_format - adfs_module, 0x00040001, s_format - adfs_module, h_format - adfs_module
-        .asciz  "Verify"
-        .align  2
-        .word   c_verify - adfs_module, 0x00010000, s_verify - adfs_module, h_verify - adfs_module
-        .word   0
-h_format:
-        .ascii  "*Format makes a floppy disc ready for use.  All that was on it is lost.\r"
-        .ascii  "L: 640K, 47 files in a directory; D: 800K, 77 files; E: the same, and files\r"
-        .ascii  "need not be in one piece.  Without a letter it is E.\r"
-        .ascii  "Y at the end: do not ask first.\r"
-s_format: .asciz "Syntax: *Format <drive> [L|D|E [<name>]] [Y]"
-h_verify:
-        .ascii  "*Verify reads all of a disc, and tells where it is damaged.\r"
-s_verify: .asciz "Syntax: *Verify [<disc>]"
-        .align  2
+        .include "header.S"
 
-        .macro  command name, function
-\name:
-        stmfd   sp!, {lr}
-        ldr     r12, =\function
-        mov     lr, pc
-        mov     pc, r12
-        cmp     r0, #0
-        ldmfd   sp!, {lr}
-        orrsne  pc, lr, #0x10000000
-        bicseq  pc, lr, #0x10000000
-        .ltorg
-        .endm
-        command c_format, format_command
-        command c_verify, verify_command
+        header  adfs, "ADFS", "ADFS\t\t2.00 (29 Dec 2026) synthrom200"
+        entry   adfs, "Back", back_command, 0, 0, "", "swaps the current and the previous directory.", flags=OWN
+        entry   adfs, "Bye", bye_command, 0, 0, "", "closes all files and forgets the directories.", flags=OWN
+        entry   adfs, "CheckMap", checkmap_command, 0, 1, " [<disc>]", "tells whether the map of a disc fits its directories.", flags=OWN
+        entry   adfs, "Defect", defect_command, 2, 2, " <disc> <address>", "keeps a damaged place of a disc in E format from being used. A file there has to be deleted first.", flags=OWN
+        entry   adfs, "Format", format_command, 1, 4, " <drive> [L|D|E [<name>]] [Y]", "makes a floppy disc ready for use. All that was on it is lost.\rL: 640K, 47 files in a directory; D: 800K, 77 files; E: the same, and files\rneed not be in one piece.  Without a letter it is E.\rY at the end: do not ask first."
+        entry   adfs, "NameDisc", namedisc_command, 2, 2, " <disc> <name>", "gives a disc another name.", flags=OWN
+        entry   adfs, "NameDisk", namedisc_command, 2, 2, " <disc> <name>", "is *NameDisc.", flags=OWN
+        entry   adfs, "NoDir", nodir_command, 0, 0, "", "leaves the current directory unset.", flags=OWN
+        entry   adfs, "NoLib", nolib_command, 0, 0, "", "leaves the library unset.", flags=OWN
+        entry   adfs, "NoURD", nourd_command, 0, 0, "", "leaves the user root directory unset.", flags=OWN
+        entry   adfs, "Title", title_command, 0, 255, " [<text>]", "gives the current directory a title.", flags=OWN
+        entry   adfs, "URD", urd_command, 0, 1, " [<directory>]", "sets the user root directory, which & stands for.", flags=OWN
+        entry   adfs, "Verify", verify_command, 0, 1, " [<disc>]", "reads all of a disc, and tells where it is damaged."
+        .word   0

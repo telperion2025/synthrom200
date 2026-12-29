@@ -459,6 +459,7 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* None: these are there from the start. */
     static const struct { uint8_t type; const char *label, *text; } start[] = {
         { 0xEB, "st_type_obey", "Obey %*0" },
+        { 0xED, "st_type_palette", "WimpPalette %0" },
         { 0xFA, "st_type_module", "RMRun %*0" },
         { 0xFB, "st_type_basic", "BASIC -quit \"%0\" %*1" },
         { 0xFE, "st_type_exec", "Exec %*0" },

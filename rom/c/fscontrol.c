@@ -194,7 +194,10 @@ void fs_reset(u32 soft)
 {
     fs_selected();
     gone = 0;
-    if (!soft) mem_set(systems, 0, sizeof systems);
+    if (soft) return;
+    mem_set(systems, 0, sizeof systems);
+    systems[MODULES - 1] = (fsystem *)&desk_device;
+    desk_directory = 0;
 }
 
 /* What comes before a name: "adfs:", "adfs#field:", "-adfs-" or
@@ -279,7 +282,8 @@ static err add_system(u32 base, u32 block, u32 private)
     u32 n = system_name(name, 1), i, at = MODULES, r[11] = { 6, 0, 0, sizeof(fsystem) };
     fsystem *s;
     if (!n) return E(bad_system);
-    if (is_name("adfs", name, n) || is_name("ram", name, n)) return fs_exists;
+    if (is_name("adfs", name, n) || is_name("ram", name, n)
+        || is_name(desk_device.name, name, n)) return fs_exists;
     for (i = MODULES; i--; ) if (!systems[i]) at = i;
     i = place(name, n);
     if (i < MODULES) at = i;                    /* it comes in its place */
@@ -310,7 +314,7 @@ static err remove_system(u32 name)
     u32 n, i, r[11] = { 7 };
     if (name < 0x100 || !(n = system_name(s, 1))) return E(bad_system);
     i = place(s, n);
-    if (i == MODULES) return 0;                 /* never a reason not to end */
+    if (i >= MODULES - 1) return 0;             /* never a reason not to end */
     fs_close_files(systems[i]);
     if (back == 3 + i) back = 0;
     if (active == systems[i]) {

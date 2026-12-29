@@ -241,12 +241,18 @@ static void key_pressed(u32 key)
 
 /* ---- dragging ---- */
 
+/* *Configure WimpFlags: a bit for each of the first four; the window follows
+ * the mouse, and no box is shown.  Bit 4: no beep with an error. */
+#define WIMP_FLAGS BYTE(0xD00 + 194)
+static int at_once(void)
+{
+    return W->drag.type < D_BOX && WIMP_FLAGS >> (W->drag.type - 1) & 1;
+}
 /* The box while dragging is drawn by inverting it, so that drawing it once
  * more takes it away. */
 void show_drag(int on)
 {
-    if (W->drag.shown == on || (on && (!W->drag.type || W->drag.type >= D_POINT
-        || W->drag.type == D_HSLIDER || W->drag.type == D_VSLIDER))) return;
+    if (W->drag.shown == on || (on && (!W->drag.type || W->drag.type >= D_POINT || at_once()))) return;
     W->drag.shown = on;
     whole_screen();
     box b = W->drag.b;
@@ -272,6 +278,34 @@ static void drag_window(window *w, int type)
     W->drag.b = type == D_MOVE || type == D_SIZE ? outline(w)
         : slider_box(w, type == D_VSLIDER ? P_VBAR : P_HBAR);
     W->drag.shown = 0;
+}
+/* The lowest place of a slider, and how far it can go */
+static int slider_room(window *w, int up, int *low)
+{
+    int part = up ? P_VBAR : P_HBAR;
+    box o = part_box(w, part), s = slider_box(w, part);
+    *low = up ? o.y0 + 2 * W->dy : o.x0 + 2 * W->dx;
+    return up ? o.y1 - o.y0 - (s.y1 - s.y0) - 4 * W->dy : o.x1 - o.x0 - (s.x1 - s.x0) - 4 * W->dx;
+}
+/* Asks for the window to be as the box is: a drag of type 1 to 4. */
+static void drag_window_to(window *w, int type, box b)
+{
+    box v = w->vis;
+    if (type == D_MOVE || type == D_SIZE) {
+        box o = outline(w);
+        v.x0 += b.x0 - o.x0; v.x1 += b.x1 - o.x1; v.y0 += b.y0 - o.y0; v.y1 += b.y1 - o.y1;
+        if (!mem_cmp(&v, &w->vis, sizeof v)) return;
+        w->flags &= ~W_FULL;
+        ask_open(w, v, w->sx, w->sy, place_of(w));
+        return;
+    }
+    int up = type == D_VSLIDER, low, room = slider_room(w, up, &low);
+    int all = up ? w->extent.y1 - w->extent.y0 - (v.y1 - v.y0) : w->extent.x1 - w->extent.x0 - (v.x1 - v.x0);
+    int at = (up ? b.y0 : b.x0) - low;
+    if (room <= 0) return;
+    at = (all / room) * at + all % room * at / room;
+    if (up) ask_open(w, v, w->sx, w->extent.y0 + at + v.y1 - v.y0, place_of(w));
+    else ask_open(w, v, w->extent.x0 + at, w->sy, place_of(w));
 }
 /* Follows the mouse. */
 void drag_step(void)
@@ -313,22 +347,11 @@ void drag_step(void)
             }
             break;
         case D_HSLIDER: case D_VSLIDER: {
-            int up = W->drag.type == D_VSLIDER, part = up ? P_VBAR : P_HBAR;
-            box o = part_box(w, part), s = slider_box(w, part);
-            int room = up ? o.y1 - o.y0 - (s.y1 - s.y0) - 4 * W->dy
-                          : o.x1 - o.x0 - (s.x1 - s.x0) - 4 * W->dx;
-            int all = up ? w->extent.y1 - w->extent.y0 - (w->vis.y1 - w->vis.y0)
-                         : w->extent.x1 - w->extent.x0 - (w->vis.x1 - w->vis.x0);
-            int at = up ? W->drag.b.y0 + dy - o.y0 - 2 * W->dy : W->drag.b.x0 + dx - o.x0 - 2 * W->dx;
+            int up = W->drag.type == D_VSLIDER, low, room = slider_room(w, up, &low);
             if (room <= 0) return;
-            at = between(at, 0, room);
-            at = (all / room) * at + all % room * at / room;
-            if (up) ask_open(w, w->vis, w->sx, w->extent.y0 + at + w->vis.y1 - w->vis.y0, place_of(w));
-            else ask_open(w, w->vis, w->extent.x0 + at, w->sy, place_of(w));
-            W->drag.b = moved(W->drag.b, up ? 0 : dx, up ? dy : 0);
-            W->drag.x = W->mx;
-            W->drag.y = W->my;
-            return;
+            if (up) b = moved(b, 0, between(b.y0 + dy, low, low + room) - b.y0);
+            else b = moved(b, between(b.x0 + dx, low, low + room) - b.x0, 0);
+            break;
         }
         }
         if (b.x0 != W->drag.b.x0 || b.y0 != W->drag.b.y0 || b.x1 != W->drag.b.x1 || b.y1 != W->drag.b.y1) {
@@ -339,6 +362,7 @@ void drag_step(void)
             W->drag.y += b.y0 - W->drag.b.y0;
             W->drag.b = b;
         }
+        if (at_once() && !w->owner->events) drag_window_to(w, W->drag.type, b);
     }
     show_drag(1);
 }
@@ -349,13 +373,8 @@ static void drag_ends(void)
     box b = W->drag.b;
     show_drag(0);
     W->drag.type = 0;
-    if (type == D_MOVE || type == D_SIZE) {
-        box o = outline(w), v = w->vis;
-        v.x0 += b.x0 - o.x0; v.x1 += b.x1 - o.x1; v.y0 += b.y0 - o.y0; v.y1 += b.y1 - o.y1;
-        if (mem_cmp(&v, &w->vis, sizeof v)) {
-            w->flags &= ~W_FULL;
-            ask_open(w, v, w->sx, w->sy, place_of(w));
-        }
+    if (type && type < D_BOX) {
+        drag_window_to(w, type, b);
     } else if (type >= D_BOX) {
         if (type == D_POINT) b = (box){ W->mx, W->my, W->mx, W->my };
         if (b.x0 > b.x1) { int t = b.x0; b.x0 = b.x1; b.x1 = t; }
@@ -899,6 +918,7 @@ static int error_box(const oserror *e, u32 flags, const char *name)
         os(OS_NewLine, 0, 0, 0, 0);
         return 1;
     }
+    if (!(WIMP_FLAGS & 16)) os(0x100 + 7, 0, 0, 0, 0);
     finish_redraw();
     show_drag(0);
     W->drag.type = 0;

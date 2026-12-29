@@ -392,6 +392,19 @@ void sound_reset(void)
     configure(r);
 }
 
+static void speaker(u32 on)
+{
+    SPEAKER = on ? 0 : 0x20;
+    IOC(0) = 0xDF | SPEAKER;
+}
+/* *Configure SoundDefault, when its memory has been read */
+void sound_default(u32 v)
+{
+    speaker(v >> 7);
+    set_volume((v >> 4 & 7) * 16 + 15);
+    attach(0, (v & 15) + 1);
+}
+
 /* VDU 7, as OS_Byte 211 to 214 say */
 void k_bell(void)
 {
@@ -411,11 +424,6 @@ static u32 on_off(u32 want, u32 is, void (*set)(u32))   /* 1 = off, 2 = on */
 {
     if (want == 1 || want == 2) set(want - 1);
     return is ? 2 : 1;
-}
-static void speaker(u32 on)
-{
-    SPEAKER = on ? 0 : 0x20;
-    IOC(0) = 0xDF | SPEAKER;
 }
 static err attach_named(u32 *r)
 {

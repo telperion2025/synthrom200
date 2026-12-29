@@ -108,6 +108,9 @@ jobs:
         run: sh scripts/arculator-test.sh
       - name: Redirect commands and use the devices and function keys
         run: python3 scripts/camp/programs.py redirecting
+      - name: Type the commands of the other modules and the settings
+        if: success() || failure()
+        run: python3 scripts/camp/programs.py commands
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

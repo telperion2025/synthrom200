@@ -7,6 +7,7 @@
  */
 #include "kernel.h"
 #include "desktop.h"
+#include "command.h"
 
 /* ---- what the filer uses too ---- */
 
@@ -271,6 +272,14 @@ static void pull(void)
     rows_changed(0);
 }
 
+static void do_command(char *line)
+{
+    u32 r[11] = { (u32)line };
+    err e = swi(OS_CLI, r);
+    if (!e) return;
+    os(OS_Write0, (u32)e->text, 0, 0, 0);
+    os(OS_NewLine, 0, 0, 0, 0);
+}
 /* F12: commands until an empty line.  When a command was a program, this is
  * called again. */
 static void command_line(void)
@@ -280,18 +289,38 @@ static void command_line(void)
     command_window(1);
     for (;;) {
         u32 r[11] = { (u32)line, 255, ' ', 255 };
-        err e;
         os(OS_WriteC, '*', 0, 0, 0);
         if (swi(OS_ReadLine, r) || (r[10] & CARRY) || !r[1]) break;
         line[r[1]] = 0;
-        r[0] = (u32)line;
-        e = swi(OS_CLI, r);
-        if (e) {
-            os(OS_Write0, (u32)e->text, 0, 0, 0);
-            os(OS_NewLine, 0, 0, 0, 0);
-        }
+        do_command(line);
     }
     command_window(~0u);
+}
+/* *ShellCLI and *GOS: the same in the desktop.  Outside it, *Quit or a program
+ * ends it, and an empty line if blank_ends; Escape then too, and if it is -1. */
+void command_loop(int blank_ends)
+{
+    if (W) { complain(start_code(command_line, "Command line", 1)); return; }
+    command_prompt("*", blank_ends, 0);
+}
+/* Takes commands until *end is not 0, if there is one */
+void command_prompt(const char *prompt, int blank_ends, volatile const u32 *end)
+{
+    char line[256];
+    while (!end || !*end) {
+        u32 r[11] = { (u32)line, 255, ' ', 255 };
+        os(OS_Write0, (u32)prompt, 0, 0, 0);
+        if (swi(OS_ReadLine, r)) return;
+        if (r[10] & CARRY) {                    /* Escape */
+            os(OS_Byte, 126, 0, 0, 0);
+            os(OS_NewLine, 0, 0, 0, 0);
+            if (blank_ends) return;
+            continue;
+        }
+        if (!r[1] && blank_ends > 0) return;
+        line[r[1]] = 0;
+        do_command(line);
+    }
 }
 
 void manager_task(void)

@@ -70,6 +70,12 @@
 #define VD_POINTX  0x100u       /* where the pointer is for pixel 0, 0 of the */
 #define VD_POINTY  0x104u       /* screen, for the VIDC; see c/kernel.c */
 #define VD_MONO    0x108u       /* not 0: mode 23, 4 pixels in one of the VIDC */
+#define VD_SHADOW  0x110u       /* not 0: the second bank for this mode, 128 + it */
+#define VD_HOLD    0x114u       /* bit 0: NoScroll, VDU 23,16; bit 1: a new line is due */
+#define VD_SYSTEM  0x118u       /* the system sprite area, or 0 */
+#define VD_CHOSEN  0x11Cu       /* the sprite that PLOT 232 to 239 draw: its area,
+                                 * and where it is; or 0 and its name.  See
+                                 * c/sprite.c */
 #define VD_EDGEY   0x10Cu       /* the first row of those at VD_EDGE */
 #define VD_CURSOR  0x0F8u       /* not 0: the text cursor is on the screen; see
                                  * c/kernel.c, and VD_APPEND in oscalls.h */
@@ -275,7 +281,23 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(1, 0));
     SV(1, VD_COUNT);
     B("x_done");
+    L("vd_do_held");                            /* a new line is due: VDU 8 to 13 and */
+    I(A_CMP_IMM(0, 25));                        /* those from 26 on take its place */
+    BHI("vd_do_clear");
+    I(A_SUB_IMM(3, 0, 8));
+    I(A_CMP_IMM(3, 5));
+    BHI("vd_do_go");
+    L("vd_do_clear");
+    I(A_BIC_IMM(2, 2, 2));
+    SV(2, VD_HOLD);
+    I(A_CMP_IMM(0, 8));                         /* VDU 8 only takes it back */
+    I(COND_EQ(A_MOV_IMM(0, 0)));
+    B("vd_do_go");
     L("vd_do");
+    V(2, VD_HOLD);
+    I(A_TST_IMM(2, 2));
+    BNE("vd_do_held");
+    L("vd_do_go");
     V(1, VD_FLAGS);
     I(A_TST_IMM(1, 2));                         /* 1 to 3 are not about the screen */
     I(COND_NE(A_CMP_IMM(0, 6)));
@@ -304,7 +326,11 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(10, 0x780));
     I(A_CMP_IMM(0, 127));
     BNE("vd_char_show");
-    CALL("vd_8");
+    V(2, VD_HOLD);
+    I(A_TST_IMM(2, 2));
+    I(A_BIC_IMM(2, 2, 2));
+    SV(2, VD_HOLD);
+    TO(0x0B000000u, "vd_8");                    /* BLEQ */
     V(1, VD_FLAGS);
     I(A_TST_IMM(1, 1));
     BNE("vd_char_wipe");
@@ -317,8 +343,27 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_char_show");
     I(A_TST_IMM(1, 1));
     BNE("vd_char_graphic");
+    V(2, VD_HOLD);
+    I(A_CMP_IMM(2, 0));
+    BNE("vd_char_hold");
     CALL("vd_draw");
     CALL("vd_forward");
+    B("x_done");
+    /* NoScroll: the new line after the last column waits for a character. */
+    L("vd_char_hold");
+    PUSH(0x0001u);
+    I(A_TST_IMM(2, 2));
+    I(A_BIC_IMM(2, 2, 2));
+    SV(2, VD_HOLD);
+    TO(0x1B000000u, "vd_forward");
+    POP(0x0001u);
+    CALL("vd_draw");
+    I(A_LDR(1, 10, B_X));
+    I(A_LDR(2, 10, B_RIGHT));
+    I(A_CMP_R(1, 2));
+    I(COND_EQ(A_MOV_IMM(1, 3)));
+    I(COND_EQ(A_STR(1, 11, VD_HOLD)));
+    TO(0x1B000000u, "vd_forward");
     B("x_done");
     L("vd_char_graphic");
     CALL("vd_draw_graphic");
@@ -1095,6 +1140,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(1, 5));
     I(COND_LO(A_MOV_REG(0, 9)));
     BLO("kc_vdu23");
+    I(A_CMP_IMM(0, 16));
+    I(COND_NE(A_CMP_IMM(0, 27)));               /* or a sprite */
+    I(COND_EQ(A_MOV_REG(0, 9)));
+    BEQ("kc_vdu23");
     I(A_CMP_IMM(0, 17));
     BEQ("vd_23_tint");
     I(A_CMP_IMM(0, 6));
@@ -1161,6 +1210,8 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_22");
     PUSH(0x4000u);
     I(A_LDRB(0, 9, 0));
+    I(A_AND_IMM(1, 0, 0x80));
+    SV(1, VD_SHADOW);
     I(A_BIC_IMM(0, 0, 0x80));
     PUSH(0x0001u);
     CALL("sp_screen");
@@ -1343,16 +1394,12 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(1, 5));
     CALL("vd_put_cursor");
     POP(0x8FF0u);
-    /* When the battery-backed memory has been read: a monitor that does not
-     * show the mode of the start gets one of its own.  Uses r0-r3, r12. */
+    /* When the battery-backed memory has been read: the mode that is configured,
+     * or one that the monitor shows.  Uses r0-r3, r12. */
     L("vd_monitor");
     PUSH(0x4000u);
-    I(A_MOV_IMM(0, 0x780));
-    I(A_LDR(0, 0, B_MODE));
-    PUSH(0x0001u);
-    CALL("kc_mode_check");
-    I(A_CMP_IMM(0, 0));
-    POP(0x0001u);
+    CALL("kc_first_mode");
+    I(A_CMN_IMM(0, 1));
     BEQ("vd_monitor_end");
     I(A_SWI(OS_WriteI + 22));
     SWI_(OS_WriteC);
@@ -2063,10 +2110,14 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         "pl_line", "pl_point", "pl_across", "pl_triangle", "pl_across", "pl_rectangle",
         "pl_across", "pl_parallel", "pl_across", "pl_flood", "pl_flood", "pl_circle",
         "pl_circle", "pl_arc", "pl_arc", "pl_arc", "pl_copy", "pl_ellipse", "pl_ellipse",
-        "pl_end", "pl_end", "pl_end", "pl_end", "pl_end", "pl_end" };
+        "pl_end", "pl_end", "pl_end", "pl_sprite", "pl_end", "pl_end" };
     for (unsigned i = 0; i < 32; i++) B(plots[i]);
     L("pl_end");
     POP(0x8FF0u);
+    L("pl_sprite");
+    I(A_MOV_REG(0, 10));
+    CALL("kc_plot_sprite");
+    B("pl_end");
     L("pl_point");
     CALL("gp_point");
     B("pl_end");
