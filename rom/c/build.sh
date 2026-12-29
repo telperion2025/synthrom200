@@ -5,6 +5,8 @@
 #
 #   sh rom/c/build.sh [output]
 #
+# What need not be fast is made small (-Os): the ROM is almost full.
+#
 # Later compilers cannot make code for the ARM2 any more: compiler.sh gets the
 # right one.
 set -eu
@@ -40,7 +42,8 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config path
         # The functions of the C library keep the condition flags and r10.
         # shellcheck disable=SC2086
         {
-            $CC $flags -ffixed-r10 -fno-optimize-sibling-calls \
+            case $name in clibtext|clibmath) more= ;; *) more=-Os ;; esac
+            $CC $flags $more -ffixed-r10 -fno-optimize-sibling-calls \
                 -S -o "$tmp/$name.s" "$name.c"
             sed -e 's/^\tmov\(..\)\{0,1\}\tpc, lr/\tmovs\1\tpc, lr/' \
                 -e 's/^\tldr\tpc, \[sp\], #4/\tldmfd\tsp!, {pc}^/' \
@@ -49,7 +52,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config path
         } &
         jobs="$jobs $!"
     else
-        case $name in fp|real|realfn) more=-ffixed-r10 ;; font|printer|config|manager|filer|wimp|wimpwin|wimpin|fscontrol|fsmodule) more=-Os ;; *) more= ;; esac
+        case $name in fp|real|realfn) more=-ffixed-r10 ;; basic|expr|fpe|draw|fontdraw|sound|voices|wimpdraw|wimpart|tokens|colour|hourglass) more= ;; *) more=-Os ;; esac
         # shellcheck disable=SC2086
         $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"
@@ -60,14 +63,14 @@ for job in $jobs; do wait "$job"; done
 # shellcheck disable=SC2086
 ${TOOLS}ld -T link.ld --gc-sections --no-warn-mismatch -Map "$tmp/map" \
     -o "$tmp/image.elf" $objects
-for part in image low; do
+for part in image low high; do
     ${TOOLS}objcopy -O binary -j ".$part" "$tmp/image.elf" "$tmp/$part.bin"
 done
-[ -z "${KEEP:-}" ] || cp "$tmp/image.elf" "$tmp/image.bin" "$tmp/low.bin" "$tmp/map" "$KEEP"
+[ -z "${KEEP:-}" ] || cp "$tmp/image.elf" "$tmp/image.bin" "$tmp/low.bin" "$tmp/high.bin" "$tmp/map" "$KEEP"
 {
     echo '/* SPDX-License-Identifier: Apache-2.0'
     echo ' * Made by build.sh from the C sources here.  Do not edit. */'
-    for part in image low; do
+    for part in image low high; do
         echo "static const uint32_t c_$part[] = {"
         od -An -v -tx4 -w32 "$tmp/$part.bin" | sed 's/ \([0-9a-f]\{8\}\)/0x\1,/g'
         echo '};'

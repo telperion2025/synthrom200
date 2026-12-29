@@ -1294,7 +1294,8 @@ static void check_layout(void)
         { "mode table",      0x71400u, 0x200u },
         { "font expansion",  0x72400u, 0x2000u },
         { "FS op table",     R2_FS_TABLE_OFF, R2_FS_TABLE_ENTRIES * 12u },
-        { "pow10 table",     0x7F000u, 0x28u },
+        { "pow10 table",     OC_POWERS, 0x28u },
+        { "C code",          CI_HIGH, sizeof c_high },
         { "SWI errors",      OC_ERRORS, E_COUNT * 36u },
         { "default handler", OC_DEFAULT, 32u },     /* and C_CALLS */
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
@@ -9565,7 +9566,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         rom[R2_VIDEO_TABLE_OFF / 4 + i] = r300_vidc_table[i];
     { static const uint32_t pw[10] = {1000000000u,100000000u,10000000u,1000000u,
         100000u,10000u,1000u,100u,10u,1u};
-      for (unsigned i=0;i<10;i++) rom[0x7F000u/4+i]=pw[i]; }
+      for (unsigned i=0;i<10;i++) rom[OC_POWERS/4+i]=pw[i]; }
     for (unsigned i = 0; i < sizeof r2_blank_table / sizeof r2_blank_table[0]; i++)
         rom[R2_FILL_TABLE_OFF / 4 + i] = r2_blank_table[i];
 
