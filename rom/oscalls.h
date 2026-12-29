@@ -36,6 +36,7 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_TEXT    0x7E00u      /* number as text, variable name to expand */
 #define OC_TAG     0x40u        /* +: number of the sector in OC_BUF + 1, or 0;
                                  * then the saved directory and return address */
+#define OC_POWERS  0x7BD80u     /* ROM offset: powers of ten */
 #define OC_NAME    0x7F00u      /* file name in use, ended by 0 */
 #define OC_HANDLES 16u
 #define OC_SLOTS   0x5100u
@@ -1945,7 +1946,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(COND_MI(A_MOV_IMM(1, 0)));
     I(COND_MI(A_SUB_REG(0, 1, 0)));
     I(A_MOV_IMM(1, ROM_BASE_ADDR));
-    I(A_ADD_IMM(1, 1, 0x7F000));                /* powers of ten, 1e9 to 1 */
+    I(A_ADD_IMM(1, 1, OC_POWERS & 0xFF000));
+    I(A_ADD_IMM(1, 1, OC_POWERS & 0xFFF));      /* powers of ten, 1e9 to 1 */
     I(A_MOV_IMM(2, 9));                         /* digits after this one */
     I(A_MOV_IMM(6, 0));                         /* 1 once a digit is written */
     L("oc_decimal_digit");

@@ -41,6 +41,7 @@
 #define CI_END     0x70000u
 #define CI_LOW     0x100u       /* and the rest of it */
 #define CI_LOW_END 0xD400u
+#define CI_HIGH    0x7BE00u
 #include "c/image.inc"
 
 #define V_FLAG     0x10000000u
@@ -110,6 +111,14 @@ static void md_c_image(uint32_t *rom, uint32_t end)
     _Static_assert(CI_LOW + sizeof c_low <= CI_LOW_END, "the C code at CI_LOW");
     memcpy(rom + CI_LOW / 4, c_low, sizeof c_low);
     memcpy(rom + CI_BASE / 4, c_image, sizeof c_image);
+    for (unsigned i = CI_HIGH / 4; i < 0x80000u / 4; i++) {
+        if (rom[i]) {
+            fprintf(stderr, "modules: the ROM is in use at %X\n", i * 4);
+            exit(1);
+        }
+    }
+    _Static_assert(CI_HIGH + sizeof c_high <= 0x80000u, "the C code at CI_HIGH");
+    memcpy(rom + CI_HIGH / 4, c_high, sizeof c_high);
 }
 
 static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)

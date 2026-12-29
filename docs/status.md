@@ -453,7 +453,10 @@ not known to be those of RISC OS 2. `POINT` and `TINT` in BASIC added the
 graphics origin twice until `BDraw` found it.
 
 The code of these three is in the space before the older code of the ROM, at
-&3800100, because the space for the other C code is almost full.
+&3800100, because the other C code did not leave room for them. More of the C
+code is at the end of the ROM, from &387BE00 on, and most of it is compiled to be
+small (`rom/c/build.sh`), but not BASIC, floating point, drawing and sound, which
+have to be fast.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
