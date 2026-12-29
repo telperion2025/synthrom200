@@ -567,6 +567,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* 13: to the start of the line */
     L("vd_13");
     PUSH(0x4000u);
+    CALL("kc_copy_end");
     CALL("vd_is_graphic");
     BNE("vd_13_graphic");
     I(A_LDR(0, 10, B_LEFT));
@@ -757,6 +758,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_scroll");
     PUSH(0x4FF0u);
     I(A_MOV_REG(4, 0));
+    CALL("kc_scrolled");
     CALL("vd_width");
     I(A_LDR(5, 10, B_TOP));
     I(A_LDR(6, 10, B_BOTTOM));
@@ -1321,7 +1323,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SV(0, VD_NEED);
     static const uint8_t first[][2] = { { 194, 25 }, { 195, 25 }, { 196, 32 }, { 197, 8 },
         { 211, 1 }, { 212, 144 }, { 213, 100 }, { 214, 6 },
-        { 220, 27 }, { 225, 1 }, { 226, 0x80 }, { 227, 0x90 }, { 245, 1 }, { 246, 10 },
+        { 220, 27 }, { 245, 1 }, { 246, 10 },
         { 247, 0xAA } };                        /* k_boot sets it to 1 */
     for (unsigned i = 0; i < sizeof first / sizeof first[0]; i++) {
         I(A_MOV_IMM(0, first[i][1]));
@@ -2670,6 +2672,11 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* OS_Plot: r0 = code, r1, r2 = point. */
     L("vd_swi_plot");
+    CALL("kc_plot");
+    I(A_CMP_IMM(0, 0));
+    BNE("oc_ret");
+    I(A_ADD_IMM(12, 13, F_R0));
+    I(A_LDM_NOWB(12, 0x0007u));
     VD(11);
     HIDE_CURSOR(12);
     CALL("vd_plot");
