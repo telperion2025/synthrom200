@@ -51,7 +51,7 @@ static void memc(u32 a)
 
 enum { NOWHERE = 0x1F00 };                      /* for pages not in use */
 
-static void set_page(u32 page, u32 address, u32 protection)
+static u32 page_word(u32 page, u32 address, u32 protection)
 {
     u32 shift = k.page_shift, l = address >> shift, word;
     if (shift == 15)
@@ -62,7 +62,11 @@ static void set_page(u32 page, u32 address, u32 protection)
         word = (l & 0x1FF) << 14 | (l >> 9 & 3) << 10 | (page & 0x1F) << 2 | (page >> 5 & 3);
     else
         word = (l & 0x3FF) << 13 | (l >> 10 & 3) << 10 | (page & 0x3F) << 1 | (page >> 6 & 1);
-    memc(0x03800000 | word | protection << 8);
+    return 0x03800000 | word | protection << 8;
+}
+static void set_page(u32 page, u32 address, u32 protection)
+{
+    memc(page_word(page, address, protection));
     k.map[page] = address >> 12;
 }
 
@@ -89,6 +93,36 @@ static void read_pages(void)
         else l = p - (end - 0x20000) - heap;
         k.map[i] = l >> 12;
     }
+    k_heap_back();
+}
+
+/* Programs that give the MEMC addresses themselves expect the screen at the
+ * start of RAM.  What the boot has there changes places with the end of its
+ * screen memory: the kernel's memory, and if that is larger than 160K the
+ * module area up to its blocks, too.  This is below 512K, for sound and
+ * pointer.  The first part of the boot undoes it after a soft reset. */
+void swap_pages(u8 *a, u8 *b, u32 size, u32 first, u32 second);
+static void screen_first(void)
+{
+    u8 *const ram = (u8 *)0x2000000;
+    u32 size = 1u << k.page_shift, i, l, more = RAM > 0x100000;
+    u32 screen = more ? 0x50000 : 0x28000, up = more ? 0x50000 : 0x30000;
+    u32 low = more ? 0x30000 : 0x28000;
+    WORD(0x01807F7C) = 0xA55A5AA5;              /* RS_LOW */
+    for (i = 0; i < low; i += size) {
+        u32 from = i >> k.page_shift, to = (i + up) >> k.page_shift;
+        l = (u32)k.map[from] << 12;
+        swap_pages(ram + i, ram + i + up, size, page_word(from, NOWHERE << 12, 3),
+                   page_word(to, l, i < 0x8000));
+        k.map[to] = l >> 12;
+        k.map[from] = NOWHERE;
+    }
+    if (more) mem_copy(ram, ram + 0x30000, 0x20000);
+    for (i = 0; i < screen; i += size) set_page(i >> k.page_shift, 0x2000000 - screen + i, 0);
+    WORD(0x7A0) = 0x2000000;                    /* where the screen driver draws */
+    memc(0x3600000);
+    memc(0x3620000);
+    memc(0x3640000 + ((WORD(0x7B0) - 16) >> 2));
 }
 
 /* For the window manager: address ~0 takes the page away. */
@@ -97,9 +131,12 @@ void k_put_page(u32 page, u32 address)
     if (address == ~0u) set_page(page, NOWHERE << 12, 3);
     else set_page(page, address, address >> 23 == 2 ? 2 : 0);   /* the RAM disc */
 }
+u32 k_address_of(u32 page)
+{
+    return k.map[page] == NOWHERE ? ~0u : (u32)k.map[page] << 12;
+}
 u32 k_page_shift(void) { return k.page_shift; }
 u32 k_pages(void) { return k.pages; }
-/* Of an address where a page starts, or in the first 32K of RAM. */
 u32 k_physical(u32 address)
 {
     u32 i, page = (1u << k.page_shift) - 1;
@@ -139,7 +176,7 @@ const oserror *k_read_map(swi_frame *f)
 const oserror *k_set_map(swi_frame *f)
 {
     for (const u32 *e = (const u32 *)f->r0; e[0] != ~0u; e += 3)
-        if (e[0] < k.pages && e[0] >= 0x8000u >> k.page_shift) {
+        if (e[0] < k.pages && !(k.map[e[0]] >= 0x1C00 && k.map[e[0]] < 0x1C08)) {  /* the stack */
             if (e[1] >= 0x2000000) set_page(e[0], NOWHERE << 12, 3);
             else set_page(e[0], e[1], e[2] & 3);
         }
@@ -287,7 +324,7 @@ static void show_pointer(void)
         start = VD_POINTY + y;
         end = start + height;
         WORD(VIDC) = 0x98000000u | (x & 0x7FF) << 13;
-        memc(0x03660000 + (((u32)k.image[n] - 0x1800000 + 0x28000) >> 2));
+        memc(0x03660000 + (k_physical((u32)k.image[n]) >> 2));
     }
     WORD(VIDC) = 0xB8000000u | (start & 0x3FF) << 14;
     WORD(VIDC) = 0xBC000000u | (end & 0x3FF) << 14;
@@ -314,7 +351,7 @@ unsigned long long k_mode_check(u32 mode)
         depth = mode > 28 ? 0 : MODES[mode][5];
         other = kind == 2 ? 23 : kind == 3 ? 25 + depth : like[depth];
     }
-    if (MODES[other][7] > (RAM > 0x100000 ? 0x50000 : 0x28000)) {
+    if (MODES[other][7] > screen_size()) {
         if (!why) why = ~1u;
         other = ~1u;
     }
@@ -490,7 +527,6 @@ void k_mode(void)
 }
 void k_start(void)
 {
-    u32 i;
     k.step_x = k.step_y = 2;
     k.hidden = 0;
     wimp_reset();
@@ -501,7 +537,7 @@ void k_start(void)
     /* What the MEMC's control register has held since the boot: OS mode, video
      * DMA, refresh in the flyback and the page size.  OS_UpdateMEMC uses it. */
     WORD(0x114) = 0x036E1500 | (k.page_shift - 12) << 2;
-    for (i = 0; i << k.page_shift < 0x8000; i++) set_page(i, k.map[i] << 12, 1);
+    screen_first();
     sound_reset();
     font_reset();
     hourglass_reset();

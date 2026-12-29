@@ -1210,6 +1210,25 @@ static uint32_t module_code_off(const char *name, uint32_t h)
 
 #include "oscalls.h"
 
+/* r3 = where the start of RAM was during the boot: screen_first of c/kernel.c
+ * moves it up.  For the handlers that count in the markers there.  Uses r5. */
+static void marker_base(uint32_t **cp, uint32_t *pcp)
+{
+    uint32_t *c = *cp;
+    *c++ = A_MOV_IMM(3, RMA_BASE);
+    *c++ = A_ADD_IMM(3, 3, RS_BASE - RMA_BASE);
+    *c++ = A_LDR(5, 3, RS_LOW);
+    *c++ = A_LDR(3, 3, RS_RAM);
+    *c++ = A_CMP_IMM(3, 0x100000);
+    *c++ = A_MOV_IMM(3, 0x02000000u);
+    *c++ = COND_HI(A_ADD_IMM(3, 3, 0x20000));
+    *c++ = A_ADD_IMM(3, 3, 0x30000);
+    *c++ = A_CMP_IMM(5, 0);
+    *c++ = 0x03A03402u;                         /* MOVEQ r3, #0x02000000 */
+    *cp = c;
+    *pcp += 40;
+}
+
 struct fixed_range { const char *name; uint32_t start, len; };
 
 static void check_layout(void)
@@ -1696,6 +1715,29 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ORR_REG(0, 0, 7); pc += 4;
     *c++ = A_STR(0, 0, 0); pc += 4;
 
+    /* While it runs, the screen is at the start of RAM and what the boot has
+     * there after it: c/kernel.c, screen_first.  They change places again. */
+    *c++ = A_MOV_IMM(5, 0x02000000u); pc += 4;
+    *c++ = A_CMP_IMM(4, 0x100000); pc += 4;
+    *c++ = A_ADD_IMM(6, 5, R2_SCREEN_OFF); pc += 4;
+    *c++ = COND_HI(A_ADD_IMM(6, 6, VIDEO_MORE - 0x8000)); pc += 4;
+    *c++ = A_MOV_IMM(9, 0x28000); pc += 4;
+    *c++ = COND_HI(A_ADD_IMM(9, 9, 0x8000)); pc += 4;
+    *c++ = A_ADD_IMM(1, 5, 0x28000); pc += 4;       /* the module area */
+    *c++ = COND_HI(A_ADD_IMM(1, 6, 0x28000)); pc += 4;
+    *c++ = A_ADD_IMM(1, 1, RS_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDR(3, 1, RS_LOW); pc += 4;
+    *c++ = A_CMP_R(3, 8); pc += 4;
+    *c++ = 0x1A000007u; pc += 4;                    /* BNE past the loop */
+    *c++ = A_MOV_IMM(3, 0); pc += 4;
+    *c++ = A_STR(3, 1, RS_LOW); pc += 4;
+    *c++ = A_LDR(0, 5, 0); pc += 4;
+    *c++ = A_LDR(12, 6, 0); pc += 4;
+    *c++ = A_STR_POST(12, 5, 4); pc += 4;
+    *c++ = A_STR_POST(0, 6, 4); pc += 4;
+    *c++ = A_SUBS_IMM(9, 9, 4); pc += 4;
+    *c++ = 0x1AFFFFF9u; pc += 4;                    /* BNE to the LDR */
+
     /* Was the machine running?  Then this is a soft reset, irq.h, or a hard
      * one.  r8 = what OS_Byte 253 will return. */
     *c++ = A_MOV_IMM(0, RMA_BASE); pc += 4;
@@ -1734,6 +1776,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(7, RMA_BASE); pc += 4;
     *c++ = A_ADD_IMM(7, 7, RS_BASE - RMA_BASE); pc += 4;
     *c++ = A_STR(8, 7, RS_KIND); pc += 4;
+    *c++ = A_CMP_IMM(4, 0x100000); pc += 4;
+    *c++ = A_MOV_IMM(3, VIDEO_SIZE); pc += 4;
+    *c++ = COND_HI(A_ADD_IMM(3, 3, VIDEO_MORE)); pc += 4;
+    *c++ = A_STR(3, 7, RS_SCREEN); pc += 4;
 
     /* Stage 1 complete: continue to Stage 2 (branch patched below). */
     ra_branch(&ra, "stage2_br", 0xEA000000u, rom, &c, &pc);
@@ -3448,30 +3494,25 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(15, 14);        pc += 4;
     /* Default error handler stub: count calls at physical marker 0x158,
      * record the error block pointer at physical marker 0x16C, return.
-     * (Markers live at physical 0x02000000+0x100; logical low-RAM writes
-     * would be MEMC-remapped to 0x8000+ and stay invisible to the dump.) */
+     * */
     uint32_t err_handler_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(3, 2);          pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;   /* 0x02000000 physical DRAM */
+    marker_base(&c, &pc);
     *c++ = A_ADD_IMM(3, 3, 0x158);   pc += 4;   /* physical marker 0x158 */
     *c++ = A_LDR(5, 3, 0);           pc += 4;
     *c++ = A_ADD_IMM(5, 5, 1);       pc += 4;
     *c++ = A_STR(5, 3, 0);           pc += 4;   /* call count */
-    *c++ = A_MOV_IMM(3, 2);          pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    marker_base(&c, &pc);
     *c++ = A_ADD_IMM(3, 3, 0x16C);   pc += 4;   /* physical marker 0x16C */
     *c++ = A_STR(0, 3, 0);           pc += 4;   /* error block ptr */
     *c++ = A_MOV_REG(15, 14);        pc += 4;
     /* Escape handler stub: count at physical 0x1AC, R12 at 0x1B0. */
     uint32_t esc_stub_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(3, 2);          pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    marker_base(&c, &pc);
     *c++ = A_ADD_IMM(3, 3, 0x1AC);   pc += 4;
     *c++ = A_LDR(5, 3, 0);           pc += 4;
     *c++ = A_ADD_IMM(5, 5, 1);       pc += 4;
     *c++ = A_STR(5, 3, 0);           pc += 4;
-    *c++ = A_MOV_IMM(3, 2);          pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    marker_base(&c, &pc);
     *c++ = A_ADD_IMM(3, 3, 0x1B0);   pc += 4;
     *c++ = A_STR(12, 3, 0);          pc += 4;
     *c++ = A_MOV_REG(15, 14);        pc += 4;
@@ -5890,8 +5931,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
 
     /* OS_ReadMonotonicTime: return the IRQ-maintained tick count. */
     uint32_t tick_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(2, 0x3A0);     pc += 4;
-    *c++ = A_LDR(0, 2, 0);          pc += 4;
+    *c++ = A_MOV_IMM(0, 0x3A0);     pc += 4;
+    *c++ = A_LDR(0, 0, 0);          pc += 4;
     ra_branch(&ra, "i_tick_done", 0xEA000000u, rom, &c, &pc);
 
     /* OS_ReadUnsigned (PRM Vol 1): R0 = base 2-36 with flags, R1 = string.
@@ -6467,17 +6508,15 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_ce_done2", 0xEA000000u, rom, &c, &pc);
     uint32_t ce_bad_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_branch(&ra, "i_ce_exit", 0xEA000000u, rom, &c, &pc);
-    /* Default CallAfter stub: count fires at physical 0x168, record the
-     * R12 value at physical 0x108. */
+    /* Default CallAfter stub: count fires at marker 0x168, record the
+     * R12 value at 0x108.  By then the page of the markers has moved. */
     uint32_t ca_stub_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_MOV_IMM(3, 2);          pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    marker_base(&c, &pc);
     *c++ = A_ADD_IMM(3, 3, 0x168);   pc += 4;
     *c++ = A_LDR(5, 3, 0);           pc += 4;
     *c++ = A_ADD_IMM(5, 5, 1);       pc += 4;
     *c++ = A_STR(5, 3, 0);           pc += 4;
-    *c++ = A_MOV_IMM(3, 2);          pc += 4;
-    *c++ = A_MOV_LSL(3, 3, 24);      pc += 4;
+    marker_base(&c, &pc);
     *c++ = A_ADD_IMM(3, 3, 0x108);   pc += 4;
     *c++ = A_STR(12, 3, 0);          pc += 4;   /* R12 value */
     *c++ = A_MOV_REG(15, 14);        pc += 4;
@@ -9071,9 +9110,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_label(&ra, "cs_word_old", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_CMP_IMM(0, 11);         pc += 4;
     ra_branch(&ra, "i_osw_rp", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(0, 0xFF);       pc += 4;   /* for the prompt only */
+    *c++ = A_CMP_IMM(0, 0xFF);       pc += 4;   /* for the prompt */
     *c++ = A_MOV_IMM(4, 0x1A00);     pc += 4;
     *c++ = COND_EQ(A_LDR(4, 4, 28)); pc += 4;
+    *c++ = COND_EQ(A_CMP_IMM(3, 0xEB)); pc += 4;    /* and *Obey only */
+    *c++ = COND_EQ(A_MOV_IMM(4, 0)); pc += 4;
+    *c++ = A_CMP_IMM(0, 0xFF);       pc += 4;
     *c++ = COND_EQ(A_CMP_IMM(4, 0)); pc += 4;
     oc_to(&ra, 0x0A000000u, "ob_word", rom, &c, &pc);
     *c++ = A_CMP_IMM(0, 12);         pc += 4;
@@ -9225,6 +9267,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_BIC_IMM(14, 14, 0x10000000u); pc += 4;   /* success: V clear */
     *c++ = A_CMP_IMM(12, 0);        pc += 4;
     *c++ = COND_MI(A_LDM_NOWB(13, 0x000Fu)); pc += 4; /* SWI_KEEP: r0-r3 */
+    *c++ = A_BIC_IMM(11, 12, OS_X); pc += 4;
+    *c++ = A_CMP_IMM(11, OS_CLI);   pc += 4;
+    *c++ = COND_EQ(A_LDM_NOWB(13, 0x000Fu)); pc += 4;
+    *c++ = A_CMP_IMM(11, OS_Byte);  pc += 4;   /* only r1 and r2 change */
+    *c++ = COND_EQ(A_LDR(0, 13, 0)); pc += 4;
+    *c++ = COND_EQ(A_LDR(3, 13, 12)); pc += 4;
     ra_label(&ra, "swi_ret", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_ADD_IMM(13, 13, 16);   pc += 4;
     oc_to(&ra, 0xEA000000u, "iq_swi_end", rom, &c, &pc);

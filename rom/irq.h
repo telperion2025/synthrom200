@@ -51,7 +51,12 @@
 #define RS_HARD    2u       /* or a hard reset */
 #define RS_PRINTER 0x20u    /* OS_Byte 5, 6 and 182, over a soft one */
 #define RS_DISC    0x24u    /* the size of the RAM disc, over a soft one, */
-#define RS_PAGES   0x80u    /* and its pages, a byte for each: c/ramdisc.c */
+#define RS_SCREEN  0x28u    /* the size of the screen memory */
+#define RS_HEAP    0x2Cu    /* what the module area has got since the boot, over a
+                             * soft one, and its pages: c/areas.c */
+#define RS_HEAP_PAGES 0x30u
+#define RS_LOW     0x7Cu    /* RS_GUARD: the start of RAM is where k_start puts it */
+#define RS_PAGES   0x80u    /* and its pages, a byte for each: c/areas.c */
 #define RS_SIZE    0x100u
 #define RS_MARKER  0x5a5aa55au      /* also what the memory test writes */
 #define RS_GUARD   0xa55a5aa5u

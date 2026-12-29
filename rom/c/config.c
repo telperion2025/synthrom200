@@ -35,9 +35,12 @@ static const struct option { char name[12]; u8 at, shift, bits, value; } options
     { "NoCaps", 11, 3, 3, 2 },
     { "Print", 15, 5, 3, NUMBER },              /* the kind of printer */
     { "RamFsSize", 144, 0, 8, NUMBER },         /* the RAM disc, in pages */
-    { "Repeat", 13, 0, 8, NUMBER } };
+    { "Repeat", 13, 0, 8, NUMBER },
+    { "RMASize", 146, 0, 8, NUMBER },           /* more for modules, in pages */
+    { "ScreenSize", 143, 0, 8, NUMBER },        /* in pages; 0: 160K */
+    { "SystemSize", 145, 0, 8, NUMBER } };      /* not used */
 enum { BOOT, CAPS, DELAY, DRIVE, FLOPPIES, FONTSIZE, IGNORE, LANGUAGE, MONITOR, NOBOOT, NOCAPS,
-       PRINT, RAMSIZE, REPEAT, OPTIONS };
+       PRINT, RAMSIZE, REPEAT, RMASIZE, SCREENSIZE, SYSTEMSIZE, OPTIONS };
 
 enum { BOOT_FILE, START, PROMPT };              /* what k_boot does next */
 static u8 step __attribute__((section(".kernel_bss")));
@@ -80,7 +83,7 @@ u32 k_config(u32 there)
         PRINTER[1] = value(IGNORE);
         NO_IGNORE = CMOS[FLAGS] & ALL ? 0x80 : 0;
     }
-    ram_disc_reset(!KIND, value(RAMSIZE));
+    areas_reset(!KIND, value(RMASIZE), value(SCREENSIZE), value(RAMSIZE));
     KEYS = (KEYS & ~2) | (value(CAPS) == 2 || !value(CAPS) ? 0 : 2);
     step = BOOT_FILE;
     return there && blank;
@@ -110,10 +113,14 @@ static const char *spaces(const char *s)
     return s;
 }
 static void text(const char *s) { os(OS_Write0, (u32)s, 0, 0, 0); }
+static int in_pages(u32 n)
+{
+    return n == RAMSIZE || n == RMASIZE || n == SCREENSIZE || n == SYSTEMSIZE;
+}
 /* What a number stands for, in K; 0 = for itself. */
 static u32 unit(u32 n)
 {
-    return n == FONTSIZE ? 4 : n == RAMSIZE ? (1u << k_page_shift()) >> 10 : 0;
+    return n == FONTSIZE ? 4 : in_pages(n) ? (1u << k_page_shift()) >> 10 : 0;
 }
 static void show(u32 n)
 {
@@ -186,7 +193,7 @@ const oserror *k_configure(const char *s, u32 status)
         if ((u8)*s < ' ' || swi(OS_ReadUnsigned, r) || r[1] == (u32)s) return &number;
         v = r[2];
         s = (const char *)r[1];
-        if (n == FONTSIZE || (n == RAMSIZE && letter(*s) == 'K')) {
+        if (n == FONTSIZE || (in_pages(n) && letter(*s) == 'K')) {
             v = (v + unit(n) - 1) / unit(n);
             s += letter(*s) == 'K';
         }

@@ -21,6 +21,7 @@
 #define other_command (*(u32 (**)(const char *))0x03875A08)
 #define reset_handlers (*(void (**)(void))0x03875A0C)
 extern const u32 adfs_module[];
+err enter_user(u32 code, const char *line, const char *tail, char *work);   /* calls.S */
 
 const struct short_error fs_bad_name_ = { 0xCC, "Bad name" },
     fs_exists_ = { 0xC4, "Already exists" },
@@ -28,6 +29,7 @@ const struct short_error fs_bad_name_ = { 0xCC, "Bad name" },
     fs_bad_reason_ = { 2, "Bad reason code" },
     fs_overflow_ = { 0x1E4, "Buffer overflow" },
     fs_no_memory_ = { 0x101, "No room in module area" };
+static ERR(bad_control, 0x401, "Bad reason for OS_FSControl");     /* ArcFS looks for it */
 static ERR(escape, 0x11, "Escape");
 static ERR(itself, 0x1C1, "Can't copy into itself");
 static ERR(not_running, 0x1C5, "Unable to start application");
@@ -1084,6 +1086,44 @@ err fs_tree(u32 what, const char *from, const char *to, u32 mask)
     return tree(&f);
 }
 
+/* ---- transient programs ---- */
+
+/* Runs a file of type &FFC: line = its whole name and the parameters.  It is
+ * loaded into the module area, runs in user mode with 1K for itself and its
+ * stack, and returns to where the command came from. */
+err k_transient(const char *line)
+{
+    enum { WORK = 1024 };
+    u32 r[11] = { 17, (u32)line }, raised = RAISED, size, n = str_len(line) + 1;
+    char *block, *text;
+    err e = swi(OS_File, r);
+    if (e) return e;
+    if (r[0] != 1) return E(not_found);
+    size = (r[4] + 3) & ~3u;
+    r[0] = 6;
+    r[3] = size + WORK + n;
+    if ((e = swi(OS_Module, r))) return e;
+    block = (char *)r[2];
+    text = block + size + WORK;
+    mem_copy(text, line, n);
+    r[0] = 16;
+    r[1] = (u32)line;
+    r[2] = (u32)block;
+    r[3] = 0;
+    if (size) e = swi(OS_File, r);
+    if (size && !e) {
+        const char *tail = text;
+        while ((u8)*tail > ' ') tail++;
+        e = enter_user((u32)block, text, no_spaces(tail), block + size);
+        if (e) e = keep(ERROR, e);              /* it can be in the block */
+    }
+    r[0] = 7;
+    r[2] = (u32)block;
+    swi(OS_Module, r);
+    RAISED = raised;
+    return e;
+}
+
 /* ---- the call ---- */
 
 err k_fscontrol(swi_frame *f)
@@ -1091,6 +1131,14 @@ err k_fscontrol(swi_frame *f)
     const char *a = (const char *)f->r1, *b = (const char *)f->r2;
     u32 n;
     err e = 0;
+    if (f->r0 < 2 || (f->r0 >= 5 && f->r0 <= 9)) {
+        e = k_expanded(f);
+        if (e) {
+            if (e == DONE) return 0;
+            RAISED = f->r11;
+            return e;
+        }
+    }
     switch (f->r0) {
     case 0: case 1:
         e = fs_set_directory(a, f->r0);
@@ -1142,7 +1190,7 @@ err k_fscontrol(swi_frame *f)
         ((char *)f->r2)[n] = 0;
         break;
     }
-    default: e = fs_bad_reason;
+    default: e = E(bad_control);
     }
     if (e == DONE) return 0;
     RAISED = f->r11;                            /* the others do not matter */

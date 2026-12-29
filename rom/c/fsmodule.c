@@ -752,7 +752,9 @@ static err file_call(swi_frame *f)
 }
 err k_fs_call(swi_frame *f)
 {
-    err e = file_call(f);
+    err e = 0;
+    if ((f->number & 0xFF) == OS_GBPB && f->r0 >= 9) e = k_expanded(f);
+    if (!e) e = file_call(f);
     RAISED = f->r11;                            /* the others do not matter */
     return e;
 }

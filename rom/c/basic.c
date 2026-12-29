@@ -126,6 +126,7 @@ void fail(const oserror *e)
     if (!e) return;
     for (i = 0; i < 250 && e->text[i]; i++) text[i] = e->text[i];
     text[i] = 0;
+    if (e->number == 17) escape = 0;            /* that was this one */
     raise((int)e->number);
 }
 
@@ -189,11 +190,10 @@ static void plot(int k, int x, int y)
 
 /* ---- memory ---- */
 
-static void set_limit(void)             /* a quarter is for the stack */
+static void set_limit(void)             /* some is for the stack */
 {
-    int free = (himem - heap) / 4;
+    int free = (int)((u32)(himem - heap) / 6);
     if (free < 3072) free = 3072;
-    if (free > 65536) free = 65536;
     limit = (u8 *)(((u32)himem - (u32)free) & ~3u);
     if (limit < heap) limit = heap;
     ctop = ttop = limit;
@@ -527,8 +527,8 @@ void call_proc(int kind, val *v)
                 spaces();
                 s = pc;
                 while (name_char(*s)) s++;
-                if (*s == '%' || *s == '$') s++;
-                if (*s == '(') { array_name(&a->to); need(')'); }
+                if (s > pc && (*s == '%' || *s == '$')) s++;
+                if (s > pc && *s == '(') { array_name(&a->to); need(')'); }
                 else if (!lvalue(&a->to, 1)) syntax();
             }
             def = pc; pc = call;
@@ -2477,8 +2477,9 @@ static void session(int how)
             }
             error_buffer[0] = (u32)err;
             mem_copy(error_buffer + 1, text, n + 1);
+            r[0] = 3;                   /* Wimp_ReadSysInfo: the desktop shows it */
+            if (!swi(0x400F2, r) && r[0]) leave_with(error_buffer);
             put_text(text); newline();
-            (void)r;
             leave(1);
         }
         newline();

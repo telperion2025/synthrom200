@@ -44,7 +44,8 @@ typedef struct { u32 r4, r5, r6, r7, r8, r9, r10, lr, r11, number, r0, r1, r2, r
 #define VIDC    0x03400000u
 
 void wimp_reset(void);                          /* wimp.c: no desktop */
-void path_reset(void);                          /* path.c */
+void path_reset(void);
+const oserror *k_expanded(swi_frame *f);                          /* path.c */
 void disc_reset(void);                          /* disc.c */
 u32 k_hard(u32 write, u32 sector, u8 *p, u32 n);  /* hard.c: any drive, n sectors */
 void hard_reset(void);
@@ -60,7 +61,11 @@ u32  irqs_off(void);                            /* gives what they were */
 void irqs_back(u32 were);
 int hard_ready(u32 drive);                      /* asks the controller */
 int hard_present(u32 drive);                    /* is there such a drive? */
-void ram_disc_reset(u32 soft, u32 pages);       /* ramdisc.c */
+void areas_reset(u32 soft, u32 heap, u32 screen, u32 disc);     /* areas.c: pages */
+void k_heap_back(void);
+u32 screen_size(void);                          /* bytes */
+void ram_disc_forget(void);                     /* ramdisc.c */
+void ram_disc_gone(void);
 u32 ram_disc_size(void);                        /* bytes */
 u32 ram_disc_sectors(u32 write, u32 sector, u8 *p, u32 n);
 u32 other_directory(u32 ram);
@@ -77,6 +82,7 @@ void disc_in_memory(u32 sectors, int make);     /* disc.c */
 u32 disc_least(u32 drive);
 u32 k_page_shift(void);                         /* kernel.c */
 u32 k_pages(void);
+u32 k_address_of(u32 page);                     /* ~0: not mapped */
 void filer_discs(void);                         /* filer.c */
 const char *disc_called(u32 drive);             /* the name last read there */
 u32 disc_option(u32 drive);                     /* disc.c: *Opt 4 of its disc */

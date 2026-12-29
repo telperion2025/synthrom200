@@ -891,10 +891,17 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
         } else {
             I(A_MOV_IMM(5, 8));
         }
-        if (puts_[i].table) I(A_LDR(7, 12, SP_R(7)));
-        else I(A_MOV_IMM(7, 0));
-        if (puts_[i].scale) I(A_LDR(6, 12, SP_R(6)));
-        else I(A_MOV_IMM(6, 0));
+        /* -1 is none, too: programs do that. */
+        if (puts_[i].table) {
+            I(A_LDR(7, 12, SP_R(7)));
+            I(A_CMN_IMM(7, 1));
+            I(COND_EQ(A_MOV_IMM(7, 0)));
+        } else I(A_MOV_IMM(7, 0));
+        if (puts_[i].scale) {
+            I(A_LDR(6, 12, SP_R(6)));
+            I(A_CMN_IMM(6, 1));
+            I(COND_EQ(A_MOV_IMM(6, 0)));
+        } else I(A_MOV_IMM(6, 0));
         I(A_STR(5, 12, SP_FLAGS));
         I(A_STR(7, 12, SP_TABLE));
         B(puts_[i].at ? "sp_draw_at" : "sp_draw_cursor");

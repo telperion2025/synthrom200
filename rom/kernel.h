@@ -30,7 +30,7 @@ static const char *const kernel_calls[] = {
     "kc_disc_map", "kc_address", "kc_set_option",
     "kc_fs_call", "kc_fs_command", "kc_fs_look", "kc_fs_whole", "kc_fs_base",
     "kc_print", "kc_print_char", "kc_print_type", "kc_print_buffer", "kc_print_flush", "kc_print_go",
-    "kc_mode_check" };
+    "kc_mode_check", "kc_heap_back", "kc_heap_grow", "kc_transient" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -93,7 +93,7 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     L("cs_word_mouse");
     I(A_MOV_REG(0, 1));
     CALL("kc_word21");
-    B("x_done");
+    B("oc_ret");
     L("by_pointer");
     I(A_MOV_REG(0, 1));
     CALL("kc_byte106");

@@ -1206,8 +1206,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(5, 4, 40));
     SV(5, VD_CELLH);
     I(A_MOV_IMM(5, 0x2000000));
-    I(A_ADD_IMM(5, 5, R2_SCREEN_OFF));
     I(A_STR(5, 10, B_SCREEN));
+    VIDEO_LIMIT(5);                             /* some programs look here */
+    I(A_RSB_IMM(5, 5, 0x2000000));
+    I(A_STR(5, 10, 0x780 - 0x164) & ~(1u << 23));    /* &164 */
     I(A_MOV_IMM(5, 1));
     I(A_STR(5, 10, 0x44));
     I(A_MOV_IMM(5, 0));
@@ -1289,7 +1291,6 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* Shows the screen from r8 bytes after its start.  Uses r0, r6. */
     L("vd_show");                               /* MEMC: addresses / 4 */
     I(A_MOV_IMM(6, 0x3600000));
-    I(A_ADD_IMM(6, 6, R2_SCREEN_OFF / 4));
     I(A_LSR_IMM(0, 8, 2));
     I(A_ADD_REG(6, 6, 0));
     I(A_STR(6, 6, 0));                          /* what comes next, */
@@ -2745,7 +2746,6 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_RSB_IMM(3, 2, 0x2000000));              /* where it is for programs */
     I(A_LDR(2, 10, B_SCREEN));
     I(A_SUB_IMM(2, 2, 0x2000000));
-    I(A_SUB_IMM(2, 2, R2_SCREEN_OFF));
     I(A_ADD_REG(2, 2, 3));
     B("vd_vars_got");
     L("vd_vars_simple");

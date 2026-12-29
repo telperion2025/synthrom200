@@ -897,7 +897,7 @@ static int say(const char *s)
 }
 /* A box with the error that stays until OK (-> 1) or Cancel (-> 2) is
  * chosen; other tasks wait. */
-int report_error(const oserror *e, u32 flags, const char *name)
+static int error_box(const oserror *e, u32 flags, const char *name)
 {
     char title[48];
     static const char ok[] = "OK", cancel[] = "Cancel", wrap[] = "L";
@@ -958,6 +958,23 @@ int report_error(const oserror *e, u32 flags, const char *name)
     return result;
 }
 
+/* If there is a text window, the error is part of the text.  If nothing was
+ * printed so far, the text window waits until the box is gone. */
+int report_error(const oserror *e, u32 flags, const char *name)
+{
+    int was = W ? W->text_window : 0, result;
+    if (was == 2) {
+        os(OS_NewLine, 0, 0, 0, 0);
+        say(e->text);
+        command_window(0);
+        return (flags & 3) == 2 ? 2 : 1;
+    }
+    if (was) command_window(~0u);
+    result = error_box(e, flags, name);
+    if (was) command_window((u32)W->text_title);
+    return result;
+}
+
 /* ---- text output of programs that are not for the desktop ---- */
 
 /* Wimp_CommandWindow: r0 = title: a window opens when something is printed;
@@ -990,6 +1007,7 @@ err command_window(u32 title)
 {
     int was = W->text_window;
     if (title > 1 && title != ~0u) {
+        if (was == 2) { command_window(~0u); was = 0; }     /* of the command line */
         const char *s = (const char *)title;
         int n = text_length(s);
         if (n > 40) n = 40;
@@ -1024,6 +1042,7 @@ err command_window(u32 title)
         os(OS_WriteC, W->mode, 0, 0, 0);
     } else
         os(0x100 + 26, 0, 0, 0, 0);             /* text everywhere */
+    os(0x100 + 5, 0, 0, 0, 0);
     screen_changed();
     return 0;
 }
