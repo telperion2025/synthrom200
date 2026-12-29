@@ -22,8 +22,10 @@ enum { NUMBER = 0xFF };                         /* the option takes one */
 enum { FLAGS = 15, ALL = 2 };                   /* a byte; its bit: Ignore without a number */
 
 static const struct option { char name[12]; u8 at, shift, bits, value; } options[] = {
+    { "Baud", 15, 2, 3, NUMBER },               /* kept without the 1 */
     { "Boot", 16, 4, 1, 1 },
     { "Caps", 11, 3, 3, 4 },
+    { "Data", 16, 5, 3, NUMBER },
     { "Delay", 12, 0, 8, NUMBER },
     { "Drive", 11, 0, 3, NUMBER },
     { "Floppies", 135, 0, 3, NUMBER },          /* the drives on the icon bar */
@@ -36,7 +38,7 @@ static const struct option { char name[12]; u8 at, shift, bits, value; } options
     { "Print", 15, 5, 3, NUMBER },              /* the kind of printer */
     { "RamFsSize", 144, 0, 8, NUMBER },         /* the RAM disc, in pages */
     { "Repeat", 13, 0, 8, NUMBER } };
-enum { BOOT, CAPS, DELAY, DRIVE, FLOPPIES, FONTSIZE, IGNORE, LANGUAGE, MONITOR, NOBOOT, NOCAPS,
+enum { BAUD, BOOT, CAPS, DATA, DELAY, DRIVE, FLOPPIES, FONTSIZE, IGNORE, LANGUAGE, MONITOR, NOBOOT, NOCAPS,
        PRINT, RAMSIZE, REPEAT, OPTIONS };
 
 enum { BOOT_FILE, START, PROMPT };              /* what k_boot does next */
@@ -58,7 +60,7 @@ u32 k_config(u32 there)
 {
     static const struct { u8 at, value; } first[] = {
         { 1, 0xFE }, { 3, 0xEB }, { 5, 8 },     /* file server, printer, ADFS */
-        { 10, 0x10 }, { 11, 0x10 }, { 12, 32 }, { 13, 8 }, { 14, 10 }, { 15, 0x20 },
+        { 10, 0x10 }, { 11, 0x10 }, { 12, 32 }, { 13, 8 }, { 14, 10 }, { 15, 0x2C }, { 16, 0x80 },
         { 132, 4 }, { 133, 1 }, { 134, 6 }, { 135, 1 },
         { 148, 0xF0 }, { 185, 3 }, { 186, 1 } };
     u32 r[11], i, blank = 1;
@@ -80,6 +82,7 @@ u32 k_config(u32 there)
         PRINTER[1] = value(IGNORE);
         NO_IGNORE = CMOS[FLAGS] & ALL ? 0x80 : 0;
     }
+    serial_reset(value(BAUD) + 1, value(DATA));
     ram_disc_reset(!KIND, value(RAMSIZE));
     KEYS = (KEYS & ~2) | (value(CAPS) == 2 || !value(CAPS) ? 0 : 2);
     step = BOOT_FILE;
@@ -119,7 +122,7 @@ static void show(u32 n)
 {
     static const char gap[] = "           ";
     char digits[6];
-    u32 v = value(n) * (unit(n) ? unit(n) : 1), i = 4;
+    u32 v = value(n) * (unit(n) ? unit(n) : 1) + (n == BAUD), i = 4;
     if (n == IGNORE && CMOS[FLAGS] & ALL) text("No");
     text(options[n].name);
     if (options[n].value == NUMBER && !(n == IGNORE && CMOS[FLAGS] & ALL)) {
@@ -190,6 +193,7 @@ const oserror *k_configure(const char *s, u32 status)
             v = (v + unit(n) - 1) / unit(n);
             s += letter(*s) == 'K';
         }
+        if (n == BAUD) v = v ? v - 1 : 6;       /* 0 is 9600, as 7 is */
         if (v >> o->bits) return &large;
         s = spaces(s);
     }

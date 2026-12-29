@@ -325,13 +325,15 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_9");
     B("x_done");
 
-    /* To the printer, the screen, or both: r0 = character, r1 = VD_FLAGS, r2 =
-     * OS_Byte 3: 2 not to the screen, 4 and &40 not to the printer, 8 all to the
+    /* To the serial port, the printer, the screen, or more of them: r0 =
+     * character, r1 = VD_FLAGS, r2 = OS_Byte 3: 1 to the serial port, 2 not to the screen, 4 and &40 not to the printer, 8 all to the
      * printer, &20 to VDUXV and not to the screen.  VDU 2 sends 8 to 13 and
      * characters to the printer, but nothing that belongs to another code. */
     L("vd_streams");
     I(A_MOV_REG(4, 0));
     I(A_MOV_REG(5, 2));
+    I(A_TST_IMM(5, 1));
+    TO(0x1B000000u, "kc_serial_out");
     I(A_TST_IMM(5, 0x20));
     BNE("vd_other");
     I(A_TST_IMM(5, 0x44));
@@ -340,6 +342,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("vd_print");
     I(A_TST_IMM(5, 2));
     BNE("x_done");
+    V(3, VD_FLAGS);
+    I(A_TST_IMM(3, 4));
+    BEQ("vd_not_printed");
     V(3, VD_NEED);                              /* VDU 2 it is */
     I(A_CMP_IMM(3, 0));
     BNE("vd_not_printed");
@@ -785,6 +790,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_REG(3, 0, 2));
     I(A_RSB_IMM(7, 1, 0));
     L("vd_scroll_row");
+    CALL("iq_serial");
     I(A_MOV_REG(1, 8));
     I(A_CMP_IMM(9, 0));
     PUSH(0x0009u);

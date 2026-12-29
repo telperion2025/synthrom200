@@ -149,11 +149,16 @@ u32 k_next_key(void)
             C.pending = 0;
             return c;
         }
-        if (!COUNT) return NONE;
-        c = BUFFER[HEAD];
-        LAST = literal = LITERAL >> HEAD & 1;
-        HEAD = (HEAD + 1) % ROOM;
-        COUNT--;
+        if (BY(177)) {                          /* from the serial port; 181: as they are */
+            if ((c = k_serial_next()) == NONE) return NONE;
+            LAST = literal = BY(181) != 0;
+        } else {
+            if (!COUNT) return NONE;
+            c = BUFFER[HEAD];
+            LAST = literal = LITERAL >> HEAD & 1;
+            HEAD = (HEAD + 1) % ROOM;
+            COUNT--;
+        }
         if (literal) return c;
         if (c < 0x80) {
             if (!c) for (i = 221; i < 229; i++) if (BY(i) == 2) C.pending = 1;

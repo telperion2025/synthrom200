@@ -16,8 +16,8 @@
  * tick or an event may themselves call SWIs.
  *
  * Sources: timer 0 at 100 Hz (IRQ A bit 5), vertical sync (IRQ A bit 3),
- * printer acknowledge (IRQ A bit 2), keyboard receive (IRQ B bit 7) and sound
- * (IRQ B bit 1).  Any other goes to the claimants of IrqV.
+ * printer acknowledge (IRQ A bit 2), keyboard receive (IRQ B bit 7), sound
+ * (IRQ B bit 1) and the serial port (IRQ B bit 2).  Any other goes to the claimants of IrqV.
  */
 #ifndef ROM_IRQ_H
 #define ROM_IRQ_H
@@ -245,11 +245,12 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     POP(0x1003u);
     RET();
 
-    /* The sound asks for a buffer while a SWI is busy, or the keyboard has a
-     * byte.  Escape only makes a note here: iq_keys calls its handler. */
+    /* The sound asks for a buffer while a SWI is busy, or the serial port or the
+     * keyboard has a byte.  Escape only makes a note here: iq_keys calls its handler. */
     L("iq_poll_b");
     PUSH(0x5FFFu);
     I(A_MOV_IMM(4, R2_IOC_BASE));
+    CALL("iq_serial");
     I(A_LDRB(0, 4, 0x24));
     I(A_TST_IMM(0, 2));
     I(COND_NE(A_MOV_IMM(0, 1)));
@@ -259,6 +260,24 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     TO(0x1B000000u, "x_key_scan");
     POP(0x5FFFu);
     RET();
+
+    /* The serial port has a byte, or needs one?  At 19200 baud the next comes in
+     * half a millisecond, so this is called again and again in what takes long
+     * with IRQs off.  Keeps all registers but r14. */
+    L("iq_serial");
+    PUSH(0x5001u);
+    I(A_MOV_IMM(0, R2_IOC_BASE));
+    I(A_LDRB(0, 0, 0x24));
+    I(A_TST_IMM(0, 4));
+    I(COND_EQ(A_LDMIA(13, 0x9001u)));
+    IQ(12);
+    I(A_LDR(12, 12, IQ_DEVICES));
+    I(A_TST_IMM(12, 1u << 10));                 /* a module drives it? */
+    I(COND_NE(A_LDMIA(13, 0x9001u)));
+    PUSH(0x000Eu);
+    CALL("kc_serial_go");
+    POP(0x000Eu);
+    POP(0x9001u);
 
     /* Key r0 has gone down, or up with bit 7: is it one to repeat?  The last
      * one is.  r3 = KEY_STATE.  Uses r0 and r1. */
@@ -351,7 +370,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("iq_device");
     L("iq_no_device");
     I(A_AND_IMM(4, 4, 0x2C));
-    I(A_AND_IMM(5, 5, 0x82));
+    I(A_AND_IMM(5, 5, 0x86));
     I(A_ORR_REG(4, 4, 5));
     I(A_CMP_IMM(4, 0));
     I(COND_EQ(A_MOV_IMM(12, V_IRQ)));
@@ -363,7 +382,12 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(6, 4, 4));
     I(A_LDR(7, 4, 8));
     PUSH(0x00F0u);
+    I(A_MOV_IMM(0, R2_IOC_BASE));
+    I(A_LDRB(0, 0, 0x24));
+    I(A_TST_IMM(0, 4));                         /* the serial port */
+    TO(0x1B000000u, "kc_serial_go");
     CALL("iq_keys");
+    CALL("iq_serial");
     I(A_MOV_IMM(0, R2_IOC_BASE));
     I(A_LDRB(0, 0, 0x14));
     I(A_TST_IMM(0, 4));                         /* the printer has a character */
@@ -373,6 +397,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_TST_IMM(0, 2));                         /* the sound has a new buffer */
     I(COND_NE(A_MOV_IMM(0, 0)));
     TO(0x1B000000u, "kc_sound");
+    CALL("iq_serial");
     CALL("iq_pass");
     POP(0x00F0u);
     I(A_STR(5, 4, 0));
@@ -656,6 +681,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BMI("iq_pass_sync");
     I(A_STR(0, 4, IQ_OWED));
     CALL("iq_tick");
+    CALL("iq_serial");
     B("iq_pass_tick");
     L("iq_pass_sync");
     I(A_LDR(0, 4, IQ_VSYNC));
@@ -663,6 +689,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BMI("iq_pass_done");
     I(A_STR(0, 4, IQ_VSYNC));
     CALL("kc_vsync");
+    CALL("iq_serial");
     I(A_MOV_IMM(0, EV_VSYNC));
     CALL("iq_event");
     B("iq_pass_sync");
@@ -679,6 +706,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     PUSH(0x4010u);
     CALL("ks_repeat");
     CALL("kc_print_go");
+    CALL("iq_serial");
     OW(5, OW_INTERVAL);
     I(A_LDM_NOWB(5, 0x0006u));
     I(A_ADD_IMM(1, 1, 1));
@@ -715,6 +743,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_IMM(5, 5, 16));
     I(A_SUBS_IMM(6, 6, 1));
     BNE("iq_tick_next");
+    CALL("iq_serial");
     I(A_MOV_IMM(12, V_TICKER));
     CALL("iq_vector");
     POP(0x4010u);

@@ -92,7 +92,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x4D, 0x4D, "cs_delink" },    { 0x4E, 0x4E, "oc_ret" },
         { 0x50, 0x50, "cs_die" },       { 0x51, 0x52, "ks_read_map" }, { 0x53, 0x53, "ks_set_map" },
         { 0x54, 0x54, "iq_add_callback" }, { 0x55, 0x55, "cs_handler" },
-        { 0x56, 0x56, "ks_ecf" },       { 0x57, 0x57, "cs_serial" },
+        { 0x56, 0x56, "ks_ecf" },       { 0x57, 0x57, "ks_serial" },
         { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "cs_changed" },
         { 0x5B, 0x5B, "cs_crc" },
         { 0x5C, 0x5C, "cs_dynamic" },   { 0x5D, 0x5D, "ks_print_char" },
@@ -249,20 +249,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_IMM(4, 4, OC_DEFAULT & 0xFFFu));
     L("cs_handler_set");
     I(A_STR(4, 13, F_R1));
-    B("oc_ret");
-    /* OS_SerialOp: there is no such device; C set means that a byte was not
-     * sent or received. */
-    L("cs_serial");
-    I(A_CMP_IMM(0, 7));
-    FAIL_IF(IF_HS, E_REASON);
-    I(A_CMP_IMM(0, 0));
-    I(A_MOV_IMM(4, 0));
-    I(COND_EQ(A_STR(4, 13, F_R2)));
-    I(A_CMP_IMM(0, 3));
-    I(COND_NE(A_CMP_IMM(0, 4)));
-    I(COND_NE(A_STR(4, 13, F_R1)));
-    BNE("oc_ret");
-    CARRY_SET();
     B("oc_ret");
     /* OS_ReadSysInfo: 0: r0 = size of the screen memory */
     L("cs_sysinfo");

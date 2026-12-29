@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0
  * redirect.c - the redirection of a command, as in "Cat { > file }", and the
- * devices null:, vdu:, rawvdu:, kbd: and rawkbd:.
+ * devices null:, vdu:, rawvdu:, kbd: and rawkbd:; serial: and printer: are in
+ * serial.c and printer.c.
  *
  * Written from the public RISC OS 2 descriptions only.
  *
@@ -51,8 +52,6 @@ static ERR(escape, 0x11, "Escape");
 static ERR(too_long, 0xFB, "Command line too long");
 static ERR(too_many, 0x1A6, "Too many aliases");
 static ERR(only_out, 0xFD, "Files cannot be saved there");
-
-void k_print_flush(void);                       /* printer.c */
 
 /* ---- what is open ---- */
 
@@ -402,17 +401,17 @@ void k_input_end(void)
 void k_escaped(void)
 {
     u32 in = IN;
-    if (!EFFECTS) k_print_flush();
+    if (!EFFECTS) k_flush(0);
     IN = 0;
     shut(in);
 }
 
 /* ---- the devices ---- */
 
-enum { NUL = 13, PRINTER = 14, VDU = 17, RAWVDU = 18, KBD = 19, RAWKBD = 20 };
+enum { NUL = 13, PRINTER = 14, SERIAL = 15, VDU = 17, RAWVDU = 18, KBD = 19, RAWKBD = 20 };
 #define DEVICE(n, s) { .info = (n) | OPEN_ANY | NULL_NAMES, .name = s }
 const fsystem devices[DEVICES] = {
-    DEVICE(NUL, "null"), DEVICE(PRINTER, "printer"), DEVICE(VDU, "vdu"),
+    DEVICE(NUL, "null"), DEVICE(PRINTER, "printer"), DEVICE(SERIAL, "serial"), DEVICE(VDU, "vdu"),
     DEVICE(RAWVDU, "rawvdu"), DEVICE(KBD, "kbd"), DEVICE(RAWKBD, "rawkbd") };
 int is_device(const fsystem *s) { return s >= devices && s < devices + DEVICES; }
 
@@ -486,6 +485,7 @@ err device_call(const fsystem *s, u32 which, u32 *r)
     const u8 *p;
     err e = 0;
     if (number == PRINTER) return printer_call(which, r);
+    if (number == SERIAL) return serial_call(which, r);
     r[8] = 0;
     switch (which) {
     case OPEN:

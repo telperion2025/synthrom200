@@ -19,6 +19,7 @@ DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
     f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'fs', 'drive0', 'drive1', 'drive4', 'drive5'))
 FDISC = f'{camp.OUT}/format.adf'
 RDISC = f'{camp.OUT}/redirect.adl'
+ZDISC = f'{camp.OUT}/serial.adl'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
@@ -47,7 +48,7 @@ CHECKS = [
     ('SwiTest one two', ['==', '== SWI tests passed SwiTest one two']),
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
-    ('status', ['Delay      32', 'Drive      0', 'Floppies   1',
+    ('status', ['Baud       4', 'Data       4', 'Delay      32', 'Drive      0', 'Floppies   1',
                 re.compile(r'FontSize   \d+K'), 'Ignore     10', 'Language   0', 'MonitorType 0', 'NoBoot', 'NoCaps',
                 'Print      1', 'RamFsSize  0K', 'Repeat     8']),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
@@ -742,6 +743,49 @@ def redirecting():
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
     return res
 
+# The serial port, which scripts/serial6551.c adds to Arculator with something at
+# its other end: SeTest calls the SWIs, SENT is what comes out, but for the codes
+# &FE that tell the other end what to do.
+SERIAL = f'{camp.OUT}/serial'
+SERIAL_CHECKS = [
+    ('SeTest', [']', 'Serial: 436 right, 0 wrong'], None),
+    ('copy ReadMe serial: ~c~v', []),
+    (['fx3,1', 'echo both', 'fx3'], ['* echo both', 'both', '* fx3'], 'fx3,1'),
+    (['fx5,2', '<Ctrl-B>echo typed', '<Ctrl-C><Stop>'], ['* echo typed', 'typed'], 'fx5,2'),
+    ('fx5,1', []),
+    # the other end types a command, and gives the prompt back to the keyboard
+    (['fx2,2', 'copy Ask serial: ~c~v'], ['* copy Ask serial: ~c~v'], 'fx2,2'),
+    ('fx2,1<Enter><Wait><Stop>', ['* echo from the other end', 'from the other end', '* fx2'], 'fx2,1'),
+    ('echo back', ['back']),
+    ('type serial:<Enter><Wait><Escape><Stop>', ['Escape'], 'type serial:'),
+    (['configure baud 0', 'status baud'], ['* status baud', 'Baud       7'], 'configure baud 0'),
+    (['configure baud 8', 'status baud'], ['* status baud', 'Baud       8'], 'configure baud 8'),
+    ('configure baud 9', ['The number is too large']),
+    (['configure data 5', 'status data'], ['* status data', 'Data       5'], 'configure data 5'),
+    ('configure data 8', ['The number is too large']),
+]
+SENT = (b'Helloabcctsdsrxoz' + bytes(48 + i % 10 for i in range(192)) + b'[stream]\rdevicesaved'
+        + bytes(97 + i % 26 for i in range(1000)) + b'[end]' + mkadfs.README
+        + b'* echo both\n\rboth\n\r* fx3\n\r' + b'echo typed\rtyped\r* ')
+NO_SERIAL_CHECKS = [
+    ('copy ReadMe serial: ~c~v', ['There is no serial port']),
+    (['fx3,1', 'echo on', 'fx3'], ['* echo on', 'on', '* fx3'], 'fx3,1'),
+    ('copy ReadMe printer#serial: ~c~v', ['There is no serial port']),
+    ('type serial:', ['There is no serial port']),
+    ('fx2,2', []),
+    ('echo on', ['on']),
+]
+
+def serial():
+    """The serial port, and a machine that has none."""
+    mkadfs.build(ZDISC, {'SeTest': compiled('fs')['SeTest'], 'Ask': (0xFFD, b'\xfeL\x64')})
+    res = session('a3000_1m', ZDISC, 'serial', SERIAL_CHECKS, env=dict(ARC_SERIAL=SERIAL))
+    # how often XOFF and XON come depends on how fast SeTest is
+    got = re.sub(rb'(?s)\xfe..|(?:\x13\x11)+', b'', open(SERIAL, 'rb').read())
+    res.append(dict(cmd='what was sent', ok=got == SENT, out=repr(got)))
+    print(f'{"PASS" if got == SENT else "FAIL"}  what was sent: {got}', flush=True)
+    return res + session('a3000_1m', ZDISC, 'noserial', NO_SERIAL_CHECKS)
+
 def printing(disc):
     """Two sessions with a printer, and what it got."""
     res = session('a3000_1m', disc, 'printing', PRINT_CHECKS, env=dict(ARC_PRINTER=PRINTER))
@@ -1131,7 +1175,7 @@ def discs():
 
     return res
 
-PARTS = dict(reading=reading, discs=discs, modes=modes, redirecting=redirecting)
+PARTS = dict(reading=reading, discs=discs, modes=modes, redirecting=redirecting, serial=serial)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""
