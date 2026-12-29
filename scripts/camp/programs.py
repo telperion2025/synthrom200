@@ -1335,7 +1335,7 @@ CORE_CHECKS = [
     ('cat Core::Nope', ['Disc not known']),
     ('rmload CoreFS', []),
     ('rmkill CoreFS', []),
-    ('cat core:', ['Disc not found']),
+    ('cat core:', ['File not found']),
     ('rmload CoreFS', []),
     ('core', []),
     ('cat', CORE),
