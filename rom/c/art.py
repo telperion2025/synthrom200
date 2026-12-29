@@ -194,11 +194,44 @@ def sprite(name, pic):
 
 body = b''.join(sprite(*s) for s in SPRITES)
 area = struct.pack('<4I', len(body) + 16, len(SPRITES), 16, len(body) + 16) + body
+
+
+def pack(data):
+    """n < 128: n + 1 bytes follow; n >= 128: n - 125 bytes again, from as far
+    back as the next two bytes say.  unpack() in wimp.c undoes it."""
+    out, plain, i, seen = bytearray(), bytearray(), 0, {}
+    def flush():
+        while plain:
+            out.append(min(len(plain), 128) - 1)
+            out.extend(plain[:128])
+            del plain[:128]
+    while i < len(data):
+        best = at = 0
+        for j in seen.get(data[i:i + 4], ()):
+            n = 4
+            while n < 130 and i + n < len(data) and data[j + n] == data[i + n]:
+                n += 1
+            if n > best:
+                best, at = n, j
+        step = best or 1
+        if best:
+            flush()
+            out.extend([best + 125, (i - at) & 255, (i - at) >> 8])
+        else:
+            plain.append(data[i])
+        for k in range(i, i + step):
+            seen.setdefault(data[k:k + 4], []).append(k)
+        i += step
+    flush()
+    return bytes(out)
+
+
+packed = pack(area)
 print('/* SPDX-License-Identifier: Apache-2.0')
 print(' * Made by art.py.  Do not edit. */')
 print('#include "wimp.h"\n')
-print('const u32 rom_sprites[] = {')
-words = struct.unpack('<%dI' % (len(area) // 4), area)
-for i in range(0, len(words), 8):
-    print('    ' + ' '.join('%#x,' % w for w in words[i:i + 8]))
+print('const u32 art_size = %d;' % len(area))
+print('const u8 packed_art[%d] = {' % len(packed))
+for i in range(0, len(packed), 16):
+    print('    ' + ' '.join('%d,' % b for b in packed[i:i + 16]))
 print('};')
