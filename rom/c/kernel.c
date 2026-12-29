@@ -323,34 +323,49 @@ unsigned long long k_mode_check(u32 mode)
 
 /* ---- the text cursor ---- */
 
-static void invert_cursor(void)
+/* The bits of VD_CURSOR, what is on the screen: the cursor; or while the
+ * arrow keys are used to copy, a block and a line at the input cursor */
+enum { NORMAL = 1, OUTPUT = 2, INPUT = 4 };
+
+static void invert(u32 x, u32 y, u32 row, u32 last)
 {
-    u32 x = CUR_X, y = CUR_Y, w = 1u << VD_BPC, h = VD_CELLH, row;
+    u32 w = 1u << VD_BPC, h = VD_CELLH;
     if (x >= COLS || y >= ROWS) return;
-    u8 *at = (u8 *)SCREEN + (y * h + k.cursor_start) * BPR + x * w;
-    for (row = k.cursor_start; row <= k.cursor_end && row < h; row++, at += BPR)
+    u8 *at = (u8 *)SCREEN + (y * h + row) * BPR + x * w;
+    for (; row <= last && row < h; row++, at += BPR)
         for (u32 i = 0; i < w; i++) at[i] ^= 0xFF;
-    VD_CURSOR ^= 1;
+}
+static void show_cursors(u32 want)
+{
+    u32 change = want ^ VD_CURSOR, x, y, end = VD_CELLH - 1;
+    if (change & NORMAL) invert(CUR_X, CUR_Y, k.cursor_start, k.cursor_end);
+    if (change & OUTPUT) invert(CUR_X, CUR_Y, 0, end);
+    copy_cursor(&x, &y);
+    if (change & INPUT) invert(x, y, end, end);
+    VD_CURSOR = want;
 }
 
 /* Called before anything reads or changes the screen, if the cursor is on
  * it. */
 void k_hide_cursor(void)
 {
-    if (VD_CURSOR) invert_cursor();
+    u32 were = irqs_off();
+    show_cursors(0);
     k.cursor_time = 0;
+    irqs_back(were);
 }
 
 /* Each vertical sync. */
 void k_vsync(void)
 {
-    u32 period = k.cursor_flash == 2 ? 8 : 16, on;
+    u32 period = k.cursor_flash == 2 ? 8 : 16, on, x, y;
     if (VD_SPRITE) return;                      /* not the screen's sizes */
     show_pointer();
-    on = k.cursor_on && k.hidden <= 0 && !(VD_FLAGS & 1) && k.cursor_flash != 1
-        && (k.cursor_flash == 0 || !(k.cursor_time & period));
+    if (!k.cursor_on || k.hidden > 0 || VD_FLAGS & 1) on = 0;
+    else if (copy_cursor(&x, &y)) on = OUTPUT | (k.cursor_time & 8 ? 0 : INPUT);
+    else on = k.cursor_flash != 1 && (k.cursor_flash == 0 || !(k.cursor_time & period));
     k.cursor_time++;
-    if (on != VD_CURSOR) invert_cursor();
+    if (on != VD_CURSOR) show_cursors(on);
 }
 
 /* ---- patterns (VDU 23,2-5, 11-15 and 17) ---- */
@@ -476,6 +491,8 @@ const oserror *k_cursors(swi_frame *f)
 void k_mode(void)
 {
     if (VD_SPRITE) return;
+    VD_CURSOR = 0;                              /* it went with the old mode */
+    k_copy_end();
     k.left = k.bottom = 0;
     k.right = ((VD_XMAX + 1) << VD_XEIG) - 1;
     k.top = ((VD_YMAX + 1) << VD_YEIG) - 1;
@@ -483,7 +500,6 @@ void k_mode(void)
     k.cursor_flash = 3;
     k.cursor_start = VD_CELLH - 1;
     k.cursor_end = VD_CELLH - 1;
-    VD_CURSOR = 0;
     k.cursor_time = 0;
     new_mode_patterns();
     stay_inside();
@@ -505,6 +521,7 @@ void k_start(void)
     sound_reset();
     font_reset();
     hourglass_reset();
+    keys_reset();
     k_mode();
     k.x = (k.right + 1) / 2;
     k.y = (k.top + 1) / 2;

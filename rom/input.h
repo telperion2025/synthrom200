@@ -36,42 +36,24 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB_REG(0, 1, 0));
     B("in_got");
     L("in_not_soft");
-    I(A_LDR(1, 5, OW_EXEC));
+    I(A_LDRB(1, 5, OW_REDIRECT));
     I(A_CMP_IMM(1, 0));
+    I(COND_EQ(A_LDR(1, 5, OW_EXEC)));
+    I(COND_EQ(A_CMP_IMM(1, 0)));
     BEQ("in_keyboard");
     I(A_SWI(OS_BGet | OS_X));
     BVS("in_exec_end");                         /* it cannot be read: give up */
     TO(0x3A000000u, "in_got");                  /* C clear: not at its end */
     L("in_exec_end");
-    CALL("in_close_exec");
+    CALL("kc_input_end");
     B("in_again");
     L("in_keyboard");
-    I(A_MOV_IMM(3, 0x1680));
-    I(A_LDRB(1, 3, 8));                         /* characters in the buffer */
-    I(A_CMP_IMM(1, 0));
+    CALL("kc_next_key");                        /* a character, */
+    I(A_CMN_IMM(0, 1));                         /* none, */
+    I(COND_EQ(A_MOV_IMM(1, 0)));
     I(COND_EQ(A_LDMIA(13, 0x8000u)));
-    I(A_SUB_IMM(1, 1, 1));
-    I(A_STRB(1, 3, 8));
-    I(A_LDRB(2, 3, 4));
-    I(A_ADD_IMM(4, 3, 0x10));
-    I(A_LDRB_REG(0, 4, 2));
-    I(A_LDR(4, 3, KA_LITERAL));
-    I(A_LSR_REG(4, 4, 2));
-    I(A_AND_IMM(4, 4, 1));
-    I(A_STRB(4, 3, KA_LAST));
-    I(A_ADD_IMM(2, 2, 1));
-    I(A_AND_IMM(2, 2, 31));
-    I(A_STRB(2, 3, 4));
-    I(A_CMP_IMM(4, 0));
-    BNE("in_got");
-    I(A_SUB_IMM(1, 0, KEY_F0));
-    I(A_CMP_IMM(1, 16));
-    BHS("in_got");
-    BY_LOAD(2, 225);                            /* 1: its text, 0: nothing */
-    I(A_CMP_IMM(2, 1));
-    I(COND_HI(A_ADD_REG(0, 1, 2)));
-    BHI("in_got");
-    BLO("in_again");
+    I(A_SUBS_IMM(1, 0, 0x100));                 /* or the text of key r1 */
+    BLO("in_got");
     CALL("in_soft");
     B("in_again");
     L("in_got");
@@ -87,11 +69,13 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(1, 32));
     I(COND_LO(A_MOV_REG(15, 14)));
     I(A_CMP_IMM(1, 127));
-    I(COND_NE(A_CMP_IMM(1, 0xFF)));
     I(COND_EQ(A_MOV_REG(15, 14)));
-    I(A_SUB_IMM(0, 1, KEY_COPY));               /* cursor and function keys */
-    I(A_CMP_IMM(0, KEY_F0 + 13 - KEY_COPY));
-    I(COND_LO(A_MOV_REG(15, 14)));
+    I(A_CMP_IMM(1, 0x80));
+    BLO("in_alt_char");
+    I(A_CMP_IMM(1, 0xA3));                      /* the pound and currency signs; */
+    I(COND_NE(A_CMP_IMM(1, 0xA4)));             /* the others are codes of keys */
+    I(COND_NE(A_MOV_REG(15, 14)));
+    L("in_alt_char");
     I(A_LDRB(3, 4, 12));
     I(A_TST_IMM(3, 4));                         /* Ctrl */
     I(COND_NE(A_MOV_REG(15, 14)));
@@ -217,9 +201,7 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * file.  Keep all. */
     L("in_escaped");
     PUSH(0x500Fu);
-    BY_LOAD(0, 230);
-    I(A_CMP_IMM(0, 0));                         /* Escape has these effects */
-    TO(0x0B000000u, "kc_print_flush");
+    CALL("kc_escaped");
     POP(0x500Fu);
     L("in_give_up");
     PUSH(0x5003u);
@@ -232,21 +214,18 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* File handle r6 is being closed: forget it.  Keeps all. */
     L("in_closed");
-    PUSH(0x0003u);
+    PUSH(0x500Fu);
     OW(1, 0);
-    I(A_LDR(0, 1, OW_EXEC));
-    I(A_CMP_R(0, 6));
-    I(COND_EQ(A_MOV_IMM(0, 0)));
-    I(COND_EQ(A_STR(0, 1, OW_EXEC)));
-    I(A_LDR(0, 1, OW_SPOOL));
-    I(A_CMP_R(0, 6));
-    I(COND_EQ(A_MOV_IMM(0, 0)));
-    I(COND_EQ(A_STR(0, 1, OW_SPOOL)));
-    I(A_LDR(0, 1, OW_PRINTER));
-    I(A_CMP_R(0, 6));
-    I(COND_EQ(A_MOV_IMM(0, 0)));
-    I(COND_EQ(A_STR(0, 1, OW_PRINTER)));
-    POP(0x0003u);
+    static const uint32_t handles[] = { OW_EXEC, OW_SPOOL, OW_PRINTER };
+    for (unsigned i = 0; i < 3; i++) {
+        I(A_LDR(0, 1, handles[i]));
+        I(A_CMP_R(0, 6));
+        I(COND_EQ(A_MOV_IMM(0, 0)));
+        I(COND_EQ(A_STR(0, 1, handles[i])));
+    }
+    I(A_MOV_REG(0, 6));
+    CALL("kc_closed");
+    POP(0x500Fu);
     RET();
 
     /* OS_ReadC: waits for a character. */
@@ -329,35 +308,25 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(5, 13, F_R1));
     B("oc_ret");
 
-    /* Character r0 goes to the screen: also to the *Spool file, if there is
-     * one.  Keeps all registers but r12, r14. */
+    /* Character r0 is for the screen: also for the *Spool file, if there is one;
+     * or only for the file that the output of a command goes to, and then
+     * OS_WriteC has ended.  Keeps all registers but r12, r14. */
     L("in_spool");
+    PUSH(0x4001u);
     OW(12, 0);
-    I(A_LDR(12, 12, OW_SPOOL));
+    I(A_LDR(0, 12, OW_SPOOL));
+    I(A_LDRB(12, 12, OW_REDIRECT + 1));
+    I(A_ORR_REG(12, 12, 0));
     I(A_CMP_IMM(12, 0));
+    I(COND_EQ(A_LDMIA(13, 0x8001u)));
+    PUSH(0x000Eu);
+    I(A_LDR(0, 13, 12));
+    CALL("kc_out");
+    I(A_CMP_IMM(0, 0));
+    POP(0x000Eu);
+    POP(0x4001u);
     I(COND_EQ(A_MOV_REG(15, 14)));
-    PUSH(0x4007u);
-    BY_LOAD(1, 236);                            /* OS_Byte 3: not now */
-    I(A_TST_IMM(1, 0x10));
-    I(COND_NE(A_LDMIA(13, 0x8007u)));
-    I(A_AND_IMM(0, 0, 0xFF));
-    I(A_MOV_REG(1, 12));
-    I(A_SWI(OS_BPut | OS_X));
-    I(COND_VC(A_LDMIA(13, 0x8007u)));
-    /* It cannot be written, as when the disc is full: say so, once, and close
-     * it. */
-    OW(12, 0);
-    I(A_MOV_IMM(2, 0));
-    I(A_STR(2, 12, OW_SPOOL));
-    I(A_MOV_IMM(0, 0x1A00));
-    I(A_LDR(0, 0, 4));                          /* message of the last error */
-    I(A_SWI(OS_NewLine | OS_X));
-    I(A_SWI(OS_Write0 | OS_X));
-    I(A_SWI(OS_NewLine | OS_X));
-    I(A_MOV_IMM(0, 0));                         /* r1 = the handle */
-    I(A_SWI(OS_Find | OS_X));
-    POP(0x4007u);
-    RET();
+    B("x_done");
 
     *cp = c;
     *pcp = pc;

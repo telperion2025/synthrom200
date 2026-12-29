@@ -201,25 +201,13 @@ void process_key(u32 key)
         post(W->tasks, E_KEY, b, 7);
     }
 }
-static int key_down(int n)
-{
-    u32 r[11] = { 129, -n & 0xFF, 0xFF };
-    swi(OS_Byte, r);
-    return (r[1] & 0xFF) == 0xFF;
-}
 static void choose(int level, int item, u32 buttons);
 static void key_pressed(u32 key)
 {
     window *w = W->caret;
     W->hot = 0;
-    if (BYTE(0x16F7)) ;                         /* typed with Alt: KA_LAST in ../irq.h */
-    else if (key == 9) key = 0x18A;
-    else if (key >= 0xC0 && key < 0xD0) key += key < 0xCA ? 0xC0 : 0x100;     /* F10-F12: &1CA */
-    else if (key >= 0x87 && key < 0x8C) key += 0x104;
-    if (key >= 0x180) {
-        if (key_down(1)) key += 0x10;
-        if (key_down(2)) key += 0x20;
-    }
+    /* not a character that was typed with Alt: KA_LAST in ../irq.h */
+    if (key >= 0x80 && !BYTE(0x16F7)) key += 0x100;
     if (W->menus && key == 27) { close_menus(0); return; }
     if (!w) { process_key(key); return; }
     if (w->menu) {                              /* an item to type into */
@@ -897,7 +885,7 @@ static int say(const char *s)
 }
 /* A box with the error that stays until OK (-> 1) or Cancel (-> 2) is
  * chosen; other tasks wait. */
-int report_error(const oserror *e, u32 flags, const char *name)
+static int error_box(const oserror *e, u32 flags, const char *name)
 {
     char title[48];
     static const char ok[] = "OK", cancel[] = "Cancel", wrap[] = "L";
@@ -958,6 +946,19 @@ int report_error(const oserror *e, u32 flags, const char *name)
     return result;
 }
 
+/* It is on the screen even if the output of the task goes to a file. */
+int report_error(const oserror *e, u32 flags, const char *name)
+{
+    static const u32 none[3];
+    u32 mine[3];
+    int result;
+    redirect_keep(mine);
+    redirect_set(none);
+    result = error_box(e, flags, name);
+    redirect_set(mine);
+    return result;
+}
+
 /* ---- text output of programs that are not for the desktop ---- */
 
 /* Wimp_CommandWindow: r0 = title: a window opens when something is printed;
@@ -982,7 +983,7 @@ static void text_out(void)
 /* Before each character of a program: called through WrchV. */
 void wimp_wrch(void)
 {
-    if (!W || W->text_window != 1) return;
+    if (!W || W->text_window != 1 || redirected()) return;
     W->text_window = 2;
     text_out();
 }
@@ -999,12 +1000,14 @@ err command_window(u32 title)
         use_task(W->now);
         if (!was) os(OS_Claim, 3, (u32)wrch_entry, 0, 0);
         W->text_window = 1;
+        if (W->width) desktop_keys(0);
         return 0;
     }
     if (title == 1) { if (was == 1) wimp_wrch(); return 0; }
     if (!was) return 0;
     W->text_window = 0;
     os(OS_Release, 3, (u32)wrch_entry, 0, 0);
+    if (W->width) desktop_keys(1);
     if (was != 2) return 0;
     if (title == 0) {
         u32 r[11];

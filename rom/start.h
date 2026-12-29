@@ -200,8 +200,12 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(9, 0));
     I(A_MOV_IMM(12, E_OVERFLOW));
     BNE("st_raise");
+    OW(0, OW_COMMAND);
+    CALL("kc_alias_lines");                     /* does all but the last line */
     OW(4, OW_COMMAND);
+    I(A_CMP_IMM(0, 0));
     I(A_MOV_IMM(0, 2));
+    I(COND_NE(A_MOV_IMM(0, 1)));
     POP(0x8000u);
     /* Raises error r12, returns r0 = 1 to the address on the stack. */
     L("st_raise");
@@ -688,6 +692,10 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("ob_drop");
     B("ob_again");
     L("ob_line");
+    PUSH(0x0014u);
+    I(A_MOV_REG(0, 7));
+    CALL("kc_obey_line");
+    POP(0x0014u);
     I(A_MOV_REG(3, 4));
     L("ob_line_char");
     I(A_LDRB(0, 3, 0));
@@ -745,6 +753,8 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* Frees the file r7, the first one. */
     L("ob_drop");
     PUSH(0x4000u);
+    I(A_MOV_REG(0, 7));
+    CALL("kc_obey_end");
     OW(1, 0);
     I(A_LDR(0, 7, OB_NEXT));
     I(A_STR(0, 1, OW_OBEY));

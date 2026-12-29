@@ -258,8 +258,11 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **OS_Byte** (`rom/bytes.h`): among others the variables 166-255, waiting for
   a vertical sync (19), screen banks (112, 113), keys that are held down (121,
   122, 129), the character at the cursor (135), the keyboard buffer (138, 145,
-  152) and CMOS RAM (161, 162). `*FX 4,1` makes the cursor keys and Copy
-  characters.
+  152) and CMOS RAM (161, 162).
+- **Cursor and function keys** (`rom/c/keys.c`): `*FX 4` chooses what the
+  cursor keys and Copy do: cursor copying, characters, or the text of
+  `*Key` 11 to 15. The function keys, alone or with Shift, Ctrl or both, do what
+  `OS_Byte` 221 to 228 say.
 - **Mouse and pointer** (`rom/c/kernel.c`): movements and buttons, `OS_Mouse`
   with its buffer, `OS_Word` 21, `OS_Byte` 106, pointers of 32 by 32 pixels
   in three colours, event 10.
@@ -278,9 +281,17 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   ignored; module commands match case-insensitively and by abbreviation;
   errors raised by a command are printed.
 - **Line editing:** up to 255 characters, over as many rows as needed.
-  Backspace and Delete, left and right cursor keys (type to insert), Ctrl-U
-  to clear the line, Escape to drop it. RISC OS 2 cursor copying is not
-  implemented.
+  Backspace and Delete, Ctrl-U to clear the line, Escape to drop it. As in
+  RISC OS 2, the cursor keys do not move in the line: they move a second
+  cursor, from which the Copy key (End on a PC keyboard in Arculator) copies.
+- **Redirection** (`rom/c/redirect.c`): `{ > file }`, `{ >> file }` and
+  `{ < file }` in any command, with one space between the parts, also for
+  programs, Obey files and aliases. Error messages go to the screen. What
+  goes to a file on a disc is written 1K at a time and when the command ends.
+  The devices `null:`, `vdu:`, `rawvdu:`, `kbd:` and `rawkbd:` can be used as
+  files. The manual does not say how lines from `kbd:` end; here it is with
+  LF, and Ctrl-D is the end of the file.
+- **Aliases** may be several lines; all of them are done.
 - **Filing commands** (`rom/commands.h`, for ADFS discs): `*Access`,
   `*Append`, `*Build`, `*Cat`, `*CDir`, `*Close`, `*Compact`, `*Copy`,
   `*Count`, `*Create`, `*Delete`, `*Dir`, `*Dismount`, `*Drive`, `*Dump`, `*EnumDir`, `*Ex`,
