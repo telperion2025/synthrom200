@@ -447,6 +447,7 @@ u32 k_boot(char *line)
         if (RESET)                              /* after others the variables stay */
             swi(OS_SetVarVal, (u32[11]){ (u32)path, (u32)"DeskFS:", 7 });
         CSD = value(DRIVE) << 29 | 2;
+        WORD(0x1FB0) = 2;                       /* the library: $, which counts as none */
         if (value(NODIR)) no_directory();
         if (value(FILES) != ADFS) os(OS_FSControl, 14, value(FILES), 0, 0);
         if (value(BOOT) != (u32)down(-1)) {

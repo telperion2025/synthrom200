@@ -1126,6 +1126,7 @@ def vdutest():
     """Modes, colours, windows, plotting and what the screen then holds."""
     a = ScreenChecks('VDU', b'VduTest'); vdu, points, variables = a.vdu, a.points, a.variables
     for mode in range(16):
+        if mode == 7: continue                  # teletext has no graphics
         a.shapes(mode, {0: 1, 1: 3, 2: 15, 3: 63}[(0, 1, 2, 0, 0, 1, 0, 2, 1, 2, 3, 1, 2, 3, 2, 3)[mode]])
         points('C', (1280, 0, -1), (0, -4, -1))
     # actions, outlines, fills, windows, the origin, relative points and copies
