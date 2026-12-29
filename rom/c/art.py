@@ -155,6 +155,13 @@ def arrow(dx, dy):
     return p
 
 
+def palette():
+    p = Picture(34, 17).disc(16, 8, 15, 12, 7)
+    for x, y, c in ((9, 4, 11), (17, 3, 9), (24, 6, 10), (8, 10, 8), (15, 13, 14)):
+        p.box(x - 1, y, x + 2, y + 1, c)
+    return p.box(21, 10, 25, 12, CLEAR, 7)
+
+
 TYPES = [('fff', 'TEXT', 8), ('ffe', 'COM', 13), ('ffd', 'DATA', 4), ('ffc', 'UTIL', 13),
          ('ffb', 'BAS', 11), ('ffa', 'MOD', 5), ('ff9', 'SPR', 15), ('ff8', 'CODE', 13),
          ('ff7', 'FONT', 5), ('ff6', 'FONT', 5), ('fed', 'PAL', 10), ('fec', 'TEM', 10),
@@ -165,7 +172,7 @@ GLYPHS['K'] = ['#.#', '#.#', '##.', '#.#', '#.#']
 SPRITES = [('directory', folder(False)), ('directoryo', folder(True)), ('small_dir', small_folder()),
            ('application', application()), ('small_app', small_page(14)),
            ('harddisc', drive(False)), ('floppydisc', drive(True)), ('ramdisc', ram()), ('apps', shelf()),
-           ('switcher', chip()), ('optoff', switch(0, 0)), ('opton', switch(1, 0)),
+           ('switcher', chip()), ('palette', palette()), ('optoff', switch(0, 0)), ('opton', switch(1, 0)),
            ('radiooff', switch(0, 1)), ('radioon', switch(1, 1)),
            ('left', arrow(-1, 0)), ('right', arrow(1, 0)), ('up', arrow(0, -1)), ('down', arrow(0, 1))]
 for number, label, colour in TYPES:

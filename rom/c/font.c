@@ -11,7 +11,7 @@
 font_state *F __attribute__((section(".kernel_bss")));
 static oserror error_block __attribute__((section(".kernel_bss")));
 
-enum { LEAST_CACHE = 32 * 1024, PATH = 256, NAME = 40, SCALE = 400 };
+enum { LEAST_CACHE = 32 * 1024, MOST_CACHE = 1024 * 1024, PATH = 256, NAME = 40, SCALE = 400 };
 enum { EXTERNAL = 16 };                         /* flag: OS units */
 
 static int half(const u8 *p) { return p[0] | (signed char)p[1] << 8; }
@@ -707,7 +707,24 @@ static err list_fonts(u32 *r)
 
 /* ---- the start, SWIs and commands ---- */
 
+static int start(void);
 void font_reset(void) { F = 0; }
+
+/* The size of the cache.  It is a limit: the memory is in the module area. */
+u32 font_cache(int more)
+{
+    u32 size;
+    if (more && !F) start();
+    if (!F) {
+        size = BYTE(0xD00 + 134) * 4096;
+        return size < LEAST_CACHE ? LEAST_CACHE : size;
+    }
+    size = more < 0 && (u32)-more > F->cache_size ? 0 : F->cache_size + more;
+    if (size > MOST_CACHE) size = MOST_CACHE;
+    F->cache_size = size;
+    while (F->cache_used > size && cache_drop()) ;
+    return size;
+}
 
 static int start(void)
 {

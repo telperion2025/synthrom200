@@ -24,9 +24,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - the screen is not blank (screenshots in `arculator-out/`);
 - the displayed picture matches screen memory line for line (nothing
   overlays the text);
-- the 143 self-test marker words written during boot match
-  `scripts/arculator-markers.expected` (0x194, an installed handler
-  address, must only be non-zero);
+- the marker words of the boot match `scripts/arculator-markers.expected`:
+  only that the filing system was chosen. The ROM no longer tests itself at
+  the start; `scripts/camp/programs.py` checks the calls instead;
 - typing `HEAP` with Shift held + Return leaves `HEAP` in the line buffer
   and raises error 6 (`Unknown command`);
 - typing `help` + Return makes `*HELP` say what it can be asked.
@@ -75,7 +75,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   claimed vectors, open files, the screen and the desktop. With Ctrl it is a hard reset, which clears
   the memory; so is one that finds the module area damaged. `OS_Byte` 200 can
   ask for that too, and `OS_Byte` 253 gives the kind.
-- **Modes:** boot and the kernel self-tests run in SVC mode (they program
+- **Modes:** the boot runs in SVC mode (it programs
   MEMC/IOC and use the physical RAM window); the supervisor prompt runs in
   USR mode and reaches hardware only through SWIs.
 - **SWIs:** the number is read from the SWI instruction, with RISC OS 2
@@ -294,8 +294,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   next change of mode on. Modes 21, 24 and 28 need more than 1 MB of memory; without
   it `VDU 22` does nothing. The pulses and porches are those that Acorn published,
   except that modes 25-28 use the 24 MHz clock of the older machines. They
-  were seen in Arculator only, not on a real monitor. The self-tests at boot
-  still use mode 0, for some seconds, whatever the monitor. There are
+  were seen in Arculator only, not on a real monitor. There are
   the VDU codes 0-31 and 127, text and graphics windows, 256 colours with
   tints, palettes and screen banks. `PLOT` draws lines, points, rectangles,
   triangles, parallelograms, circles and their arcs, segments and sectors, and
@@ -304,8 +303,13 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   flashes and can be changed (`VDU 23,0` and `23,1`). `GCOL 16` to
   `95` draw with patterns of colours (`VDU 23,2-5`, `23,11-15`, `23,17,4`
   and `6`, `OS_SetECFOrigin`); the patterns that are there at the start are
-  this project's own. Mode 7 shows ordinary text, not teletext. The self-tests at boot still use the older text driver in
-  `mksynthrom.c`. Font: printable ASCII and characters 128-255
+  this project's own. Mode 7 is
+  teletext (`rom/c/teletext.c`): colours, backgrounds, double height, flashing,
+  hidden text and block graphics, with characters of this project's own.
+  `VDU 23,7`, `23,8` and `23,16` scroll, clear parts and set the direction of the
+  cursor, `23,17,7` the size of text at the graphics cursor, and `23,25` and
+  `23,26` use fonts (`rom/c/vducodes.c`). `BScreen` in `scripts/camp/basic` tests
+  some of them. Font: printable ASCII and characters 128-255
   (`rom/latin1.h`), original glyphs, RISC OS bit order (bit 7 leftmost). From
   160 on they are Latin1. RISC OS 2 leaves 128-159 undefined; here they are
   what later versions made them, such as curly quotes, dashes and the euro.
@@ -491,9 +495,12 @@ with `LOCAL` and `RETURN` parameters, local arrays, whole-array arithmetic,
 local error handlers, `SYS`, `LIBRARY`, graphics statements and the assembler
 for the ARM2 and `SWP`. Known differences:
 
-- `EDIT`, `TWIN` and `TWINO` are missing, and `CRUNCH` does nothing.
-- `CALL` passes `A%` to `H%` in r0 to r7, but does not tell the code where its
-  other parameters are or give it BASIC's own routines.
+- `CRUNCH` does nothing.
+- `EDIT`, `TWIN` and `TWINO` give the program to an editor as text in memory, as
+  they should, but there is no editor in the ROM. How a command is told where
+  that text is, `@start,end`, is this project's own.
+- `CALL` gives machine code its parameters and BASIC's own routines (`BCall`
+  tests it). An element of an array of strings takes 8 bytes, not 5.
 - It is about three times slower than real BASIC V would be; reals are the
   slowest. (An estimate: no original was measured.)
 
@@ -507,7 +514,8 @@ without an ARM compiler; CI compiles it again and compares.
 
 ## The desktop
 
-`*Desktop [<command>]` starts it, in mode 12; Exit in the menu of the icon at
+`*Desktop [<command> | -File <filename>]` starts it, in mode 12, and in it a
+command or each line of a file (type &FEA); Exit in the menu of the icon at
 the right of the icon bar ends it. It is written in C from the published
 descriptions of RISC OS 2 (`rom/c/`), its look and its icons are this
 project's own.
@@ -520,18 +528,31 @@ project's own.
   boxes; a window for the text of programs that do not know the desktop.
   Commands `*WimpSlot`, `*WimpTask`, `*WimpPalette`, `*IconSprites`, `*Pointer`.
 - **Task manager** (`manager.c`): tasks with their memory, starting and ending
-  them, changing the mode, and a command line with F12. The bars of the memory
-  for the next task and of the RAM disc can be dragged.
+  them, changing the mode, a command line with F12, and Exit with Shift-Ctrl-F12.
+  Its window also shows the tasks in modules and what the memory is used for. Red
+  bars can be set with a click or dragged: the next task, the free memory, the
+  screen, the module area, the font cache, the system sprites and the RAM disc.
+  The font cache and the system sprites are in the module area here, so they
+  are part of its size.
+- **Palette utility** (`palette.c`): a window with the 16 colours, the border and
+  the pointer, and sliders for red, green and blue; its menu changes the mode,
+  inverts the greys, saves the colours as a file (&FED) and gets the usual ones
+  back. A file of colours can be dragged to its icon.
 - **Filer** (`filer.c`): an icon for each floppy drive (`*Configure Floppies` says how
   many), each hard disc and the RAM disc, with a menu that also formats and
   verifies discs; windows with the files of directories as icons or with full
   information, sorted by name, type, size or date; opening and running by a double click; copying by dragging (with Shift: moving); menus
-  to copy, rename, delete, protect, set types and make directories. It passes
+  to copy, rename, delete, set the access and types, stamp, count and make
+  directories, and to show the `!Help` of an application. With the options Confirm and
+  Verbose, copying, moving and deleting ask and tell in a window. Without
+  Confirm nothing is asked before files are deleted, as in RISC OS 2; if a file
+  to be copied is there already, it asks. It passes
   files to applications and takes files saved by them. Commands
   `*Filer_OpenDir`, `*Filer_CloseDir`, `*Filer_Run`, `*Filer_Boot`.
 
-Missing: sprites for the tools of windows, the network and
-the palette utility.
+`BWimp` and `BDesk` in `scripts/camp/basic` test the desktop; `BDesk` moves the mouse.
+
+Missing: sprites for the tools of windows, and the network.
 
 ## Fonts
 
@@ -630,9 +651,6 @@ behaviour no real Archimedes has:
   the end of a long call. No tick of the clock is lost.
 - There is only one layout of the keyboard.
 - The commands of the network are missing.
-- The boot path still runs the self-test probes that write the marker
-  words at physical 0x100-0x1FF and 0x540-0x67F; later that memory moves up, to
-  make room for the screen.
 - 512 KB machines are not supported.
 - The floppy driver now moves the heads as a real WD1772 needs it (it once
   relied on emulators), but discs have not been tried on a real Archimedes.

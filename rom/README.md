@@ -21,11 +21,11 @@ the top-level [NOTICE](../NOTICE)).
   (`created.c`), `*Backup` (`backup.c`), the sound
   system (`sound.c`, `voices.c`), the font manager (`font*.c`), `ColourTrans`
   (`colour.c`), `Draw` (`draw.c`) and the hourglass (`hourglass.c`), the window manager (`wimp*.c`), the
-  desktop (`manager.c`, `filer.c`), the Shared C Library (`clib*`) and the
+  desktop (`manager.c`, `filer.c`, `palette.c`), the Shared C Library (`clib*`) and the
   floating point instructions (`fpe*`, `real*`). `c/build.sh` compiles them for the ARM2
   into `c/image.inc`, which is in the repository, so that building the ROM
   needs no ARM compiler. `c/art.py` draws the sprites and packs them;
-  `wimp.c` unpacks them (25K, in the module area) when the desktop starts.
+  `wimp.c` unpacks them (21K, in the module area) when the desktop starts.
 - `asm.h` provides labels and deferred fixups (branches and PC-relative
   literals); `asm_test.c` unit-tests it (`make -C rom test`).
 - `synthrom200.sha256` is the expected digest of the generated image;

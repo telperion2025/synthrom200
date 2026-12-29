@@ -2114,7 +2114,7 @@ static void do_bput(void)
     }
 }
 
-static void extended(int c)
+static __attribute__((noinline)) void extended(int c)
 {
     int x, y;
     switch (c) {

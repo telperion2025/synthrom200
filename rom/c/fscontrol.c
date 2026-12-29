@@ -1122,7 +1122,7 @@ static err tree(swi_frame *f)
         }
         if (!e) e = walk(&j, pattern, j.mask & CONFIRM);
     }
-    if (!e && j.mask & (VERBOSE | TOTAL)) {
+    if (!e && j.mask & (j.what == COUNT ? TOTAL : VERBOSE | TOTAL)) {
         say_number(j.files);
         say(j.files == 1 ? " file" : " files");
         say(did[j.what - COPY]);

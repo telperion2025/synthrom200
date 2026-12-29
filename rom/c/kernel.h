@@ -145,6 +145,7 @@ void sound_default(u32 v);
 void sprite_reset(u32 pages);                    /* sprite.c */
 void *sprite_area(u32 *size);
 u32 sprite_change(int bytes);
+u32 font_cache(int more);                       /* bytes more or fewer -> how large it is */
 void name_sprite(u32 get, u32 n);
 void no_directory(void);                        /* *NoDir */
 void k_dismounted(u32 drive);

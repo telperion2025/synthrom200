@@ -7,7 +7,7 @@
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
 LOW  = 0x03800100;
-CODE = 0x03822000;
+CODE = 0x03820800;
 IN_ROM = CODE;
 HIGH = 0x0387BE00;
 ENTRY(basic_module)
@@ -28,8 +28,13 @@ SECTIONS
     }
     ASSERT(. <= 0x0380DA00, "the C code before the rest is too large")
     /* Between the tables of ../mksynthrom.c, as in c_parts of ../modules.h */
-    . = 0x03871800;
-    .gap1 : { */country.o(.rodata .rodata.*) }
+    . = 0x03870400;
+    .gap1 : {
+        */country.o(.rodata .rodata.*)
+        */backup.o(.text .text.* .rodata .rodata.*)
+        */clibtime.o(.text .text.* .rodata .rodata.*)
+        . = ALIGN(4);
+    }
     ASSERT(. <= 0x03872000, "the C code in gap 1 is too large")
     . = 0x03877800;
     .gap2 : { */debugmod.o(.text .text.*) */deskmod.o(.text .text.*) }
