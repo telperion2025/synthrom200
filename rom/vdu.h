@@ -325,6 +325,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_ret");
     RET();
     L("vd_left_code");
+    VD(11);
+    I(A_LDR(1, 11, 0x214) & ~(1u << 23));       /* blocks of c/hooks.h */
+    I(A_CMP_IMM(1, 0));
+    TO(0x1B000000u, "kc_colour_blocks");
     B("x_done");
     L("vd_char");
     V(1, VD_FLAGS);
@@ -2688,6 +2692,14 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SWI_(OS_ReadModeVariable);
     B("vd_vars_got");
     L("vd_vars_table");
+    I(A_CMP_IMM(1, 166));
+    I(COND_NE(A_CMP_IMM(1, 171)));
+    BNE("vd_vars_known");
+    I(A_MOV_REG(0, 1));
+    CALL("kc_vdu_address");
+    I(A_MOV_REG(2, 0));
+    B("vd_vars_got");
+    L("vd_vars_known");
     I(A_SUB_IMM(1, 1, 128));
     I(A_CMP_IMM(1, 43));
     BHS("vd_vars_got");

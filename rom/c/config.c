@@ -430,7 +430,7 @@ u32 k_boot(char *line)
     static const char commands[3][14] = { "Load $.!Boot", "Run $.!Boot", "Exec $.!Boot" };
     static const char path[] = "Wimp$Path";
     const char *s;
-    u32 i, option;
+    u32 i, option, options;
     if (step == BOOT_FILE) {
         step = START;
         for (i = 0; i < 15; i++) os(OS_Byte, 19, 0, 0, 0);      /* the keyboard starts */
@@ -445,14 +445,17 @@ u32 k_boot(char *line)
         }
         unplug_all();
         country_reset();
-        BYTE(0x018006EA + 255) = value(BOOT) ? 0 : 8;
+        cache_start();
+        /* the start-up options, which stay until a hard reset */
+        options = RESET ? value(BOOT) ? 0 : 8 : BYTE(0x01807F23);
+        BYTE(0x018006EA + 255) = options;
         if (RESET)                              /* after others the variables stay */
             swi(OS_SetVarVal, (u32[11]){ (u32)path, (u32)"DeskFS:", 7 });
         CSD = value(DRIVE) << 29 | 2;
         WORD(0x1FB0) = 2;                       /* the library: $, which counts as none */
         if (value(NODIR)) no_directory();
         if (value(FILES) != ADFS) os(OS_FSControl, 14, value(FILES), 0, 0);
-        if (value(BOOT) != (u32)down(-1)) {
+        if ((int)(options >> 3 & 1) == down(-1)) {
             option = disc_option(value(DRIVE));
             if (option == 3) step = PROMPT;  /* the file goes on there */
             if (option) {

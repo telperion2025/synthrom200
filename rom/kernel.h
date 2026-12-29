@@ -30,8 +30,8 @@ static const char *const kernel_calls[] = {
     "kc_disc_map", "kc_address", "kc_set_option",
     "kc_fs_call", "kc_fs_command", "kc_fs_look", "kc_fs_whole", "kc_fs_base",
     "kc_print", "kc_print_char", "kc_print_type", "kc_print_buffer", "kc_flush", "kc_print_go",
-    "kc_mode_check", "kc_first_mode", "kc_country_byte", "kc_plug_in", "kc_modules", "kc_help", "kc_tidy",
-    "kc_shown", "kc_set_dir", "kc_mounted", "kc_dismounted", "kc_show_char", "kc_keep_regs", "kc_plot_sprite",
+    "kc_mode_check", "kc_first_mode", "kc_country_byte", "kc_plug_in", "kc_modules", "kc_help", "kc_syntax", "kc_tidy",
+    "kc_shown", "kc_set_dir", "kc_mounted", "kc_dismount", "kc_show_char", "kc_keep_regs", "kc_plot_sprite",
     "kc_redirect", "kc_redirect_start", "kc_redirect_handler", "kc_redirect_none", "kc_alias_lines",
     "kc_obey_line", "kc_obey_end", "kc_closed", "kc_out", "kc_plot", "kc_input_end", "kc_escaped",
     "kc_typed", "kc_next_key", "kc_byte", "kc_readline", "kc_copy_end", "kc_scrolled",
@@ -45,7 +45,7 @@ static const char *const kernel_calls[] = {
     "kc_cursor", "kc_draw_graphic", "kc_teletext", "kc_teletext_blank",
     "kc_font_plot", "kc_font_text",
     "kc_card_module", "kc_card_of", "kc_card_claim", "kc_card_irq", "kc_card_drop", "kc_card_settle",
-    "kc_run", "kc_move" };
+    "kc_run", "kc_move", "kc_iic", "kc_vdu_address", "kc_colour_blocks", "kc_csd", "kc_kept", "kc_goes_inside", "kc_choose" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -61,7 +61,7 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
         { "ks_mouse", "kc_mouse" }, { "ks_cursors", "kc_cursors" },
         { "ks_read_map", "kc_read_map" }, { "ks_set_map", "kc_set_map" },
         { "ks_ecf", "kc_ecf_origin" }, { "ks_ram_area", "kc_ram_area" },
-        { "ks_print_char", "kc_print_char" }, { "ks_card_claim", "kc_card_claim" }, { "ks_serial", "kc_serial_op" }, { "ks_more", "kc_more" }, { "oc_control", "kc_more" },
+        { "ks_print_char", "kc_print_char" }, { "ks_card_claim", "kc_card_claim" }, { "ks_serial", "kc_serial_op" }, { "ks_more", "kc_more" }, { "oc_control", "kc_more" }, { "ks_iic", "kc_iic" },
         { "cs_screen", "kc_claim_screen" }, { "cs_keys", "kc_more" }, { "oc_readline", "kc_readline" } };
     for (unsigned i = 0; i < sizeof swis / sizeof swis[0]; i++) {
         L(swis[i][0]);

@@ -19,8 +19,9 @@
  * such numbers of its own, which k_mapped() turns into those of the disc:
  *   bits 29-31 drive, 28 set, 27 shared, 12-26 id, 0-11 sector in the object
  * In place of its id, a file of more than 1 MB, on a hard disc, has one of 64
- * numbers from BIG on, one for each MB.  No object has them as its id, as there
- * are no discs of more than 64 MB: N->big has the id for each 64.
+ * numbers from BIG on, one for each MB.  No object may have them as its id:
+ * N->big has the id for each 64.  A file of more than 64 MB is not found.  An
+ * entry of a file that is not open can go to another one.
  */
 #include "kernel.h"
 #include "newmap.h"
@@ -31,7 +32,7 @@
 #define ID(s)   ((s) >> 12 & 0x7FFF)
 #define OFF(s)  ((s) & 0xFFF)
 enum { SIZE = 1024, HEAD = 8, IDS = 0x8000 };   /* the size of a floppy disc's; in bits */
-enum { OLDEST = 100, BIG = 0x6000, BIGS = 128, NO_ZONE = 0xFF };    /* ticks until it is read again */
+enum { MOST = 512 << 20, OLDEST = 100, BIG = 0x6000, BIGS = 128, NO_ZONE = 0xFF };    /* ticks until it is read again */
 
 typedef struct {
     u32 when;                                   /* the map was read or used */
@@ -44,11 +45,11 @@ typedef struct {
     u32 start;                                  /* the sector where the map is */
     u32 each, ids;                              /* ids of a zone, and of the disc */
     u32 number, from, at, count;                /* where a part of an object is */
-    unsigned short *big;                        /* on a hard disc */
+    unsigned short *big;                        /* on a hard disc; the last tells which goes next */
 } state;
 static state floppy __attribute__((section(".kernel_bss")));
 static state *N __attribute__((section(".kernel_bss")));
-static state *hard[2] __attribute__((section(".kernel_bss")));
+static state *hard[3] __attribute__((section(".kernel_bss")));
 #define NONE ((state *)1)                       /* the disc has another map */
 
 void new_map_reset(void)
@@ -166,6 +167,17 @@ static u32 id_of(u32 s, u32 *off)
     *off += (id & 63) << 12;
     return N->big[(id - BIG) >> 6];
 }
+/* Is a file with entry i of N->big open?  Its number would change. */
+static int big_open(u32 i)
+{
+    u32 k, s;
+    for (k = 0; k < 16; k++) {
+        s = WORD(0x5200 + 8 * k);
+        if (WORD(0x5100 + 16 * k) && WORD(0x5104 + 16 * k) == 0x3700 && s & NEW_OBJECT
+            && ID(s) >= BIG && (ID(s) - BIG) >> 6 == i && s >> 29 == N->drive - 1u) return 1;
+    }
+    return 0;
+}
 /* The number in place of an id, which is another one for a big file.  New: it
  * is one from now on.  Without room it is one that no object has. */
 static u32 big_of(u32 id, int is_new)
@@ -177,6 +189,10 @@ static u32 big_of(u32 id, int is_new)
         if (!N->big[i]) at = i + 1;
     }
     if (!is_new) return id;
+    for (i = BIGS; !at && i--; ) {              /* the one that has waited longest */
+        N->big[BIGS] = (N->big[BIGS] + 1) & (BIGS - 1);
+        if (!big_open(N->big[BIGS])) at = N->big[BIGS] + 1;
+    }
     if (!at) return BIG - 1;
     N->big[at - 1] = id;
     return BIG + ((at - 1) << 6);
@@ -225,7 +241,7 @@ static int fits(const u8 *r, u32 most)
 static int good(void)
 {
     u32 z, at, n, cross = 0, size = WORD(RECORD + 16), all = 0;
-    if (!fits(RECORD, N == &floppy ? 800 * 1024 : 64 << 20)) return 0;
+    if (!fits(RECORD, N == &floppy ? 800 * 1024 : MOST)) return 0;
     if (N == &floppy && (RECORD[0] != 10 || RECORD[9] != 1)) return 0;
     shape(RECORD);
     for (z = 0; z < N->zones; z++) {
@@ -248,21 +264,23 @@ static int look(u32 d)
     state **to = &hard[d - 4], *s = *to;
     u32 boot[128], copy, room;
     const u8 *r = (const u8 *)boot + 0x1C0;
+    if (d == 6 && !created_ready()) return 0;
     if (s == NONE) return 0;
     if (s && s->drive) { N = s; return 1; }
-    if (!k_hard(0, d << 29 | 12, (u8 *)boot, 2)) return 0;
-    if (!fits(r, 64 << 20)) goto none;
+    if (d == 6) r = created_record();
+    else if (!k_hard(0, d << 29 | 12, (u8 *)boot, 2)) return 0;
+    if (!fits(r, MOST)) goto none;
     room = r[9] << r[0];
-    if (s && s->zones * s->zone >> 3 != room) {
-        give_back(s);
-        s = 0;
-    }
-    if (!s) {
-        *to = 0;
-        if (!(s = get_room(sizeof *s + BIGS * 2 + room))) return 0;
-        mem_set(s, 0, sizeof *s + BIGS * 2);
+    if (!s || s->zones * s->zone >> 3 != room) {
+        state *old = s;
+        if (!(s = get_room(sizeof *s + BIGS * 2 + 4 + room))) return 0;
+        mem_set(s, 0, sizeof *s + BIGS * 2 + 2);
         s->big = (void *)(s + 1);
-        s->map = (u8 *)(s->big + BIGS);
+        s->map = (u8 *)(s->big + BIGS + 2);
+        if (old) {                              /* files of another unit are open */
+            mem_copy(s->big, old->big, BIGS * 2 + 2);
+            give_back(old);
+        }
         *to = s;
     }
     N = s;
@@ -275,10 +293,13 @@ static int look(u32 d)
         return 1;
     }
     N = &floppy;
-    return 0;
+    if (d != 6 || created_drive() > 3) return 0;
 none:
-    if (s) give_back(s);
-    *to = NONE;
+    if (d == 6 && s) N = &floppy;               /* those of another unit are kept */
+    else {
+        if (s) give_back(s);
+        *to = NONE;
+    }
     return 0;
 }
 /* Has the disc in drive d such a map?  Then it is in M. */
@@ -287,7 +308,7 @@ int new_map(u32 d)
     u32 copy;
     N = &floppy;
     if (d == 6 && N->drive == 7) return 1;      /* floppy_image() */
-    if (d > 3) return d < 6 && look(d);
+    if (d > 3) return d < 7 && look(d);
     if (N->drive == d + 1 && TICKS - N->when < OLDEST) {
         N->when = TICKS;
         return 1;
@@ -308,8 +329,9 @@ int new_map(u32 d)
 /* The kind of disc in drive d is not known any more. */
 void new_map_forget(u32 d)
 {
+    sectors_forget(d);
     if (floppy.drive == d + 1) floppy.drive = 0;
-    if (d - 4 > 1) return;
+    if (d - 4 > 2) return;
     if (hard[d - 4] == NONE) hard[d - 4] = 0;
     if (hard[d - 4]) hard[d - 4]->drive = 0;
     N = &floppy;
@@ -363,6 +385,7 @@ u32 new_number(u32 d, u32 address)
 /* The same for a file of that length */
 u32 new_start(u32 d, u32 address, u32 length)
 {
+    if (length > 64 << 20) address = (BIG - 1) << 8;
     if (length > 0xFFFFF && new_map(d >> 29)) big_of(address >> 8 & 0x7FFF, 1);
     return new_number(d, address);
 }
@@ -548,7 +571,7 @@ u32 new_release(u32 s)
         }
         if (n) give(at, n), changed = 1;
     } while (n);
-    if (!keep && ID(s) >= BIG && N->big) N->big[(ID(s) - BIG) >> 6] = 0;
+    if (!keep && ID(s) >= BIG && N->big && !big_open((ID(s) - BIG) >> 6)) N->big[(ID(s) - BIG) >> 6] = 0;
     return !changed || write_back();
 }
 
@@ -705,4 +728,38 @@ u32 new_map_create(u32 d, const char *name)
     link(HEAD, 512 + 4 * N->unit);
     N->drive = d + 1;
     return write_back();
+}
+
+/* *Compact: an object that is in several pieces goes to a free place that is
+ * large enough for all of it, and any other one to such a place nearer to the
+ * start of the disc.  It keeps its id, so no directory changes. */
+u32 new_compact(u32 d)
+{
+    u32 last = 0, moved = 0, id, pieces, bits, before = 0, p, at, z;
+    piece q, o;
+    if (!new_map(d)) return 0;
+again:
+    for (q = first(); step(&q); ) {
+        if (q.at <= last || q.free || (id = get(q.at)) < 3) continue;
+        last = q.at;
+        pieces = bits = 0;
+        for (o = from(home(id)); step_id(&o, id); ) pieces++, bits += o.n;
+        for (z = p = 0; z < N->zones && !p; z++)
+            for (before = head(z); (p = next_free(before)) && length(p) < bits; before = p) ;
+        if (!p || (pieces < 2 && p > last)) continue;
+        for (at = d << 29 | sector_of(p), o = from(home(id)); step_id(&o, id); at += sectors(o.n))
+            if (!k_move(d << 29 | sector_of(o.at), at, sectors(o.n))) return 0;
+        at = p;
+        take(before, &p, bits, id, 0);
+        for (; pieces--; give(o.at, o.n))
+            for (o = first(); step_id(&o, id) && o.at == at; ) ;
+        if (!write_back()) return 0;
+        moved = 1;
+        goto again;
+    }
+    if (moved) {
+        last = moved = 0;
+        goto again;
+    }
+    return 1;
 }

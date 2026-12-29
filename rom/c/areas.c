@@ -240,7 +240,7 @@ void areas_reset(u32 soft, u32 heap, u32 screen, u32 disc)
     u8 use[256];
     u32 size = page_size(), n = k_pages(), i, at, page, count = 0, most;
     ram_disc_forget();
-    if (!soft) created_reset();
+    created_reset(soft);
     fs_reset(soft);
     for (i = 0; i < n; i++) {
         at = k_address_of(i);

@@ -23,7 +23,7 @@
         entry   utility, "Unplug", unplug_command, 0, 1, " [<module>]", "keeps a module of the ROM from starting, until *RMReInit. Without a name it lists those that do not start."
         .word   0
 
-        header  switch, "FileSwitch", "FileSwitch\t2.00 (29 Dec 2026) synthrom200"
+        header  switch, "FileSwitch", "FileSwitch\t2.00 (29 Dec 2026) synthrom200", init=1
         entry   switch, "LCat", lcat_command, 0, 1, " [<directory>]", "lists a directory in the library."
         entry   switch, "LEx", lex_command, 0, 1, " [<directory>]", "lists a directory in the library, with all about each file."
         .word   0
@@ -43,6 +43,15 @@ shell_names:    .asciz  "Shell", "Create", "Destroy"
         .byte   0
         .align  2
 shell_entry:                            @ only for the module's own use: nothing
+        bics    pc, lr, #0x10000000
+
+@ *RMReInit FileSwitch: filing systems are to say again that they are there.
+switch_init:
+        stmfd   sp!, {r1, lr}
+        mov     r1, #0x40               @ Service_FSRedeclare
+        swi     0x20030
+        ldmfd   sp!, {r1, lr}
+switch_final:
         bics    pc, lr, #0x10000000
 
 country_entry:

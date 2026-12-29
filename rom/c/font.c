@@ -11,7 +11,7 @@
 font_state *F __attribute__((section(".kernel_bss")));
 static oserror error_block __attribute__((section(".kernel_bss")));
 
-enum { LEAST_CACHE = 32 * 1024, MOST_CACHE = 1024 * 1024, PATH = 256, NAME = 40, SCALE = 400 };
+enum { LEAST_CACHE = 32 * 1024, MOST_CACHE = 1024 * 1024, SCALE = 400 };
 enum { EXTERNAL = 16 };                         /* flag: OS units */
 
 static int half(const u8 *p) { return p[0] | (signed char)p[1] << 8; }
@@ -88,7 +88,7 @@ entry *cache_new(const void *owner, u32 key, u32 size)
 {
     u32 n = sizeof(entry) + size;
     entry *e, **p;
-    while (F->cache_used + n > F->cache_size && cache_drop()) ;
+    while (F->cache_used + n > (F->cache_size > F->most[0] ? F->cache_size : F->most[0]) && cache_drop()) ;
     if (!(e = font_room(n))) return 0;
     p = chain(owner, key);
     *e = (entry){ *p, owner, key, n, ++F->clock, 0, { 0 } };
@@ -111,7 +111,7 @@ static int length_of(const char *name)
     u32 r[11] = { 5, (u32)name };
     return swi(OS_File, r) || r[0] != 1 ? -1 : (int)r[4];
 }
-static void file_name(const face *a, const char *file, char *to)
+void file_name(const face *a, const char *file, char *to)
 {
     u32 n = str_len(a->place);
     mem_copy(to, a->place, n);
@@ -262,7 +262,7 @@ static void drop_faces(void)
         font_give_back(a);
     }
 }
-static err find_font(u32 *r)
+err find_font(u32 *r)
 {
     const char *name = (const char *)r[1];
     int res_x = (int)r[4], res_y = (int)r[5], mode = res_x <= 0 && res_y <= 0;
@@ -289,7 +289,8 @@ static err find_font(u32 *r)
         if (!(f = font_room(sizeof *f))) return no_room();
         F->fonts[i] = f;
     } else cache_forget(f);
-    *f = (font){ a, r[2], r[3], res_x, res_y, mode, 0, 0 };
+    *f = (font){ .face = a, .size_x = r[2], .size_y = r[3], .res_x = res_x, .res_y = res_y, .from_mode = mode };
+    choose(f);
     if (!spare) drop_faces();
 found:
     f->users++;
@@ -301,7 +302,7 @@ found:
     return 0;
 }
 /* The font of a handle; one made for the screen follows its mode. */
-static font *font_of(u32 handle)
+font *font_of(u32 handle)
 {
     font *f = handle < FONTS ? F->fonts[handle] : 0;
     if (!f || !f->users) return 0;
@@ -310,8 +311,15 @@ static font *font_of(u32 handle)
         cache_forget(f);
         f->res_x = 180 >> VD_XEIG;
         f->res_y = 180 >> VD_YEIG;
+        choose(f);
     }
     return f;
+}
+/* The files or the numbers of Font_SetFontMax have changed. */
+void settle(void)
+{
+    cache_forget(0);
+    for (int i = 1; i < FONTS; i++) if (F->fonts[i]) choose(F->fonts[i]);
 }
 static err bad_handle(void)
 {
@@ -564,6 +572,13 @@ static int pixel_x(int x)
     int size = F->scale_x << VD_XEIG;
     return divided(x + (int)VD_ORGX * F->scale_x + size / 2, size);
 }
+/* The same for a character, in quarters of a pixel, if there is one for each */
+static int quarter(int at, int origin, int scale, int eig, int quarters)
+{
+    int size = scale << eig;
+    at += origin * scale;
+    return quarters ? divided(at * 4 + size / 2, size) : 4 * divided(at + size / 2, size);
+}
 static int pixel_y(int y)
 {
     int size = F->scale_y << VD_YEIG;
@@ -592,12 +607,14 @@ static err paint(const u32 *r)
         block(POINT_X(2), POINT_Y(2), POINT_X(1) - 1, POINT_Y(1) - 1, pixel_of(w.style.back), 0);
     make_shades(&w.style, &s);
     for (;;) {
-        int c, from;
+        int c, from, across_4, up_4;
         if ((e = look(&w, &what)) || what == END) break;
         if (what == CONTROL) { make_shades(&w.style, &s); continue; }
         c = *w.s;
         from = w.x + moved;
-        if ((e = draw_glyph(w.font, c, pixel_x(x + from), pixel_y(y + w.y), &s))) break;
+        across_4 = quarter(x + from, VD_ORGX, F->scale_x, VD_XEIG, w.font->sub_x);
+        up_4 = quarter(y + w.y, VD_ORGY, F->scale_y, VD_YEIG, w.font->sub_y);
+        if ((e = draw_glyph(w.font, c | (across_4 & 3) << 8 | (up_4 & 3) << 10, across_4 >> 2, up_4 >> 2, &s))) break;
         step(&w);
         if (c == ' ') { moved += more + (rest > 0); rest--; }
         if (w.line_size) {
@@ -742,6 +759,7 @@ static int start(void)
     }
     F->most[0] = BYTE(0xD00 + 197) * 4096;      /* FontMax, FontMax1 to 5 */
     for (int i = 1; i < 6; i++) F->most[i] = BYTE(0xD00 + 197 + i) * 72 * 16;
+    for (int i = 2; i < 4; i++) if (!F->most[i]) F->most[i] = ~0u >> 1;     /* 0: no limit */
     return 1;
 }
 err font_swi(u32 *r, u32 number)
@@ -750,7 +768,9 @@ err font_swi(u32 *r, u32 number)
     int b[4], i;
     if (!F && !start()) return no_room();
     switch (number) {
-    case 0x00: r[0] = 200; r[2] = F->cache_size; r[3] = F->cache_used; return 0;
+    case 0x00: r[0] = 200; r[3] = F->cache_used;
+        r[2] = F->cache_size > r[3] ? F->cache_size : r[3];
+        return 0;
     case 0x01: return find_font(r);
     case 0x02:
         if (!font_of(r[0])) return bad_handle();
@@ -827,10 +847,11 @@ err font_swi(u32 *r, u32 number)
         for (i = 0; i < 16; i++) ((u8 *)r[1])[i] = s.value[i] < 0 ? pixel_of(F->now.back) : s.value[i];
         return 0;
     }
-    case 0x19: return font_problem(0x212, "Font_MakeBitmap is not possible");
-    case 0x1A: cache_forget(0); return 0;       /* read again when needed */
+    case 0x19: return make_bitmap(r);
+    case 0x1A: settle(); return 0;              /* read again when needed */
     case 0x1B:
         for (i = 0; i < 8; i++) if (r[i] != ~0u) F->most[i] = r[i];
+        settle();
         return 0;
     case 0x1C: mem_copy(r, F->most, sizeof F->most); return 0;
     case 0x1D:                                  /* Font_ReadFontPrefix */

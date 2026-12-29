@@ -11,9 +11,9 @@
 
         .text
         .align  2
-        .macro  module name, chunk, init=0
+        .macro  module name, chunk, up
 \name\()_module:
-        .word   0, \init, 0, 0
+        .word   0, \name\()_start - \name\()_module, \name\()_stop - \name\()_module, 0
         .word   \name\()_title - \name\()_module, \name\()_help - \name\()_module
         .word   \name\()_commands - \name\()_module
         .word   \chunk
@@ -22,15 +22,26 @@
         add     r11, r11, #(\chunk) & 0xFF
         orr     r11, r11, #0x100
         b       swi_entry
-        .endm
-        module  dma, 0x40140, dma_init - dma_module
-        module  channels, 0x40180
-        module  scheduler, 0x401C0
-dma_init:
+\name\()_start:
+        .if     \up == 0
         ldr     r11, =sound_dma                 @ see sound.c
         str     r11, [r12]
-        movs    pc, lr
-        .ltorg
+        .endif
+        stmfd   sp!, {r0, r1, lr}
+        mov     r0, #\up
+        b       tell
+\name\()_stop:
+        stmfd   sp!, {r0, r1, lr}
+        mov     r0, #\up + 1
+        b       tell
+        .endm
+        module  dma, 0x40140, 0
+        module  channels, 0x40180, 2
+        module  scheduler, 0x401C0, 4
+tell:   mov     r1, #0x54               @ Service_Sound: a part starts or ends
+        swi     0x20030
+        ldmfd   sp!, {r0, r1, lr}
+        bics    pc, lr, #0x10000000
 swi_entry:
         stmfd   sp!, {r0-r9, lr}
         mov     r0, sp

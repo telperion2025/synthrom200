@@ -7,7 +7,7 @@
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
 LOW  = 0x03800100;
-CODE = 0x03820900;
+CODE = 0x03820980;
 IN_ROM = CODE;
 HIGH = 0x0387BE00;
 ENTRY(basic_module)
@@ -19,9 +19,9 @@ SECTIONS
         */graphmod.o(.text .text.* .rodata .rodata.*)
         */draw.o(.text .text.* .rodata .rodata.*)
         */newmap.o(.text .text.* .rodata .rodata.*)
-        */country.o(.text .text.*)
-        */voices.o(.text .text.* .rodata .rodata.*)
+        */keys.o(.text .text.* .rodata .rodata.*)
         */fscontrol.o(.text .text.*)
+        */fontdraw.o(.text.make_bitmap .text.put_all .text.put_character)
         */fsmodule.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);
     }
@@ -32,26 +32,46 @@ SECTIONS
         */country.o(.rodata .rodata.*)
         */backup.o(.text .text.* .rodata .rodata.*)
         */clibtime.o(.text .text.* .rodata .rodata.*)
+        */basic.o(.text.unlikely.load_text)
+        */cache.o(.text.cached .text.sectors_forget .text.k_file_sector .text.cache_start)
         . = ALIGN(4);
     }
     ASSERT(. <= 0x03872000, "the C code in gap 1 is too large")
-    . = 0x03877800;
-    .gap2 : { */debugmod.o(.text .text.*) */deskmod.o(.text .text.*) }
+    . = 0x03874E00;
+    .gap6 : { */fpemod.o(.text .text.*) }
+    ASSERT(. <= 0x03875000, "the C code in gap 6 is too large")
+    . = 0x03875A20;
+    .gap7 : { */ramdisc.o(.text .text.* .rodata .rodata.*)
+            */gs.o(.text.k_iic .text.nine) }
+    ASSERT(. <= 0x03875E00, "the C code in gap 7 is too large")
+    . = 0x03876100;
+    .gap8 : { */voices.o(.text .text.* .rodata .rodata.*) }
+    ASSERT(. <= 0x03876400, "the C code in gap 8 is too large")
+    . = 0x03875700;
+    .gap9 : { */gs.o(.text.k_gs .text.hline) }
+    ASSERT(. <= 0x038759F0, "the C code in gap 9 is too large")
+    . = 0x03876A00;
+    .gap2 : { */debugmod.o(.text .text.*) */deskmod.o(.text .text.*) */fontmod.o(.text .text.*)
+            */wimp.o(.text.read_looks .text.changed_look .text.look_of)
+            */basic.o(.text.unlikely.crunch .text.unlikely.apart .text.unlikely.wordy)
+            */basic.o(.text.unlikely.set_himem .text.unlikely.replace .text.unlikely.do_auto) }
     ASSERT(. <= 0x03878000, "the C code in gap 2 is too large")
     . = 0x038789C0;
-    .gap3 : { */hourglass.o(.text .text.* .rodata .rodata.*) }
+    .gap3 : { */hourglass.o(.text .text.* .rodata .rodata.*)
+            */basic.o(.text.unlikely.room_for) }
     ASSERT(. <= 0x03879000, "the C code in gap 3 is too large")
     . = 0x03872100;
-    .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.*) }
+    .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.*)
+            */cache.o(.text.cache_sectors .text.keep* .text.there*) }
     ASSERT(. <= 0x03874400, "the C code in gap 4 is too large")
     . = 0x0387A900;
-    .gap5 : { */sprite.o(.text .text.* .rodata .rodata.*) */path.o(.text .text.* .rodata .rodata.*) 
+    .gap5 : { */sprite.o(.text .text.* .rodata .rodata.*) */path.o(.text .text.* .rodata .rodata.*)
             */basic.o(.text.unlikely.list_variables .text.unlikely.renumber) }
     ASSERT(. <= 0x0387BA00, "the C code in gap 5 is too large")
     . = HIGH;
     .high : {
         */config.o(.text .text.* .rodata .rodata.*)
-        */created.o(.text .text.* .rodata .rodata.*)
+        */call.o(.text .text.* .rodata .rodata.*)
         */debug.o(.text .text.* .rodata .rodata.*)
         */disasm.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);

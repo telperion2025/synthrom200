@@ -644,6 +644,20 @@ BASIC_CHECKS = [
     ('Prog', ['         1', '         4', '         9']),            # by its file type
     ('BASIC -quit Prog', ['         1', '         4', '         9']),
     ('BASIC -quit Nope', ['File not found']),
+    # four parts of a file in turns, which are kept in memory: ADFSbuffers
+    (['BASIC', 'A%=OPENIN"BWimp"', 'T%=TIME:FORI%=1TO99:PTR#A%=I%MOD4*2048:B%=BGET#A%:NEXT:PRINT;TIME-T%<300',
+      'CLOSE#A%', 'QUIT'],
+     ['BBC BASIC V for synthrom200', re.compile(r'Starting with \d+ bytes free\.')] + [re.compile('>.*')] * 2
+     + ['-1', '>CLOSE#A%', '>QUIT']),
+    # CRUNCH leaves out what a program does not need: not in strings, * commands,
+    # DATA or the assembler, nor an empty line that GOTO names.
+    (['BASIC', '10REM Kept', '20 A% = 1 : : REM gone', '40:', '50IF A% = 1 THEN PRINT "a  b" : GOTO 40',
+      '60 DATA x  y', '70 *echo  A  B', '80 [ OPT 2 ; Two  words', '90 ]', '100 B = A% + 2 : PRINT ; B;"c";"d" "e"',
+      '110:', '120 FOR I% = 1 TO 3 : NEXT', 'CRUNCH %11111', 'LIST', 'QUIT'],
+     ['BBC BASIC V for synthrom200', re.compile(r'Starting with \d+ bytes free\.')] + [re.compile('>.*')] * 12
+     + ['>LIST', '   10REM Kept', '   20A%=1', '   40', '   50IFA%=1THENPRINT"a  b":GOTO40',
+        '   60DATA x  y', '   70*echo  A  B', '   80[OPT 2 ; Two  words', '   90]',
+        '  100B=A%+2:PRINT;B;"c";"d" "e"', '  120FORI%=1TO3:NEXT', '>QUIT']),
     ('help BASIC', ['==> Help on keyword BASIC', 'Module is: BBC BASIC V 0.10 (25 Dec 2026) synthrom200',
                     '  BASIC', '==> Help on keyword BASIC', '*BASIC starts the BBC BASIC interpreter.',
                     'Syntax: *BASIC [-chain|-load|-quit] [<file name>]']),
@@ -918,7 +932,7 @@ NO_SERIAL_CHECKS = [
 
 # OsTest clears the screen, says which of its lines were wrong, and how many.
 SYSTEM_CHECKS = [
-    ('OsTest', ['System: 457 right, 0 wrong'], None),
+    ('OsTest', ['System: 559 right, 0 wrong'], None),
     # a key, and Escape, while it watches the events
     ('OsTest keys<Enter><Wait>a<Wait><Escape><Stop>', ['System: 16 right, 0 wrong'], None),
 ]
@@ -1086,7 +1100,7 @@ def type_line(s, line):
     png, rows, ok = s.settle()
     return rows or [], ok, png
 
-CLEARS = ('desktop ', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat',
+CLEARS = ('desktop ', 'BASIC -quit BSheet', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat',
           'BASIC -quit BColour', 'BASIC -quit BDraw', 'BASIC -quit BScreen')
 
 def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None, roms={}):
@@ -1097,7 +1111,7 @@ def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None, roms=
         for cmd, want, *shown in checks:
             lines = [cmd] if isinstance(cmd, str) else cmd
             # a long program takes a while to load, all of a disc and many files longer
-            end = time.time() + (300 if lines[0].startswith(('format', 'verify', 'copy Many ')) else 90)
+            end = time.time() + (300 if lines[0].startswith(('format', 'verify', 'copy Many ', 'BASIC -quit BSheet')) else 90)
             for line in lines:
                 rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
@@ -1234,6 +1248,8 @@ def starts(cfg, disc):
         check('and not after a hard reset', BOOT + disc + ram)
         command('configure ramfssize 0')
         command('configure noboot')
+        reset('Control_L')
+        check('no boot file after *Configure NoBoot', [])
         reset('Shift_L')
         check('the boot file after *Configure NoBoot with Shift', BOOT)
         command('configure language 3')
@@ -1426,6 +1442,81 @@ CORE_CHECKS = [
     ('rmkill CoreFS', []),                      # ADFS is the current filing system again
     ('cat', where('$', disc='LowLevel') + [re.compile('Back .*'), re.compile('Docs .*')]),
 ]
+# Two filing systems of FileCore at once.  That of MoreFS has a floppy disc in E
+# format, which is changed for one in D format, a hard disc with an old map and
+# one with a new map.
+MORE_CHECKS = [
+    ('rmload CoreFS', []),
+    ('rmload MoreFS', []),
+    ('morecheck', [re.compile(r'5 1 2 815104 128000 \d+ 0 mistakes')]),
+    ('cat More::Hard', ['Dir. More::Hard.$  Option 00 (Off)'] + where('$', disc='LowLevel')[1:]),
+    ('morefiles', ['8 77 78 78 78 0 wrong']),
+    ('copy Docs More::Flop.$.Docs r~c~v', []),
+    ('copy MoreFS More::Flop.$.Docs.File ~c~v', []),
+    ('copy More::0.$.Docs More::5.$.In r~c~v', []),
+    ('copy More::5.$.In Core::4.$.In r~c~v', []),
+    ('copy Core::4.$.In More::4.$.In r~c~v', []),
+    ('more', []),
+    ('cat', ['Dir. More::Image.$  Option 00 (Off)', 'CSD  More::Image.$', 'Lib. ADFS::LowLevel.$', 'URD  "Unset"',
+             'Data       WR/      Docs       DL/      F          WR/      Hello      WR/',
+             'In         D/       ReadMe     WR/      Untyped    WR/']),
+    ('checkmap', ['The map is good']),
+    ('checkmap :0', ['The map is good']),
+    ('checkmap :Hard', ['The map is good']),
+    ('dir In', []),
+    ('core', []),
+    ('dir In', []),
+    ('info File', [re.compile('File  .* Module .* 5 K')]),
+    ('rename File More::5.$.In.File', ['Bad rename']),
+    ('delete More::4.$.In.File', []),
+    ('info File', [re.compile('File  .* Module .* 5 K')]),
+    ('info More:File', [re.compile('File  .* Module .* 5 K')]),
+    ('rename More::5.$.In.File More::5.$.File', []),
+    ('more', []),
+    ('up', []),
+    ('info F*', [re.compile('F  .* Data .* 5 K'), re.compile('File  .* Module .* 5 K')]),
+    ('back', []),
+    ('cat', ['Dir. More::Image.$.In  Option 00 (Off)', 'CSD  More::Image.$.In', 'Lib. ADFS::LowLevel.$', 'URD  "Unset"',
+             'Note       WR/']),
+    ('drive 0', []),
+    ('free', [re.compile('Bytes free .*'), re.compile('Bytes used .*')]),
+    ('drive 5', []),
+    ('moreswap', []),
+    ('copy adfs:Docs :Spare.$.Docs r~c~v', []),
+    ('copy adfs:MoreFS :0.$.File ~c~v', []),
+    ('cat :0', ['Dir. More::Spare.$  Option 00 (Off)', re.compile('CSD  .*'), 'Lib. ADFS::LowLevel.$', 'URD  "Unset"',
+                'Docs       D/       File       WR/']),
+    ('checkmap :0', ['The map is good']),
+    ('moreswap', []),
+    ('cat :Flop', ['Dir. More::Flop.$  Option 00 (Off)', re.compile('CSD  .*'), 'Lib. ADFS::LowLevel.$', 'URD  "Unset"',
+                   'Docs       D/       F          WR/']),
+    ('checkmap :0', ['The map is good']),
+    ('morecheck', [re.compile(r'5 1 2 \d+ \d+ \d+ 0 mistakes')]),
+    ('adfs', []),
+    ('delete Image', []),
+    ('moresave Saved', []),
+    ('rmkill CoreFS', []),
+    ('cat More::4', [re.compile('.*')] * 4 + ['F          WR/      In         D/']),
+    ('rmkill MoreFS', []),
+    ('cat more:', ['File not found']),
+]
+def filecores():
+    """Filing systems that two modules make with FileCore."""
+    floppy, image = f'{camp.OUT}/more.adf', f'{camp.OUT}/image.adf'
+    made = compiled('fs')
+    mkadfs.build(image, {}, 'Image', 10, new=True, bits=12, shift=7)
+    with open(image, 'rb') as f:
+        disc = f.read()
+    mkadfs.build(floppy, {'CoreFS': made['CoreFS'], 'MoreFS': made['MoreFS'], 'Image': (0xFFD, disc)}, 'LowLevel', new=True)
+    res = session('a3000_4m', floppy, 'filecores', MORE_CHECKS)
+    with open(image, 'wb') as f:
+        f.write(mkadfs.read_file(floppy, 'Saved') or disc)
+    d = [mkadfs.check_disc(f) for f in (floppy, image)]
+    ok = all(sound(x) for x in d) and mkadfs.read_file(image, 'File') == made['MoreFS'][1]
+    res.append(dict(cmd='what is on the discs', ok=ok, out=repr([d[1]['names'], [{**x, 'names': 0} for x in d]])[:900]))
+    print(f'{"PASS" if ok else "FAIL"}  what is on the discs: {res[-1]["out"]}', flush=True)
+    return res
+
 def lowlevel():
     """The SWIs of ADFS, FileCore and RamFS."""
     names = [f'{camp.OUT}/low{n}.adl' for n in (1, 4, 5)] + [f'{camp.OUT}/low{n}.adf' for n in (0, 2)]
@@ -1500,6 +1591,10 @@ NEWMAP_CHECKS = [
                    'Lib. ADFS::BootCamp.$', 'URD  "Unset"', 'Many       D/']),
     ('checkmap :4', ['The map is good']),
     ('checkmap :5', ['The map is good']),
+    ('compact :4', []),
+    ('compact :5', []),
+    ('checkmap :4', ['The map is good']),
+    ('checkmap :5', ['The map is good']),
 ]
 def newmap():
     """Hard discs with maps of several zones."""
@@ -1513,7 +1608,7 @@ def newmap():
     with open(camp.ROM, 'rb') as f:
         rom = f.read()
     grown = mkadfs.read_file(five, 'Grows')
-    ok = (all(sound(x) for x in d) and len(d[2]['bad']) == 3
+    ok = (all(sound(x) for x in d) and len(d[2]['bad']) == 3 and d[1]['apart'] == d[2]['apart'] == 0
           and mkadfs.read_file(four, 'Huge') == mkadfs.read_file(five, 'Huge') == HUGE
           and d[1]['names']['$.Many'] == kept and d[1]['names']['$.In.Many'] == list(MANY)
           and all(mkadfs.read_file(four, 'Many.' + n) == MANY[n] for n in kept)
@@ -1527,6 +1622,19 @@ def newmap():
     res.append(dict(cmd='discs with several zones', ok=ok, out=out))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {out}')
     return res
+
+def fonts():
+    """Fonts as pixels in files, which programs make."""
+    disc = f'{camp.OUT}/fonts.adf'
+    files = basic_disc()
+    mkadfs.build(disc, {'!Fonts': mkfont.build(True), **{n: files[n] for n in ('BSheet', 'BLook')}}, new=True)
+    return session('a3000_4m', disc, 'fonts', [
+        (['BASIC -quit BSheet', 'show BSheet$Result'], ['BSheet$Result : Sheets passed 29'], 'show BSheet$Result'),
+        # The windows of the desktop come from changed copies of those in DeskFS.
+        ('BASIC -quit BLook', ['Made']),
+        ('set Wimp$Path ADFS::0.$.New.,DeskFS:', []),
+        ('set BLook$Desk Yes', []),
+        (['desktop BASIC -quit BLook', 'show BLook$Result'], ['BLook$Result : Looks passed 7'], 'show BLook$Result')])
 
 def commands():
     """The commands of the other modules and the options of *Configure."""
@@ -1552,7 +1660,8 @@ def expansion_cards():
     return res + session('a3000_1m', PDISC, 'nocards', NO_CARD_CHECKS)
 
 PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
-             lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards, newmap=newmap)
+             lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards, newmap=newmap, filecores=filecores,
+             fonts=fonts)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

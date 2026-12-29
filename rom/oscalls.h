@@ -43,11 +43,17 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_STARTS  0x5200u
 #define OC_FILES   0x5300u      /* records of 32 bytes */
 #define OF_FLAGS   0u           /* 1: may be written, 2: was changed */
-/* The filing system of FileCore_Create, drive 6: its name with "::", and its
- * number */
+/* The filing systems of FileCore_Create, drive 6: which of them the current
+ * directory is on (a unit of c/created.c), and which was it while oc_in_parent
+ * has another one; and of the one that is chosen now its name with "::", its
+ * number and its unit */
 #define OC_CREATED 0x5D00u
+#define OC_CSD_UNIT 0x5Cu
 #define OC_CREATED_NAME 0x60u
+#define OC_KEPT_UNIT 0x7Eu
 #define OC_CREATED_NUMBER 0x7Cu
+#define OC_UNIT    0x7Du
+#define OF_UNIT    24u          /* the unit of a file on drive 6 */
 #define OF_DIR     4u           /* sector of its directory */
 #define OF_SPACE   8u           /* sectors allocated */
 #define OF_NAME    12u          /* name in the directory, 10 bytes */
@@ -67,7 +73,8 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_VARSEND (RMA_BASE + 0x3800u)
 /* +0 type + 1, or 0: free, +4 length, +8 1 to 3: see clock.h, 4: code, +12
  * its size, 0 after the last one, +16 name, +64 value.  c/more.c makes them. */
-#define OC_ERRORS  0x75000u     /* ROM offset: {number, text[32]} */
+#define OC_ERRORS  0x75000u     /* ROM offset: number, text, up to 4 zeros to end a word */
+#define OC_ERRORS_END 0x75700u
 #define OC_DEFAULT 0x759F0u     /* ROM offset: default handler, MOV pc, r14 */
 
 #define OC_ERROR_LIST(X) \
@@ -161,10 +168,19 @@ static void oc_to(rom_asm *ra, uint32_t cond, const char *to, uint32_t *rom,
 static void oc_error_table(uint32_t *rom)
 {
 #define X(id, num, text) { num, text },
-    static const struct { uint32_t num; char text[32]; } e[] = { OC_ERROR_LIST(X) };
+    static const struct { uint32_t num; const char *text; } e[] = { OC_ERROR_LIST(X) };
 #undef X
-    _Static_assert(OC_ERRORS + sizeof e <= OC_DEFAULT, "error table size");
-    memcpy((uint8_t *)rom + OC_ERRORS, e, sizeof e);
+    uint32_t *to = rom + OC_ERRORS / 4;
+    for (size_t i = 0; i < sizeof e / sizeof *e; i++) {
+        const size_t n = strlen(e[i].text);
+        *to++ = e[i].num;
+        memcpy(to, e[i].text, n);               /* the ROM is all zeros here */
+        to += n / 4 + 1;
+    }
+    if (to > rom + OC_ERRORS_END / 4) {
+        fprintf(stderr, "oscalls: the table of errors is too large\n");
+        exit(1);
+    }
     rom[OC_DEFAULT / 4] = A_MOV_REG(15, 14);
 }
 
@@ -287,17 +303,30 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     STATE(1);
     I(A_LDR(13, 1, 0));
     L("oc_fail");
-    I(A_MOV_LSL(1, 12, 5));
-    I(A_ADD_REG_LSL(1, 1, 12, 2));             /* index * 36 */
-    I(A_ADD_IMM(1, 1, ROM_BASE_ADDR));
-    I(A_ADD_IMM(1, 1, OC_ERRORS & 0xFF0000u));
-    I(A_ADD_IMM(1, 1, OC_ERRORS & 0xFF00u));
-    I(A_LDR_POST(0, 1, 4));
-    CALL("x_raise");
+    CALL("x_raise_number");
     I(A_ADD_IMM(12, 13, F_R0));
     I(A_LDM_NOWB(12, 0x000Fu));
     I(A_MOV_IMM(0, 0));
     B("x_done");
+
+    /* Error number r12 of OC_ERRORS, as x_raise.  Uses r0 and r1, too. */
+    L("x_raise_number");
+    I(A_MOV_IMM(1, ROM_BASE_ADDR));
+    I(A_ADD_IMM(1, 1, OC_ERRORS & 0xFF0000u));
+    I(A_ADD_IMM(1, 1, OC_ERRORS & 0xFF00u));
+    PUSH(0x1000u);
+    L("x_raise_next");
+    I(A_LDR_POST(0, 1, 4));
+    I(A_SUBS_IMM(12, 12, 1));
+    BMI("x_raise_this");
+    L("x_raise_skip");
+    I(A_LDR_POST(0, 1, 4));
+    I(A_CMP_IMM(0, 0x1000000));
+    BHS("x_raise_skip");
+    B("x_raise_next");
+    L("x_raise_this");
+    I(A_LDMIA(13, 0x1000u));
+    B("x_raise");
 
     /* ---- open files ---- */
 
@@ -313,10 +342,28 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(6, 4, 0));
     I(A_CMP_IMM(6, 0));
     FAIL_IF(IF_EQ, E_CHANNEL);
+    I(A_LDR(7, 4, 4));
+    I(A_CMP_IMM(7, OC_ADFS));
+    BNE("oc_frame");
+    PUSH(0x4000u);
+    CALL("oc_choose");
+    POP(0x4000u);
     L("oc_frame");                              /* uses r7 */
     STATE(7);
     I(A_STR(13, 7, 0));
     RET();
+    /* Drive 6 becomes that of the file in slot r4, if it is on it.  Uses r7. */
+    L("oc_choose");
+    RECORD(7);
+    I(A_LDR(7, 7, OF_DIR));
+    I(A_EOR_IMM(7, 7, 0xC0000000u));
+    I(A_CMP_IMM(7, 0x20000000u));
+    I(COND_CS(A_MOV_REG(15, 14)));
+    PUSH(0x500Fu);
+    RECORD(0);
+    I(A_LDR(0, 0, OF_UNIT));
+    CALL("kc_choose");
+    POP(0x900Fu);
 
     /* r4/r5 = slot, r2 = position -> r7 = address of that byte, good to the
      * end of its 256-byte block.  Keeps r1-r6, r8, r10, r11. */
@@ -623,6 +670,15 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(0, 9, OF_DIR));
     I(A_CMP_R(0, 11));
     BNE("oc_is_open_next");
+    I(A_LSR_IMM(0, 0, 29));
+    I(A_CMP_IMM(0, 6));
+    BNE("oc_is_open_drive");
+    I(A_MOV_IMM(1, OC_CREATED));
+    I(A_LDRB(1, 1, OC_UNIT));
+    I(A_LDR(0, 9, OF_UNIT));
+    I(A_CMP_R(0, 1));
+    BNE("oc_is_open_next");
+    L("oc_is_open_drive");
     I(A_MOV_REG(0, 9));
     CALL("oc_same_name");
     BNE("oc_is_open_next");
@@ -705,9 +761,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, 3));
     BNE("oc_args_system");
     I(A_MOV_IMM(0, 8));                         /* ADFS is 8 to programs, */
-    I(A_MOV_IMM(4, 0x1F00));
-    I(A_LDR(4, 4, 0x90));
-    I(A_LSR_IMM(4, 4, 29));
+    CALL("kc_csd");
+    I(A_LSR_IMM(4, 0, 29));
+    I(A_MOV_IMM(0, 8));
     I(A_CMP_IMM(4, 7));
     I(COND_EQ(A_MOV_IMM(0, 23)));               /* the RAM disc is 23 */
     I(A_CMP_IMM(4, 6));
@@ -807,6 +863,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_TST_IMM(6, 2));
     I(COND_EQ(A_MOV_REG(15, 14)));
     PUSH(0x4000u);
+    CALL("oc_choose");
+    RECORD(7);
     CALL("oc_flush");
     CALL("oc_entry");
     I(A_MOV_IMM(6, 1));
@@ -870,6 +928,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(6, 4, 4));
     I(A_CMP_IMM(6, OC_ADFS));
     BNE("oc_close_end");
+    CALL("oc_choose");
     RECORD(9);
     I(A_LDR(6, 9, OF_FLAGS));
     I(A_TST_IMM(6, 2));
@@ -980,6 +1039,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LSR_IMM(1, 1, 7));
     I(A_STR(1, 7, OF_FLAGS));
     I(A_STR(11, 7, OF_DIR));
+    I(A_MOV_IMM(1, OC_CREATED));
+    I(A_LDRB(1, 1, OC_UNIT));
+    I(A_STR(1, 7, OF_UNIT));
     I(A_ADD_IMM(1, 6, 0xFF));
     I(A_LSR_IMM(1, 1, 8));
     I(A_STR(1, 7, OF_SPACE));
@@ -1117,6 +1179,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
         I(A_LDR(5, 4, OC_TAG + 4));
         I(A_MOV_IMM(4, 0x1F00));
         I(A_STR(5, 4, 0x90));
+        I(A_MOV_IMM(4, OC_CREATED));
+        I(A_LDRB(5, 4, OC_KEPT_UNIT));
+        I(A_STRB(5, 4, OC_CSD_UNIT));
         I(A_MOV_IMM(1, 1));
         RET();
     }
@@ -1128,6 +1193,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(6, 5, 0x90));
     I(A_MOV_IMM(4, OC_TEXT));
     I(A_STR(6, 4, OC_TAG + 4));
+    I(A_MOV_IMM(4, OC_CREATED));
+    I(A_LDRB(6, 4, OC_CSD_UNIT));
+    I(A_STRB(6, 4, OC_KEPT_UNIT));
     I(A_MOV_IMM(4, OC_NAME));
     I(A_MOV_IMM(1, OC_NAME));
     I(A_MOV_IMM(6, 0));                         /* the last '.' */
@@ -1160,6 +1228,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("oc_parent_dir");
     I(A_MOV_IMM(4, 0x1F00));
     I(A_STR(5, 4, 0x90));
+    I(A_MOV_IMM(4, OC_CREATED));
+    I(A_LDRB(5, 4, OC_UNIT));
+    I(A_STRB(5, 4, OC_CSD_UNIT));
     L("oc_parent_done");
     POP(0x4000u);
     RET();
@@ -1308,10 +1379,10 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     PUSH(0x4000u);
     I(A_CMP_IMM(5, 0));
     BNE("oc_read_dir_go");
-    I(A_MOV_IMM(5, 0x1F00));
-    I(A_LDR(5, 5, 0x90));                       /* current directory */
-    I(A_CMP_IMM(5, 0));
-    I(COND_EQ(A_MOV_IMM(5, 2)));                /* root */
+    PUSH(0x000Fu);
+    CALL("kc_csd");
+    I(A_MOV_REG(5, 0));                         /* current directory, or $ */
+    POP(0x000Fu);
     L("oc_read_dir_go");
     CALL("x_read_dir");
     POP(0x4000u);
@@ -1756,12 +1827,10 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_new_name");                        /* no wildcards */
     I(A_CMP_IMM(9, 2));
     BNE("oc_delete_file");
-    I(A_MOV_IMM(4, 0x1F00));
-    for (unsigned i = 0; i < 2; i++) {          /* *Dir and *Lib directories */
-        I(A_LDR(0, 4, i ? 0xB0 : 0x90));
-        I(A_CMP_R(0, 5));
-        FAIL_IF(IF_EQ, E_INUSE);
-    }
+    I(A_MOV_REG(0, 5));                         /* *Dir and *Lib directories */
+    CALL("kc_kept");
+    I(A_CMP_IMM(0, 0));
+    FAIL_IF(IF_NE, E_INUSE);
     L("oc_delete_file");
     CALL("oc_info");
     CALL("oc_delete");

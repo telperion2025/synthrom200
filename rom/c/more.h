@@ -18,6 +18,8 @@ void user_regs(u32 *to);
 err  module_in_rom(swi_frame *f);               /* utility.c */
 err  fs_enter(u32 routine, u32 private, u32 *r);    /* calls.S: r0-r7, then flags */
 u32  k_read_dir(u32 sector);
+void k_gs(swi_frame *f, u32 start);               /* gs.c */
+const oserror *k_station(swi_frame *f);
 /* more.c */
 err  more_names(swi_frame *f);
 err  more_size(swi_frame *f);

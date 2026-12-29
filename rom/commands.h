@@ -44,7 +44,8 @@
 #define N_TYPE     16u
 #define N_NAME     20u
 
-#define CM_TABLE   0x76400u     /* ROM offset: {name[12], syntax[52]} */
+#define CM_TABLE   0x76400u     /* ROM offset: name, 0, its arguments, 0 */
+#define CM_TABLE_END 0x76A00u
 #define CM_TYPES   0x75E00u     /* ROM offset: {type, name[8]} */
 #define CM_MONTHS  0x75F00u     /* ROM offset: {days, name[3]} */
 #define CM_PATHMAX 126          /* OS_File takes no more */
@@ -127,11 +128,23 @@
 enum cm_number { CM_LIST(X) CM_COUNT };
 #undef X
 
+/* Where the commands that need no filing system begin */
+static uint32_t cm_first_os(void)
+{
+    static const uint8_t size[] = {
+#define X(id, name, args) sizeof name + sizeof args,
+        CM_LIST(X)
+#undef X
+    };
+    uint32_t at = CM_TABLE;
+    for (int i = 0; i < CM_FIRST_OS; i++) at += size[i];
+    return at;
+}
 static void cm_tables(uint32_t *rom)
 {
-    struct entry { char name[12], syntax[52]; };
-#define X(id, name, args) { name, "Syntax: *" name " " args },
-    static const struct entry t[] = { CM_LIST(X) };
+    static const char t[] =
+#define X(id, name, args) name "\0" args "\0"
+        CM_LIST(X);
 #undef X
     static const struct { uint32_t type; char name[8]; } types[] = {
         { 0xFFF, "Text" }, { 0xFFE, "Command" }, { 0xFFD, "Data" },
@@ -144,7 +157,7 @@ static void cm_tables(uint32_t *rom)
         "\037Jan", "\034Feb", "\037Mar", "\036Apr", "\037May", "\036Jun",
         "\037Jul", "\037Aug", "\036Sep", "\037Oct", "\036Nov", "\037Dec" };
     uint8_t *r = (uint8_t *)rom;
-    _Static_assert(CM_TABLE + sizeof t <= 0x77800u, "command table size");
+    _Static_assert(CM_TABLE + sizeof t <= CM_TABLE_END, "command table size");
     _Static_assert(CM_TYPES + sizeof types + 4 <= CM_MONTHS, "type table size");
     memcpy(r + CM_TABLE, t, sizeof t);
     memcpy(r + CM_TYPES, types, sizeof types);
@@ -191,8 +204,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, '|'));                       /* a comment */
     I(COND_EQ(A_MOV_IMM(0, 1)));
     I(COND_EQ(A_LDMIA(13, 0x8FF0u)));
-    ROMADDR(5, CM_TABLE);
-    I(A_ADD_IMM(5, 5, CM_FIRST_OS * 64));
+    ROMADDR(5, cm_first_os());
     I(A_MOV_IMM(6, CM_FIRST_OS));
     I(A_MOV_IMM(10, CM_COUNT));
     B("cm_word");
@@ -220,7 +232,12 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_R(0, 1));
     BEQ("cm_letter");
     L("cm_next_word");
-    I(A_ADD_IMM(5, 5, 64));
+    I(A_MOV_IMM(1, 2));
+    L("cm_skip_word");
+    I(A_LDRB_POST(0, 5, 1));
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_SUBS_IMM(1, 1, 1)));
+    BNE("cm_skip_word");
     I(A_ADD_IMM(6, 6, 1));
     I(A_CMP_R(6, 10));
     BNE("cm_word");
@@ -297,16 +314,13 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     RET();
     /* Leave with error r12 (E_*), or with the syntax of the command. */
     L("cm_fail");
-    I(A_MOV_LSL(1, 12, 5));
-    I(A_ADD_REG_LSL(1, 1, 12, 2));
-    ROMADDR(0, OC_ERRORS);
-    I(A_ADD_REG(1, 1, 0));
-    I(A_LDR_POST(0, 1, 4));
-    CALL("x_raise");
+    CALL("x_raise_number");
     B("cm_exit");
     L("cm_syntax");
-    GETVAR(1, V_ENTRY);
-    I(A_ADD_IMM(1, 1, 12));
+    GETVAR(0, V_ENTRY);
+    WORK(1, W_A);
+    CALL("kc_syntax");
+    WORK(1, W_A);
     I(A_MOV_IMM(0, 0xDC));
     CALL("x_raise");
     B("cm_exit");
@@ -1120,8 +1134,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_REG(7, 0));
     I(COND_EQ(A_MOV_IMM(7, 1)));
     CALL("cm_last");
-    I(A_MOV_IMM(0, 0x1F00));
-    I(A_LDR(0, 0, 0x90));
+    CALL("kc_csd");
     I(A_MOV_IMM(1, 0));
     CALL("kc_set_dir");                         /* for *Back */
     L("cm_up_next");
@@ -1692,46 +1705,14 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* Fails if W_B would be inside directory W_A.  Uses r0-r3, r12. */
     L("cm_not_inside");
-    PUSH(0x4FF0u);
-    WORK(1, W_A);
-    CALL("oc_resolve");
-    PUSH(0x0020u);
-    WORK(1, W_B);                               /* the directory it goes to */
-    CALL("cm_plain");
+    PUSH(0x4000u);
+    WORK(0, W_A);
     WORK(1, W_B);
-    I(A_MOV_IMM(2, 0));
-    L("cm_inside_scan");
-    I(A_LDRB_POST(0, 1, 1));
-    I(A_CMP_IMM(0, '.'));
-    I(COND_EQ(A_SUB_IMM(2, 1, 1)));
-    I(A_CMP_IMM(0, 0));
-    BNE("cm_inside_scan");
-    I(A_MOV_IMM(5, 0x1F00));
-    I(A_LDR(5, 5, 0x90));                       /* current directory */
-    I(A_CMP_IMM(2, 0));
-    BEQ("cm_inside_up");
-    I(A_STRB(0, 2, 0));
-    PUSH(0x0004u);
-    WORK(1, W_B);
-    CALL("oc_resolve");
-    POP(0x0004u);
-    I(A_MOV_IMM(0, '.'));
-    I(A_STRB(0, 2, 0));
+    CALL("kc_goes_inside");
+    I(A_CMP_IMM(0, 1));
     STOP_IF(IF_EQ, E_NOTFOUND);
-    L("cm_inside_up");
-    I(A_LDR(0, 13, 0));
-    I(A_CMP_R(0, 5));
-    STOP_IF(IF_EQ, E_SELFCOPY);
-    I(A_BIC_IMM(0, 5, 0xE0000000u));
-    I(A_BIC_IMM(0, 0, 2));
-    I(A_CMP_IMM(0, 0));
-    BEQ("cm_inside_end");
-    CALL("cm_readdir");
-    CALL("cm_parent");
-    B("cm_inside_up");
-    L("cm_inside_end");
-    POP(0x0020u);
-    POP(0x4FF0u);
+    STOP_IF(IF_HI, E_SELFCOPY);
+    POP(0x4000u);
     RET();
 
     /* The object W_A, with its entry in W_BUF; copied to W_B.
@@ -2171,40 +2152,8 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     /* *Dismount closes the files on a disc and leaves its directories. */
     L("cm_dismount");
     CALL("cm_on_drive");
-    I(A_LSR_IMM(5, 5, 29));
-    I(A_MOV_IMM(6, OC_HANDLES));
-    L("cm_dismount_file");
-    I(A_SUB_IMM(1, 6, 1));
-    I(A_MOV_LSL(0, 1, 4));
-    I(A_ADD_IMM(0, 0, OC_SLOTS));
-    I(A_LDR(2, 0, 0));
-    I(A_LDR(3, 0, 4));
-    I(A_CMP_IMM(2, 0));
-    BEQ("cm_dismount_next");
-    I(A_CMP_IMM(3, OC_ADFS));
-    BNE("cm_dismount_next");
-    I(A_MOV_LSL(0, 1, 5));
-    I(A_ADD_IMM(0, 0, OC_FILES));
-    I(A_LDR(0, 0, OF_DIR));
-    I(A_LSR_IMM(0, 0, 29));
-    I(A_CMP_R(0, 5));
-    BNE("cm_dismount_next");
-    I(A_MOV_IMM(0, 0));
-    I(A_MOV_REG(1, 6));
-    TRY(OS_Find);
-    L("cm_dismount_next");
-    I(A_SUBS_IMM(6, 6, 1));
-    BNE("cm_dismount_file");
-    I(A_MOV_IMM(1, 0x1F00));
-    for (unsigned i = 0; i < 2; i++) {          /* *Dir and *Lib directories */
-        I(A_LDR(0, 1, i ? 0xB0 : 0x90));
-        I(A_LSR_IMM(0, 0, 29));
-        I(A_CMP_R(0, 5));
-        I(COND_EQ(A_MOV_IMM(0, 0)));
-        I(COND_EQ(A_STR(0, 1, i ? 0xB0 : 0x90)));
-    }
-    I(A_MOV_REG(0, 5));
-    CALL("kc_dismounted");
+    I(A_LSR_IMM(0, 5, 29));
+    CALL("kc_dismount");
     B("cm_exit");
     L("cm_free");
     CALL("cm_on_drive");

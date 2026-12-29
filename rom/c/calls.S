@@ -14,14 +14,14 @@
         .word   k_name, k_drive, k_disc_name, k_resolve, k_read_dir
         .word   k_write_dir, k_allocate, k_extend, k_release, k_save
         .word   k_delete, k_mkdir, k_rename, k_compact
-        .word   k_hard, k_sound, k_sound_word, k_bell
+        .word   k_file_sector, k_sound, k_sound_word, k_bell
         .word   k_config, k_configure, k_boot
         .word   k_ram_area, k_filing_system
         .word   k_disc_map, k_address, k_set_option
         .word   k_fs_call, k_fs_command, k_fs_look, k_fs_whole, k_fs_base
         .word   k_print, k_print_char, k_print_type, k_print_buffer, k_flush, k_print_go
-        .word   k_mode_check, k_first_mode, k_country_byte, k_plug_in, k_modules, k_help, k_tidy
-        .word   k_shown, k_set_dir, k_mounted, k_dismounted, k_show_char, k_keep_regs, k_plot_sprite
+        .word   k_mode_check, k_first_mode, k_country_byte, k_plug_in, k_modules, k_help, k_syntax, k_tidy
+        .word   k_shown, k_set_dir, k_mounted, k_dismount, k_show_char, k_keep_regs, k_plot_sprite
         .word   k_redirect, k_redirect_start, k_redirect_handler, k_redirect_none, k_alias_lines
         .word   k_obey_line, k_obey_end, k_closed, k_out, k_plot, k_input_end, k_escaped
         .word   k_typed, k_next_key, k_byte, k_readline, k_copy_end, k_scrolled
@@ -34,7 +34,15 @@
         .word   k_sprite_op, k_changed, k_dictionary, k_cursor, k_draw_graphic, k_teletext, k_teletext_blank
         .word   k_font_plot, k_font_text
         .word   k_card_module, k_card_of, k_card_claim, k_card_irq, k_card_drop, k_card_settle
-        .word   k_run, k_move
+        .word   k_run, k_move, k_iic, k_vdu_address, k_colour_blocks, k_csd, k_kept, k_goes_inside, created_choose
+
+@ gs.c: what OS_ReadVduVariables 166 gives.  Keeps all registers and the flags.
+        .text
+        .global hline_entry
+hline_entry:
+        stmfd   sp!, {r0-r12, lr}
+        bl      hline
+        ldmfd   sp!, {r0-r12, pc}^
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
 @ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags

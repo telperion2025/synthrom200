@@ -38,7 +38,7 @@
 #define MH_NAMES   0x24u
 
 /* The modules written in C (c/): their addresses, 0, and their code. */
-#define CI_BASE    0x20900u     /* ROM offset, as in c/link.ld */
+#define CI_BASE    0x20980u     /* ROM offset, as in c/link.ld */
 #define CI_END     0x70000u
 #define CI_LOW     0x100u       /* and the rest of it */
 #define CI_LOW_END 0xDA00u
@@ -47,6 +47,7 @@
 #include "c/image.inc"
 
 #define V_FLAG     0x10000000u
+#define IIC_CONTROL 0x240u      /* the only one of the kernel from &200 on */
 #define MD_NAMES   0x78000u     /* ROM offset: names of the SWIs from 0 on */
 #define MD_NAMES_END 0xEDu
 
@@ -92,6 +93,8 @@ static void md_name_table(uint32_t *rom)
             n += *s == ' ';
         }
     }
+    strcpy((char *)p, "IIC_Control");
+    p += 12;
     if (n != MD_NAMES_END || p > start + 0x800) {
         fprintf(stderr, "modules: SWI name table\n");
         exit(1);
@@ -102,9 +105,11 @@ static void md_name_table(uint32_t *rom)
 static const struct { uint32_t at, end; const uint32_t *code; size_t size; } c_parts[] = {
     { CI_BASE, CI_END, c_image, sizeof c_image }, { CI_LOW, CI_LOW_END, c_low, sizeof c_low },
     { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { CI_GAP1, 0x72000u, c_gap1, sizeof c_gap1 },
-    { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 },
+    { CM_TABLE_END, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 },
     { 0x72100u, 0x74400u, c_gap4, sizeof c_gap4 },
-    { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 } };
+    { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 }, { 0x74E00u, 0x75000u, c_gap6, sizeof c_gap6 },
+    { 0x75A20u, 0x75E00u, c_gap7, sizeof c_gap7 }, { 0x76100u, 0x76400u, c_gap8, sizeof c_gap8 },
+    { OC_ERRORS_END, OC_DEFAULT, c_gap9, sizeof c_gap9 } };
 static void md_c_image(uint32_t *rom, uint32_t end)
 {
     if (getenv("SIZES")) fprintf(stderr, "code ends at %X\n", end - ROM_BASE_ADDR);
@@ -374,12 +379,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     /* Raises error r12 (E_*).  Z clear. */
     L("md_error");
     PUSH(0x4000u);
-    I(A_MOV_LSL(1, 12, 5));
-    I(A_ADD_REG_LSL(1, 1, 12, 2));
-    ROMADDR(0, OC_ERRORS);
-    I(A_ADD_REG(1, 1, 0));
-    I(A_LDR_POST(0, 1, 4));
-    CALL("x_raise");
+    CALL("x_raise_number");
     I(A_CMP_IMM(13, 0));
     POP(0x8000u);
 
@@ -1478,6 +1478,13 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_STRB_POST(0, 4, 1));
     B("md_swi_name_end");
     L("md_swi_name_module");
+    I(A_CMP_IMM(5, IIC_CONTROL));
+    BNE("md_swi_name_chunk");
+    ROMADDR(2, MD_NAMES);
+    I(A_MOV_IMM(6, MD_NAMES_END));
+    CALL("md_string");
+    B("md_swi_name_add");
+    L("md_swi_name_chunk");
     I(A_BIC_IMM(1, 5, 0x3F));
     I(A_AND_IMM(5, 5, 0x3F));
     OW(7, OW_MODULES);
@@ -1491,6 +1498,20 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     CALL("md_swi_names");
     PUSH(0x0004u);
     BEQ("md_swi_name_prefix");
+    CALL("md_swi_code");
+    BEQ("md_swi_name_title");
+    POP(0x0004u);                               /* its code adds the name */
+    I(A_MOV_REG(0, 5));
+    I(A_MOV_REG(1, 13));
+    I(A_SUB_REG(2, 4, 13));
+    I(A_MOV_IMM(3, 0x40));
+    I(A_MOV_REG(14, 15));
+    I(A_MOV_REG(15, 10));
+    I(A_CMP_IMM(2, 0x3F));
+    I(COND_CS(A_MOV_IMM(2, 0x3F)));
+    I(A_ADD_REG(4, 13, 2));
+    B("md_swi_name_end");
+    L("md_swi_name_title");
     CALL("md_title");
     L("md_swi_name_prefix");
     CALL("md_swi_copy");
@@ -1571,6 +1592,17 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BHS("md_match_no");
     I(A_CMP_R(0, 0));
     RET();
+    /* The code of r7 for that -> r10, r12 = its private word; Z set: it has
+     * none.  Uses r0. */
+    L("md_swi_code");
+    I(A_LDR(0, 7, MN_BASE));
+    I(A_LDR(10, 0, MH_NAMES + 4));
+    I(A_ADD_IMM(12, 7, MN_PRIVATE));
+    I(A_CMP_IMM(10, 0x1000000));
+    I(COND_CS(A_MOV_IMM(10, 0)));
+    I(A_CMP_IMM(10, 0));
+    I(COND_NE(A_ADD_REG(10, 10, 0)));
+    RET();
     /* String number r6 from r2 on -> r2.  Uses r0, r6. */
     L("md_string");
     I(A_SUBS_IMM(6, 6, 1));
@@ -1605,6 +1637,13 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_CMP_IMM(6, MD_NAMES_END));
     BNE("md_swi_number_os");
     L("md_swi_number_module");
+    ROMADDR(2, MD_NAMES);
+    I(A_MOV_IMM(6, MD_NAMES_END));
+    CALL("md_string");
+    I(A_MOV_REG(5, 4));
+    CALL("md_same");
+    I(COND_EQ(A_MOV_IMM(6, IIC_CONTROL)));
+    BEQ("md_swi_number_yes");
     OW(7, OW_MODULES);
     L("md_swi_number_next");
     I(A_LDR(7, 7, MN_NEXT));
@@ -1614,7 +1653,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_CMP_IMM(6, 0));
     BEQ("md_swi_number_next");
     CALL("md_swi_names");
-    BNE("md_swi_number_next");
+    BNE("md_swi_number_code");
     I(A_MOV_REG(1, 4));                         /* its prefix, and "_" */
     L("md_swi_number_prefix");
     I(A_LDRB_POST(3, 2, 1));
@@ -1637,6 +1676,18 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BEQ("md_swi_number_yes");
     I(A_ADD_IMM(6, 6, 1));
     B("md_swi_number_name");
+    L("md_swi_number_code");
+    CALL("md_swi_code");
+    BEQ("md_swi_number_next");
+    PUSH(0x0290u);
+    I(0xE3E00000u);                             /* MVN r0, #0: text to number */
+    I(A_MOV_REG(1, 4));
+    I(A_MOV_REG(14, 15));
+    I(A_MOV_REG(15, 10));
+    POP(0x0290u);
+    I(A_CMP_IMM(0, 0x40));
+    BHS("md_swi_number_next");
+    I(A_ORR_REG(6, 6, 0));
     L("md_swi_number_yes");
     I(A_ORR_REG(6, 6, 9));
     I(A_STR(6, 13, F_R0));
