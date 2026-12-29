@@ -107,6 +107,8 @@ u32 config_wimp_mode(void)
 /* How many hard discs there may be; without *Configure HardDiscs as many as
  * there are */
 u32 config_hard_discs(void) { return value(HARD) ? value(HARD) : 4; }
+u32 config_drive(void) { return value(DRIVE); }
+u32 config_floppies(void) { return value(FLOPPIES); }
 /* The step rate of floppy drive d, as the drives' controller has it */
 u32 config_step(u32 d) { return CMOS[136] >> 2 * d & 3; }
 

@@ -26,6 +26,8 @@
         module  hourglass, 0x406C0, hourglass_swi
 
 @ The function at r12 gets the registers and gives an error or 0.
+        .global swi_enter
+swi_enter:
 enter:
         stmfd   sp!, {r0-r9}
         mov     r0, sp

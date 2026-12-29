@@ -614,7 +614,7 @@ static int is_on(const dir *d, int drive)
 }
 static void disc_menu(int x)
 {
-    maker m;
+    maker m, s;
     F->of = 0;
     menu_start(&m, F->menu, MENU_WORDS, F->drive == RAM_DRIVE ? "RAM" : "ADFS");
     menu_item(&m, 0, 0, "Open $");
@@ -623,14 +623,23 @@ static void disc_menu(int x)
     if (F->drive != RAM_DRIVE) {
         menu_item(&m, 0, 0, "Dismount");
         menu_item(&m, 0, 0, "Verify");
+        menu_start(&s, F->create, 32, "Name disc");
+        menu_writable(&s, F->dir_name, 11, "A~ ");
+        F->dir_name[0] = 0;
+        k_disc_name(F->drive << 29, F->dir_name);
+        menu_item(&m, 0, F->create, "Name disc");
     }
     if (F->drive < 4) {
-        maker s;
+        static const char drives[4][3] = { ":0", ":1", ":2", ":3" };
+        u32 i;
         menu_start(&s, F->access, 64, "Format");
         menu_item(&s, 0, 0, "640K (L)");
         menu_item(&s, 0, 0, "800K (D)");
         menu_item(&s, 0, 0, "800K (E)");
         menu_item(&m, 0, F->access, "Format");
+        menu_start(&s, F->rename, 32, "Backup to");
+        for (i = 0; i < 4 && (!i || i < config_floppies()); i++) menu_item(&s, 0, 0, drives[i]);
+        menu_item(&m, 0, F->rename, "Backup");
     }
     wimp(0x14, 0, F->menu, x, 96 + m.n * 44);
 }
@@ -662,8 +671,8 @@ static void file_choice(dir *d, const u32 *b)
         complain(run_command(F->line));
         break;
     case 2: {
-        static const oserror ask = { 0, "Delete the selected files?" };
-        u32 r[11] = { (u32)&ask, 3 | 4 | 16, (u32)"Filer" };
+        ROM_ERROR(ask, 0, "Delete the selected files?");
+        u32 r[11] = { (u32)ask, 3 | 4 | 16, (u32)"Filer" };
         if (swi(0x400C0 + 0x1F, r) || r[1] != 1) return;
         for_each(d, "Wipe ", " ~CR~VF");
         break;
@@ -691,7 +700,7 @@ static void menu_choice(const u32 *b)
         if (b[0] == 0) open_disc(F->drive);
         if (b[0] == 1) task_command("Free", name);
         if (b[0] == 2) task_command("Compact", name);
-        if (b[0] == 3 || (b[0] == 5 && (int)b[1] >= 0)) {
+        if (b[0] == 3 || (b[0] == 6 && (int)b[1] >= 0)) {
             dir *next;
             for (d = F->dirs; d; d = next) {
                 next = d->next;
@@ -704,7 +713,18 @@ static void menu_choice(const u32 *b)
             complain(run_command(F->line));
         }
         if (b[0] == 4) task_command("Verify", name);
-        if (b[0] == 5 && (int)b[1] >= 0) {
+        if (b[0] == 5 && !b[1]) {
+            add(add(add(add(F->line, "adfs:NameDisc"), name), " "), F->dir_name);
+            complain(run_command(F->line));
+        }
+        if (b[0] == 7 && (int)b[1] >= 0) {
+            name[0] = '0' + F->drive;
+            name[1] = ' ';
+            name[2] = '0' + b[1];
+            name[3] = 0;
+            task_command("Backup ", name);
+        }
+        if (b[0] == 6 && (int)b[1] >= 0) {
             name[0] = '0' + F->drive;           /* it asks before it starts */
             add(name + 1, b[1] == 2 ? " E" : b[1] ? " D" : " L");
             task_command("Format ", name);

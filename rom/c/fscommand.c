@@ -76,13 +76,19 @@ err bye_command(void)
 /* ---- discs ---- */
 
 /* The drive at *ps, and *ps = after it; ~0 if there is none */
+static u8 unread __attribute__((section(".kernel_bss")));
 static u32 drive_at(const char **ps)
 {
     u32 at = k_drive(*ps);
     *ps = skip(*ps + length_of(*ps));
+    unread = !(at & 1);
     return at & 1 || !disc_size(at >> 29) ? ~0u : at >> 29;
 }
-static err no_disc(void) { return problem(0x108D5, "There is no such disc"); }
+/* After drive_at gave ~0 */
+static err no_disc(void)
+{
+    return unread ? problem(0x108D5, "There is no such disc") : disc_missing();
+}
 
 err namedisc_command(const char *s)
 {

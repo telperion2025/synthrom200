@@ -95,9 +95,15 @@ static void say_number(u32 n)
 
 /* ---- filing systems ---- */
 
-static u32 on_ram(void) { return CSD >> 29 == 7; }
+static u32 on_ram(void) { return fs_group(CSD); }
+/* The number of the filing system of discs that a sector is on */
+u32 disc_system(u32 sector)
+{
+    u32 g = fs_group(sector);
+    return g == 2 ? created_number() : g ? RAMFS : ADFS;
+}
 fsystem *fs_active(void) { return active; }
-u32 fs_number(void) { return active ? active->info & 0xFF : on_ram() ? RAMFS : ADFS; }
+u32 fs_number(void) { return active ? active->info & 0xFF : disc_system(CSD); }
 /* Is that all of the name s, of n characters? */
 static int is_name(const char *name, const char *s, u32 n)
 {
@@ -126,6 +132,7 @@ u32 fs_number_of(const char *s, u32 n)
     fsystem *f = fs_called(s, n);
     if (is_name("adfs", s, n)) return ADFS;
     if (is_name("ram", s, n)) return RAMFS;
+    if (created_called(s, n)) return created_number();
     return f ? f->info & 0xFF : 0;
 }
 static const char *name_of(u32 number)
@@ -133,6 +140,7 @@ static const char *name_of(u32 number)
     u32 i;
     if (number == ADFS) return "adfs";
     if (number == RAMFS) return "ram";
+    if (number && number == created_number()) return CREATED_NAME;
     for (i = 0; i < DEVICES; i++)
         if (number == (devices[i].info & 0xFF)) return devices[i].name;
     for (i = 0; i < MODULES; i++)
@@ -153,18 +161,19 @@ static u32 system_name(const char *s, u32 control)
     return !control && (s[n] == '#' || s[n] == ':' || s[n] == '-') ? n : 0;
 }
 
-/* The selected one: 1 for ADFS, 2 for RAM, then those of modules */
+enum { CREATED = 3 + MODULES };
+/* The selected one: 1 for ADFS, 2 for RAM, then those of modules, and CREATED */
 static u32 which(void)
 {
     u32 i;
-    if (!active) return 1 + on_ram();
+    if (!active) return on_ram() == 2 ? CREATED : 1 + on_ram();
     for (i = 0; systems[i] != active; i++) ;
     return 3 + i;
 }
 /* Selects that one -> 0 if there is none.  Nothing to go back to any more. */
 static u32 go(u32 to)
 {
-    if (to < 3) return k_filing_system(to - 1);
+    if (to < 3 || to == CREATED) return k_filing_system(to == CREATED ? 2 : to - 1);
     k_filing_system(on_ram());
     active = systems[to - 3];
     return 1;
@@ -173,7 +182,8 @@ static u32 go(u32 to)
 static err use(u32 number)
 {
     u32 was = which(), kept = back, i = number == RAMFS ? 2 : 1;
-    if (number != ADFS && number != RAMFS) {
+    if (number == created_number()) i = CREATED;
+    else if (number != ADFS && number != RAMFS) {
         for (i = 0; i < MODULES; i++)
             if (systems[i] && (systems[i]->info & 0xFF) == number) break;
         if (i == MODULES) return fs_no_system;
@@ -227,6 +237,47 @@ static int is_path(const char *s, u32 n)
     mem_copy(name, s, n);
     mem_copy(name + n, "$Path", 6);
     return !swi(OS_ReadVarVal, r);
+}
+/* A command *s with "adfs:", "-adfs-" or a module's name before it: moves *s
+ * past that, unless what follows can only be the name of a file.  Returns what fs_after_command needs to select the filing system
+ * from before again, or 0. */
+u32 fs_for_command(const char **s, err *e)
+{
+    const char *name, *special;
+    u32 n, was, kept = back, length = fs_prefix(*s, &name, &n, &special), number;
+    const char *word = *s + length;
+    u32 raised = RAISED;
+    if (!length) return 0;
+    while (in_name((u8)*word)) word++;
+    if (word == *s + length || (u8)word[*word == '.'] > ' ') return 0;
+    was = is_path(name, n);
+    RAISED = raised;
+    if (was) return 0;
+    number = fs_number_of(name, n);
+    if (!number) {
+        char module[32];
+        u32 r[11] = { 18, (u32)module };
+        if (special) n = *s + length - 1 - special, name = special;     /* -Module#name- */
+        if (n >= sizeof module) return 0;
+        mem_copy(module, name, n);
+        module[n] = 0;
+        if (!swi(OS_Module, r)) *s += length;
+        RAISED = raised;
+        return 0;
+    }
+    if (is_device(fs_called(name, n))) return 0;
+    was = fs_is_none() ? 0 : which();
+    if ((*e = use(number))) return 0;
+    *s += length;
+    return 1u << 24 | which() << 16 | was << 8 | kept;
+}
+void fs_after_command(u32 state)
+{
+    u32 was = state >> 8 & 0xFF;
+    if (!state || which() != (state >> 16 & 0xFF)) return;      /* it selected another one */
+    if (was) go(was);
+    else fs_none(), fs_selected();
+    back = state & 0xFF;
 }
 static err temporary(swi_frame *f)
 {
@@ -284,7 +335,7 @@ static err add_system(u32 base, u32 block, u32 private)
     u32 n = system_name(name, 1), i, at = MODULES, r[11] = { 6, 0, 0, sizeof(fsystem) };
     fsystem *s;
     if (!n) return E(bad_system);
-    if (is_name("adfs", name, n) || is_name("ram", name, n)
+    if (is_name("adfs", name, n) || is_name("ram", name, n) || created_called(name, n)
         || is_name(desk_device.name, name, n)) return fs_exists;
     for (i = MODULES; i--; ) if (!systems[i]) at = i;
     i = place(name, n);
@@ -561,7 +612,7 @@ static void inner_handle(swi_frame *f)
         return;
     }
     f->r1 = RECORD(i);
-    f->r2 = SLOTS << 8 | (WORD(0x5200 + 8 * i) >> 29 == 7 ? RAMFS : ADFS);
+    f->r2 = SLOTS << 8 | disc_system(WORD(0x5200 + 8 * i));
 }
 /* 22: all that can be closed -> the first error */
 static err close_all(void)
@@ -587,8 +638,8 @@ static err shut_down(void)
     for (i = 0; i < MODULES; i++) if (systems[i]) fs_func(systems[i], 16, 0, 0);
     fs_restore();
     disc_reset();
-    CSD = CSD >> 29 == 7 ? CSD : 0;
-    LIBRARY = LIBRARY >> 29 == 7 ? LIBRARY : 0;
+    CSD = fs_group(CSD) ? CSD : 0;
+    LIBRARY = fs_group(LIBRARY) ? LIBRARY : 0;
     return e;
 }
 
@@ -716,6 +767,9 @@ static err media(job *j, const char *which)
     }
     return e;
 }
+
+/* For *Backup */
+err take_application(const char *name) { return start_application("", 0, name); }
 
 /* Memory for n bytes, or for a part of them at a time. */
 static err get_buffer(job *j, u32 n)

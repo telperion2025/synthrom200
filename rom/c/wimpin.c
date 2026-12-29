@@ -966,13 +966,27 @@ static int error_box(const oserror *e, u32 flags, const char *name)
     return result;
 }
 
+/* In the desktop: a disc is not in any drive -> 0 once the user says it is, or
+ * ~0 if they cancel or there is nobody to ask */
+u32 ask_for_disc(const char *name)
+{
+    static const char text[] = "Please insert disc adfs::";
+    oserror e;
+    char *to = e.text;
+    if (!W || !W->width || W->text_window == 2) return ~0u;
+    e.number = 0;
+    mem_copy(to, text, sizeof text);
+    to += sizeof text - 1;
+    mem_copy(to, name, str_len(name) + 1);
+    return report_error(&e, 16 | 3, "ADFS") == 1 ? 0 : ~0u;
+}
+
 /* It is on the screen even if the output of the task goes to a file.  If there
  * is a text window, the error is part of the text.  If nothing was printed so
  * far, the text window waits until the box is gone. */
 int report_error(const oserror *e, u32 flags, const char *name)
 {
-    static const u32 none[3];
-    u32 mine[3];
+    u32 mine[3], none[3] = { 0, 0, 0 };
     int was = W ? W->text_window : 0, result;
     redirect_keep(mine);
     redirect_set(none);

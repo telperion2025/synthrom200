@@ -371,6 +371,9 @@ static xf reduce(xf a, xf unit, xf first, xf rest, int *n)
     return xadd(a, xneg(xmul(xint(i), rest)));
 }
 
+/* Functions that need not be fast, as those they call take the time */
+#define SMALL __attribute__((optimize("Os")))
+
 xf xexp(xf a)
 {
     int n;
@@ -383,7 +386,7 @@ xf xexp(xf a)
     return r;
 }
 
-xf xln(xf a)
+SMALL xf xln(xf a)
 {
     int e = a.e;
     xf r;
@@ -398,7 +401,7 @@ xf xln(xf a)
     return xadd(r, xmul(xint(e), X_LN2));
 }
 
-xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
+SMALL xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
 {
     int n;
     xf r = reduce(a, X_PI2, xconst(0xC90FDAA2u, 0, 1),
@@ -416,7 +419,7 @@ xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
     return n & 2 ? xneg(r) : r;
 }
 
-xf xatn(xf a)
+SMALL xf xatn(xf a)
 {
     int s = a.s, inv = 0, half = 0;
     a.s = 0;
@@ -444,13 +447,13 @@ fp fp_log(fp a) { return xround(xmul(xln(xof(a)), X_LOGE)); }
 fp fp_exp(fp a) { return xround(xexp(xof(a))); }
 fp fp_sin(fp a) { return xround(xsin(xof(a), 0)); }
 fp fp_cos(fp a) { return xround(xsin(xof(a), 1)); }
-fp fp_tan(fp a) { return xround(xdiv(xsin(xof(a), 0), xsin(xof(a), 1))); }
+SMALL fp fp_tan(fp a) { return xround(xdiv(xsin(xof(a), 0), xsin(xof(a), 1))); }
 fp fp_atn(fp a) { return xround(xatn(xof(a))); }
 fp fp_pi(void)  { return xround(X_PI); }
-fp fp_deg(fp a) { return xround(xdiv(xmul(xof(a), xint(180)), X_PI)); }
-fp fp_rad(fp a) { return xround(xdiv(xmul(xof(a), X_PI), xint(180))); }
+SMALL fp fp_deg(fp a) { return xround(xdiv(xmul(xof(a), xint(180)), X_PI)); }
+SMALL fp fp_rad(fp a) { return xround(xdiv(xmul(xof(a), X_PI), xint(180))); }
 
-fp fp_asn(fp a)                         /* atan(a / sqr(1 - a * a)) */
+SMALL fp fp_asn(fp a)                         /* atan(a / sqr(1 - a * a)) */
 {
     fp one = fp_int(1), r;
     if (a.s ? fp_cmp(a, fp_neg(one)) < 0 : fp_cmp(a, one) > 0)
@@ -464,12 +467,12 @@ fp fp_asn(fp a)                         /* atan(a / sqr(1 - a * a)) */
     return xround(xatn(xdiv(xof(a), xof(r))));
 }
 
-fp fp_acs(fp a)
+SMALL fp fp_acs(fp a)
 {
     return xround(xadd(X_PI2, xneg(xof(fp_asn(a)))));
 }
 
-fp fp_pow(fp a, fp b)
+SMALL fp fp_pow(fp a, fp b)
 {
     if (b.m == 0)
         return fp_int(1);
@@ -497,7 +500,7 @@ fp fp_pow(fp a, fp b)
     return xround(xexp(xmul(xln(xof(a)), xof(b))));
 }
 
-xf xten(int n)
+SMALL xf xten(int n)
 {
     xf r = xint(1), t = xint(10);
     int neg = n < 0;
@@ -524,7 +527,7 @@ fp fp_scale10(u64 mant, int exp10)
     return xround(r);
 }
 
-int fp_digits(fp a, int n, char *out, int *exp10)
+SMALL int fp_digits(fp a, int n, char *out, int *exp10)
 {
     xf x;
     u64 v, limit = 1;
