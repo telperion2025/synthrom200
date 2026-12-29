@@ -37,10 +37,11 @@
 #define MH_NAMES   0x24u
 
 /* The modules written in C (c/): their addresses, 0, and their code. */
-#define CI_BASE    0x22000u     /* ROM offset, as in c/link.ld */
+#define CI_BASE    0x20800u     /* ROM offset, as in c/link.ld */
 #define CI_END     0x70000u
 #define CI_LOW     0x100u       /* and the rest of it */
 #define CI_LOW_END 0xDA00u
+#define CI_GAP1    0x70400u
 #define CI_HIGH    0x7BE00u
 #include "c/image.inc"
 
@@ -99,7 +100,7 @@ static void md_name_table(uint32_t *rom)
 /* The parts of the C code: where in the ROM, up to where */
 static const struct { uint32_t at, end; const uint32_t *code; size_t size; } c_parts[] = {
     { CI_BASE, CI_END, c_image, sizeof c_image }, { CI_LOW, CI_LOW_END, c_low, sizeof c_low },
-    { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { 0x71800u, 0x72000u, c_gap1, sizeof c_gap1 },
+    { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { CI_GAP1, 0x72000u, c_gap1, sizeof c_gap1 },
     { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 },
     { 0x72100u, 0x74400u, c_gap4, sizeof c_gap4 },
     { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 } };

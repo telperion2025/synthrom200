@@ -25,8 +25,7 @@
 #      serial port, which Arculator does not have either.
 #   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
-#      scripts/arculator-markers.expected: that the workspace was set up, and
-#      ADFS added and selected.  (Until December 2026 the ROM tested its SWIs
+#      scripts/arculator-markers.expected: ADFS is the filing system.  (Until December 2026 the ROM tested its SWIs
 #      at every start and left what it found there; programs.py in camp/ does
 #      that now.)
 #   4. checks that the displayed picture matches screen memory (the
@@ -205,7 +204,8 @@ for m in 1024 2048 4096; do
     kill -9 $A; kill $X; wait 2>/dev/null || true
 
     typed=$(grep '^linebuf:' "$log" | sed -n "${n_heap}p" | cut -d' ' -f2-6)
-    heap_err=$(grep '^state:' "$log" | sed -n "${n_heap}p" | sed 's/.*errno=//')
+    # the first command looks for a disc, which takes a moment: the last state
+    heap_err=$(grep '^state:' "$log" | tail -1 | sed 's/.*errno=//')
     help_n=$(grep '^state:' "$log" | tail -1 | sed 's/.*help=\([0-9a-f]*\).*/\1/')
     awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" > "$out/$cfg.markers"
     ndiff=$(diff scripts/arculator-markers.expected "$out/$cfg.markers" | grep -c '^<' || true)

@@ -158,9 +158,6 @@ static void oc_to(rom_asm *ra, uint32_t cond, const char *to, uint32_t *rom,
     n++;
 }
 
-static void oc_when_started(rom_asm *ra, const char *to, uint32_t *rom,
-                            uint32_t **cp, uint32_t *pcp);
-
 static void oc_error_table(uint32_t *rom)
 {
 #define X(id, num, text) { num, text },
@@ -703,17 +700,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_ORR_IMM(12, 12, SWI_KEEP));
     I(A_STR(12, 13, F_NUM));                    /* r0-r3 come back unchanged */
     CALL("oc_writable");
-    BNE("oc_bput_ram");
     CALL("oc_put");
     B("oc_ret");
-    L("oc_bput_ram");
-    I(A_LDR(2, 4, 12));
-    I(A_CMP_IMM(2, 0x100));                     /* RAM files hold 256 bytes */
-    FAIL_IF(IF_HS, E_FULL);
-    I(A_MOV_REG(2, 0));
-    I(A_MOV_REG(0, 1));
-    I(A_MOV_REG(1, 2));
-    B("x_bput");                                /* r0 = handle, r1 = byte */
 
     /* OS_Args: r0 = reason, r1 = handle, r2 = value. */
     L("oc_args");
@@ -922,7 +910,6 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     L("oc_find_open");
     CALL("oc_path");
     I(A_MOV_IMM(10, 2));
-    CALL("oc_adfs_only");
     CALL("oc_frame");
     CALL("oc_flush");
     I(A_AND_IMM(4, 0, 0xC0));
@@ -1030,15 +1017,6 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(0, 0));
     I(A_STR(0, 13, F_R0));
     B("oc_ret");
-
-    /* Goes to the older ResourceFS/RAMFS handler (operation r10) unless ADFS
-     * is the current filing system. */
-    L("oc_adfs_only");
-    I(A_MOV_IMM(4, 0x324));
-    I(A_LDR(4, 4, 0));
-    I(A_CMP_IMM(4, 3));
-    I(COND_EQ(A_MOV_REG(15, 14)));
-    B("x_fs_dispatch");
 
     /* r1 = name -> OC_NAME = the name, Z set if there is no such object, else r9 = type (1 file,
      * 2 directory), r8 = catalogue entry (0 for a root or parent
@@ -1543,16 +1521,6 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     B("ks_end");
     L("oc_file");
     CALL("oc_path");
-    I(A_MOV_IMM(4, 0x324));
-    I(A_LDR(4, 4, 0));
-    I(A_CMP_IMM(4, 3));
-    BEQ("oc_file_adfs");
-    I(A_MOV_IMM(10, 0));                        /* ResourceFS/RAMFS: 1 saves */
-    I(A_CMP_IMM(0, 1));
-    FAIL_IF(IF_EQ, E_REASON);
-    I(A_CMP_IMM(0, 0));
-    I(COND_EQ(A_MOV_IMM(0, 1)));
-    B("x_fs_dispatch");
     L("oc_file_adfs");
     I(A_CMP_IMM(0, 0xFF));
     BEQ("oc_file_known");
@@ -2205,19 +2173,6 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 #include "input.h"
 #include "bytes.h"
 #include "sprites.h"
-
-/* Branch once the prompt has started.  Uses r12. */
-static void oc_when_started(rom_asm *ra, const char *to, uint32_t *rom,
-                            uint32_t **cp, uint32_t *pcp)
-{
-    uint32_t *c = *cp, pc = *pcp;
-    IQ(12);
-    I(A_LDR(12, 12, IQ_ON));
-    I(A_CMP_IMM(12, 0));
-    BNE(to);
-    *cp = c;
-    *pcp = pc;
-}
 
 #undef I
 #undef L
