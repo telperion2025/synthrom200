@@ -177,6 +177,9 @@ static void attributes(int to_names)
         if (!to_names) e[25] = a & 0x7F;
     }
 }
+/* Of the floppy discs, only those of 800K can be in E format; the first look
+ * tells the size. */
+static int maybe_new(u32 d) { return d < 4 ? floppy_sectors(d) == 3200 : d < 6; }
 /* Reads the directory at sector s -> 1, or 0 if there is none. */
 static int read_dir(u32 s)
 {
@@ -187,8 +190,7 @@ static int read_dir(u32 s)
     if (INFO->valid && INFO->sector == s) return 1;
     INFO->valid = INFO->reason = INFO->is_new = 0;
     root = NUMBER(s) == 2;
-    /* Only 800K discs can be in E format; the first look tells the size. */
-    mapped = drive >> 29 < 4 && floppy_sectors(drive >> 29) == 3200 && new_map(drive >> 29);
+    mapped = maybe_new(drive >> 29) && new_map(drive >> 29);
     if (!root || !mapped) {
         found = fetch(s);
         /* Without a disc each try takes seconds. */
@@ -292,7 +294,7 @@ static int drop(u8 *e)
 static u32 start(const u8 *e)
 {
     u32 v = get3(e + 22);
-    return INFO->mapped ? new_number(INFO->sector, v) : DRIVE(INFO->sector) | v;
+    return INFO->mapped ? new_start(INFO->sector, v, get4(e + 18)) : DRIVE(INFO->sector) | v;
 }
 
 /* ---- the free space map ---- */
@@ -309,7 +311,7 @@ static u32 map_check(const u8 *p)
 static int read_map(u32 drive)
 {
     if (!k_hard(0, drive, MAP, 2)) return 0;
-    if (drive >> 29 < 4 && floppy_sectors(drive >> 29) == 3200 && new_map(drive >> 29)) {
+    if (maybe_new(drive >> 29) && new_map(drive >> 29)) {
         new_map_as_old(MAP);
         MAP[0xFF] = map_check(MAP);
         MAP[0x1FF] = map_check(MAP + 0x100);
@@ -886,6 +888,28 @@ u32 k_read_dir(u32 sector) { return read_dir(sector); }
 u32 k_write_dir(u32 sector) { return write_dir(sector); }
 u32 k_address(u32 sector) { return sector ? address(sector) : 0; }  /* as in the directory at DIR */
 u32 k_allocate(u32 n, u32 dir) { return allocate(DRIVE(dir), n, 0); }
+/* For OS_GBPB: whole sectors between p and the pointer of the file of a slot, up
+ * to n bytes, in one go -> how many, or 0: then the way for a few bytes finds
+ * what is wrong.  slot is at OC_SLOTS of ../oscalls.h; also used are OC_STARTS,
+ * OC_FILES and the number of the buffered sector, which is on the disc. */
+u32 k_run(u32 write, u32 *slot, u8 *p, u32 n)
+{
+    const u32 i = ((u32)slot - 0x5100) >> 4, at = slot[3];
+    u32 *record = (u32 *)(0x5300 + 32 * i), s = WORD(0x5200 + 8 * i) + (at >> 8);
+    const u32 end = write ? record[2] << 8 : slot[2];
+    if (slot[1] != 0x3700 || at >= end) return 0;
+    if (n > end - at) n = end - at;
+    n >>= 8;
+    if (n < 2 || !k_hard(write, s, p, n)) return 0;
+    slot[3] = at + (n << 8);
+    if (write) {
+        if (WORD(0x7E40) - 1 - s < n) WORD(0x7E40) = 0;
+        slot[0] = 1;
+        record[0] = 3;                          /* changed */
+        if (slot[3] > slot[2]) slot[2] = slot[3];
+    }
+    return n << 8;
+}
 u32 k_extend(u32 n, u32 at) { return allocate(DRIVE(at), n, NUMBER(at)); }
 u32 k_release(u32 sector, u32 n) { return release(sector, n); }
 
@@ -1039,12 +1063,24 @@ u32 k_rename(const char *old, const char *new)
 void *get_room(u32 n);                          /* wimp.c */
 void  give_back(void *p);
 
-/* Moves the files of a directory, and of those in it, to free space nearer to
- * the start of the disc.  room is
- * for 4 sectors, or 0.  Returns how many were moved, or -1. */
-static int compact(u32 dir, u32 depth, u8 *room)
+/* Copies n sectors.  0 if that fails. */
+u32 k_move(u32 from, u32 to, u32 n)
 {
-    u32 i, k, n, s, to, step, moved = 0;
+    u8 *room = get_room(0x4000), *p = room ? room : SCRATCH;
+    u32 step = room ? 64 : 1;
+    for (; n; n -= step, from += step, to += step) {
+        if (step > n) step = n;
+        if (!k_hard(0, from, p, step) || !k_hard(1, to, p, step)) break;
+    }
+    if (room) give_back(room);
+    return !n;
+}
+
+/* Moves the files of a directory, and of those in it, to free space nearer to
+ * the start of the disc.  Returns how many were moved, or -1. */
+static int compact(u32 dir, u32 depth)
+{
+    u32 i, k, n, s, to, moved = 0;
     int below;
     for (i = 0; ; i++) {
         u8 *e = DIR + FIRST + i * ENTRY;
@@ -1053,7 +1089,7 @@ static int compact(u32 dir, u32 depth, u8 *room)
         s = start(e);
         if (e[DIRECTORY] & 0x80) {
             if (depth == 20) continue;
-            below = compact(s, depth + 1, room);
+            below = compact(s, depth + 1);
             if (below < 0) return -1;
             moved += below;
             continue;
@@ -1064,13 +1100,9 @@ static int compact(u32 dir, u32 depth, u8 *room)
         if (k >= MAP[0x1FE] || get3(START(k)) >= NUMBER(s)) continue;
         to = allocate(DRIVE(s), n, 0);
         if (!to) return -1;
-        for (k = 0; k < n; k += step) {
-            step = room && n - k >= 4 ? 4 : 1;
-            if (!k_hard(0, s + k, room ? room : SCRATCH, step)
-                || !k_hard(1, to + k, room ? room : SCRATCH, step)) {
-                release(to, n);
-                return -1;
-            }
+        if (!k_move(s, to, n)) {
+            release(to, n);
+            return -1;
         }
         put3(e + 22, to);
         if (!write_dir(dir) || !release(s, n)) return -1;
@@ -1080,10 +1112,7 @@ static int compact(u32 dir, u32 depth, u8 *room)
 u32 k_compact(u32 drive)
 {
     int n;
-    u8 *room;
     if (new_map(drive >> 29)) return 1;         /* files need not be in one piece */
-    room = get_room(1024);                      /* or a sector at a time */
-    do n = compact(drive | 2, 0, room); while (n > 0);
-    if (room) give_back(room);
+    do n = compact(drive | 2, 0); while (n > 0);
     return n == 0;
 }

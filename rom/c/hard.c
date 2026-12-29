@@ -37,7 +37,8 @@ enum { ABORTED = 4, NOT_READY = 0x20, NO_SECTOR = 0x58, CORRECTED = 0x48 };     
 enum { UNITS = 2, A_WHILE = 3000, SECONDS = 1200000 };  /* loops */
 
 /* more: 0, or the first &1C0 bytes of the boot block, the damaged sectors and
- * the parameters */
+ * the parameters.  known: 1, or 2 if the damaged sectors are in the new kind of
+ * map and count like all others */
 typedef struct { u32 heads, sectors, cylinders, at, known; const u8 *more; } unit;
 static struct {
     unit unit[UNITS];
@@ -236,7 +237,7 @@ static int divide(u32 n, const u8 *record, const u8 *more)
     unit *u = &H.unit[n];
     u32 all = word(record + 16) >> 8, per = record[1] * record[2], i;
     if (record[0] != 8 || !per || record[2] > 8) return 0;
-    if (more) for (i = 0; defect(more, i) != ~0u; i++) all++;
+    if (more && !record[4]) for (i = 0; defect(more, i) != ~0u; i++) all++;
     all = (all + per - 1) / per;
     if (!all || all > 1024) return 0;
     u->sectors = record[1];
@@ -244,7 +245,7 @@ static int divide(u32 n, const u8 *record, const u8 *more)
     u->cylinders = all;
     u->more = more;
     H.chosen = 0;
-    return u->known = 1;
+    return u->known = record[4] ? 2 : 1;        /* bits of an id */
 }
 /* For calls from outside: the disc in a drive is as a record says, with what
  * follows it there if more is 1.  keep: 6 words, for the way back -> 1, or 0 */
@@ -320,7 +321,8 @@ u32 k_hard(u32 write, u32 sector, u8 *p, u32 n)
 {
     u32 d = (sector >> 29) - 4, s = sector & 0x1FFFFFFF, per, cylinder, first, count;
     unit *u = &H.unit[d];
-    if (sector >> 29 < 4 || d == 2) return (sector & NEW_OBJECT ? k_mapped : k_floppy)(write, sector, p, n);
+    if (sector & NEW_OBJECT) return k_mapped(write, sector, p, n);
+    if (sector >> 29 < 4 || d == 2) return k_floppy(write, sector, p, n);
     write = !!write;
     H.error = NOT_READY;
     if (d == 3) return ram_disc_sectors(write, s, p, n);
@@ -329,7 +331,7 @@ u32 k_hard(u32 write, u32 sector, u8 *p, u32 n)
     per = u->sectors * u->heads;
     for (; n; n -= count, s += count, p += count * 256) {
         u32 at = s, i, bad = ~0u;               /* damaged sectors do not count */
-        if (u->more) for (i = 0; (bad = defect(u->more, i)) <= at; i++) at++;
+        if (u->more && u->known == 1) for (i = 0; (bad = defect(u->more, i)) <= at; i++) at++;
         cylinder = at / per;
         first = at - cylinder * per;
         count = per - first < n ? per - first : n;

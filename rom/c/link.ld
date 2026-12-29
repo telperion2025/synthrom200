@@ -17,7 +17,6 @@ SECTIONS
     .low : {
         */adfsmod.o(.text .text.* .rodata .rodata.*)
         */graphmod.o(.text .text.* .rodata .rodata.*)
-        */colour.o(.text .text.* .rodata .rodata.*)
         */draw.o(.text .text.* .rodata .rodata.*)
         */newmap.o(.text .text.* .rodata .rodata.*)
         */backup.o(.text .text.* .rodata .rodata.*)

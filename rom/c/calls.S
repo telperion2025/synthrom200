@@ -26,7 +26,7 @@
         .word   k_obey_line, k_obey_end, k_closed, k_out, k_plot, k_input_end, k_escaped
         .word   k_typed, k_next_key, k_byte, k_readline, k_copy_end, k_scrolled
         .word   k_serial_go, k_serial_op, k_serial_byte, k_serial_out, k_escape_char
-        .word   k_heap_back, k_heap_grow, k_transient
+        .word   k_heap_back, k_heap_grow, k_transient, k_run, k_move
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
 @ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags

@@ -1820,9 +1820,28 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     TRY(OS_File);
     L("cm_copy_open");
     CALL("cm_openin");
+    /* A long one gets all its space first: growing copies it, again and again. */
+    I(A_LDR(5, 13, 8));                         /* its length */
+    I(A_CMP_IMM(5, 0x10000));
+    BLO("cm_copy_new");
+    I(A_MOV_IMM(0, 7));
+    WORK(1, W_B);
+    I(A_MOV_IMM(2, 0));
+    I(A_MOV_IMM(3, 0));
+    I(A_MOV_IMM(4, 0));
+    SWI_(OS_File);
+    TO(0x6A000000u, "cm_copy_new");             /* BVS */
+    I(A_MOV_IMM(0, 0xC0));
+    WORK(1, W_B);
+    SWI_(OS_Find);
+    TO(0x6A000000u, "cm_copy_new");
+    I(A_CMP_IMM(0, 0));
+    BNE("cm_copy_opened");
+    L("cm_copy_new");
     I(A_MOV_IMM(0, 0x80));
     WORK(1, W_B);
     TRY(OS_Find);
+    L("cm_copy_opened");
     SETVAR(0, V_HANDLE2, 1);
     L("cm_copy_block");
     I(A_MOV_IMM(0, 4));

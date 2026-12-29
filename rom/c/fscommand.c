@@ -154,13 +154,13 @@ typedef struct { u32 holder; int found; } search;
 static int is_it(u32 s, u32 n, const char *path, int is_dir, void *data)
 {
     search *f = data;
-    u32 off = f->holder & 0xFFF, from = s & 0xFFF;
-    if (((s ^ f->holder) & 0x07FFF000) || !n) return 1;
+    const u32 off = (f->holder - s) & 0x07FFFFFF;   /* the sector in it */
+    if ((((s ^ f->holder) & 0x07FFF000) && off >= n) || !n) return 1;
     say(path);
-    if (is_dir || off < from || off >= from + n) say(" must be moved");
+    if (is_dir || off >= n) say(" must be moved");
     else {
         say(" has a defect at offset ");
-        say_hex((off - from) << 8, 8);
+        say_hex(off << 8, 8);
     }
     new_line();
     f->found = 1;
