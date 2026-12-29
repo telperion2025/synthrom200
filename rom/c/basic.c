@@ -2114,6 +2114,7 @@ static void do_bput(void)
     }
 }
 
+/* Not a part of run(), as every PROC would take its variables on the stack. */
 static __attribute__((noinline)) void extended(int c)
 {
     int x, y;
