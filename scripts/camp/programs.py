@@ -732,7 +732,7 @@ FS_CHECKS = [
     ('adfs', []),
     ('cat mem:', ['Dir. Mem:$']),
     ('rmkill MemFS', []),
-    ('info mem:F', ['Disc not found']),
+    ('info mem:F', ['File not found']),
 ]
 
 # What a printer gets, on the same disc.  PrTest calls the SWIs; the emulated
