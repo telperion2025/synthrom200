@@ -29,12 +29,14 @@ static const char *const kernel_calls[] = {
     "kc_ram_area", "kc_filing_system",
     "kc_disc_map", "kc_address", "kc_set_option",
     "kc_fs_call", "kc_fs_command", "kc_fs_look", "kc_fs_whole", "kc_fs_base",
-    "kc_print", "kc_print_char", "kc_print_type", "kc_print_buffer", "kc_print_flush", "kc_print_go",
+    "kc_print", "kc_print_char", "kc_print_type", "kc_print_buffer", "kc_flush", "kc_print_go",
     "kc_mode_check", "kc_first_mode", "kc_country_byte", "kc_plug_in", "kc_modules", "kc_help", "kc_tidy",
     "kc_shown", "kc_set_dir", "kc_mounted", "kc_dismounted", "kc_show_char", "kc_keep_regs", "kc_plot_sprite",
     "kc_redirect", "kc_redirect_start", "kc_redirect_handler", "kc_redirect_none", "kc_alias_lines",
     "kc_obey_line", "kc_obey_end", "kc_closed", "kc_out", "kc_plot", "kc_input_end", "kc_escaped",
-    "kc_typed", "kc_next_key", "kc_byte", "kc_readline", "kc_copy_end", "kc_scrolled" };
+    "kc_typed", "kc_next_key", "kc_byte", "kc_readline", "kc_copy_end", "kc_scrolled",
+    "kc_serial_go", "kc_serial_op", "kc_serial_byte", "kc_serial_out", "kc_escape_char",
+    "kc_heap_back", "kc_heap_grow", "kc_transient" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -50,7 +52,7 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
         { "ks_mouse", "kc_mouse" }, { "ks_cursors", "kc_cursors" },
         { "ks_read_map", "kc_read_map" }, { "ks_set_map", "kc_set_map" },
         { "ks_ecf", "kc_ecf_origin" }, { "ks_ram_area", "kc_ram_area" },
-        { "ks_print_char", "kc_print_char" }, { "oc_readline", "kc_readline" } };
+        { "ks_print_char", "kc_print_char" }, { "ks_serial", "kc_serial_op" }, { "oc_readline", "kc_readline" } };
     for (unsigned i = 0; i < sizeof swis / sizeof swis[0]; i++) {
         L(swis[i][0]);
         I(A_MOV_REG(0, 13));
@@ -97,7 +99,7 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     L("cs_word_mouse");
     I(A_MOV_REG(0, 1));
     CALL("kc_word21");
-    B("x_done");
+    B("oc_ret");
     L("by_country");                            /* 20, 25, 70, 71, 114 and 144 */
     I(A_MOV_REG(0, 13));
     CALL("kc_country_byte");

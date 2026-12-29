@@ -721,6 +721,14 @@ static err place_font(u32 *flags, u8 *used)
     if ((int)used > 0) used[r[0]]++;
     return 0;
 }
+/* A word of a template file, where a window can start at any byte. */
+static u32 word_in(const u8 *p)
+{
+    u32 w;
+    mem_copy(&w, p, 4);
+    return w;
+}
+
 static err load_template(u32 *r)
 {
     const u32 *entry;
@@ -734,16 +742,15 @@ static err load_template(u32 *r)
         full[12] = 0;
         if (entry[2] != 1 || !wild(wanted, full)) continue;
         const u8 *from = W->template + entry[0];
-        u32 n = entry[1], i, icons = ((const u32 *)from)[21], size = 88 + icons * 32;
+        u32 n = entry[1], i, icons = word_in(from + 84), size = 88 + icons * 32;
         err e;
         if ((int)r[1] <= 0) {                   /* how much is needed */
-            const u32 *b = (const u32 *)from;
             r[1] = size;
             r[2] = 0;
             for (i = 0; i <= icons; i++) {      /* the title, then the icons */
                 u32 data[3];
-                mem_copy(data, i ? b + 19 + 8 * i : b + 18, 12);
-                if (((i ? b[18 + 8 * i] : b[14]) & I_INDIRECT) && (e = place(data, from, n, &r[2], 0)))
+                mem_copy(data, from + (i ? 76 + 32 * i : 72), 12);
+                if ((word_in(from + (i ? 72 + 32 * i : 56)) & I_INDIRECT) && (e = place(data, from, n, &r[2], 0)))
                     return e;
             }
             r[6] = (const u8 *)(entry + 6) - W->template;

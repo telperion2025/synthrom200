@@ -29,9 +29,9 @@ flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
        -ffreestanding -fno-builtin -fno-strict-aliasing -fno-common
        -ffunction-sections -Wall -Wextra -Werror"
 objects= jobs=
-for name in basicmod calls crt basic expr tokens assembler fp kernel config path disc hard floppy newmap ramdisc \
+for name in basicmod calls crt basic expr tokens assembler fp kernel config areas path disc hard floppy newmap ramdisc \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
-            printer redirect keys desktopmod manager filer \
+            printer serial redirect keys desktopmod manager filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \
@@ -53,7 +53,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config path
         } &
         jobs="$jobs $!"
     else
-        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 -Os" ;; expr) more= ;; *) more=-Os ;; esac
+        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 -Os" ;; expr) more="-fno-inline-functions-called-once" ;; basic) more="-Os -fno-inline-functions-called-once" ;; *) more=-Os ;; esac
         # shellcheck disable=SC2086
         $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"

@@ -114,6 +114,9 @@ jobs:
       - name: Type the commands of the other modules and the settings
         if: success() || failure()
         run: python3 scripts/camp/programs.py commands
+      - name: Use the serial port
+        if: success() || failure()
+        run: python3 scripts/camp/programs.py serial
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

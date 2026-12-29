@@ -44,12 +44,13 @@ int fs_like(const char *pattern, const char *s); /* s ends with 0 */
 void fs_close_files(fsystem *s);
 int fs_same(const char *a, const char *b, int into);
 /* redirect.c: the devices are like filing systems of modules */
-enum { DEVICES = 6 };
+enum { DEVICES = 7 };
 extern const fsystem devices[DEVICES];
 int is_device(const fsystem *s);
 err device_call(const fsystem *s, u32 which, u32 *r);
 /* printer.c */
 err printer_call(u32 which, u32 *r);
+err serial_call(u32 which, u32 *r);             /* serial.c */
 /* deskfs.c */
 extern const fsystem desk_device;               /* the last one of systems */
 extern u32 desk_directory;                      /* what is selected there */

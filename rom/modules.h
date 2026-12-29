@@ -37,7 +37,7 @@
 #define MH_NAMES   0x24u
 
 /* The modules written in C (c/): their addresses, 0, and their code. */
-#define CI_BASE    0x25800u     /* ROM offset, as in c/link.ld */
+#define CI_BASE    0x25C00u     /* ROM offset, as in c/link.ld */
 #define CI_END     0x70000u
 #define CI_LOW     0x100u       /* and the rest of it */
 #define CI_LOW_END 0xD400u
@@ -163,6 +163,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BHS("md_claim_end");
     I(A_ADD_IMM(1, 3, 3));
     I(A_BIC_IMM(1, 1, 3));
+    L("md_claim_again");
     I(A_MOV_IMM(4, HEAP_BASE));
     L("md_claim_block");
     I(A_LDR(5, 4, 0));
@@ -175,6 +176,13 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_LDR(4, 4, 8));
     I(A_CMP_IMM(4, 0));
     BNE("md_claim_block");
+    PUSH(0x100Au);
+    I(A_MOV_REG(0, 1));
+    CALL("kc_heap_grow");
+    POP(0x100Au);
+    I(A_CMP_IMM(0, 0));
+    BNE("md_claim_again");
+    I(A_MOV_IMM(2, 0));
     B("md_claim_end");
     L("md_claim_take");
     I(A_SUB_REG(6, 5, 1));
@@ -506,6 +514,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BLS("md_insert_named");
     I(A_LDR(1, 5, MH_CHUNK));
     I(A_LDR(0, 5, MH_SWI));
+    I(A_BIC_IMM(1, 1, OS_X));                   /* that of some real module has it */
     I(A_CMP_IMM(1, 0));
     BEQ("md_insert_named");
     I(A_TST_IMM(1, 0x3F));
@@ -1302,10 +1311,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     CALL("cm_first");
     CALL("om_space");
     BLO("cm_syntax");
-    I(A_SUB_IMM(1, 0, '0'));
-    I(A_CMP_IMM(1, 9));
-    BHI("cm_syntax");
-    CALL("md_version");
+    CALL("md_version");                         /* 0 when a command comes at once */
     I(A_MOV_REG(5, 0));
     WORK(1, W_A);
     CALL("md_find");

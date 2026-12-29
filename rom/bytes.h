@@ -56,14 +56,14 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("cs_word_old");
     I(A_LDRB(0, 1, 0));
     I(A_SUBS_IMM(0, 0, 32));
-    BLO("x_done");
+    BLO("oc_ret");
     I(A_MOV_IMM(2, 0x7400));
     I(A_ADD_REG_LSL(2, 2, 0, 3));
     for (unsigned i = 0; i < 8; i++) {
         I(A_LDRB_POST(0, 2, 1));
         I(A_STRB(0, 1, 1 + i));
     }
-    B("x_done");
+    B("oc_ret");
     L("cs_word_read");
     I(A_MOV_REG(4, 1));
     I(A_LDRB(0, 4, 0));
@@ -75,11 +75,11 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         I(A_LSR_IMM(0, 2, 8 * i));
         I(A_STRB(0, 4, 1 + i));
     }
-    B("x_done");
+    B("oc_ret");
     L("cs_word_set");
     VD(11);
     CALL("vd_19");
-    B("x_done");
+    B("oc_ret");
     /* r0 = code, r1, r2 = its arguments.  r11 = VD_BASE. */
     L("by_byte");
     VD(11);
@@ -93,7 +93,9 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 127, "by_eof" }, { 134, "by_c" }, { 165, "by_c" }, { 135, "by_c" }, { 216, "by_c" },
         { 138, "by_insert" }, { 145, "by_remove" }, { 152, "by_next" }, { 160, "by_vdu" },
         { 161, "by_cmos" }, { 162, "by_cmos_write" }, { 163, "by_dots" },
-        { 198, "by_old" }, { 199, "by_old" } };
+        { 198, "by_old" }, { 199, "by_old" },
+        { 2, "by_serial" }, { 7, "by_serial" }, { 8, "by_serial" }, { 156, "by_serial" },
+        { 153, "by_insert_input" } };
     for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; i++) {
         I(A_CMP_IMM(0, codes[i].code));
         BEQ(codes[i].to);
@@ -110,7 +112,7 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(1, 4, 13));
     L("by_sets");
     /* These set a variable and return what it was. */
-    static const uint8_t sets[][2] = { { 2, 177 }, { 3, 236 }, { 4, 237 },
+    static const uint8_t sets[][2] = { { 3, 236 }, { 4, 237 },
         { 6, 246 }, { 9, 195 }, { 10, 194 }, { 11, 196 }, { 12, 197 } };
     for (unsigned i = 0; i < sizeof sets / sizeof sets[0]; i++) {
         I(A_CMP_IMM(0, sets[i][0]));
@@ -154,10 +156,13 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     FAIL(E_VERSION);
 
     /* 15: empty all buffers, or those for input if r1 is 1; 21: buffer r1.
-     * There are those of the keyboard, 3, the printer, and 9, the mouse. */
+     * There are those of the keyboard, 1 and 2, the serial port, 3, the printer,
+     * and 9, the mouse. */
     L("by_flush");
-    I(A_CMP_IMM(1, 3));
-    BEQ("by_flush_printer");
+    I(A_SUB_IMM(3, 1, 1));
+    I(A_CMP_IMM(3, 3));
+    I(COND_LO(A_ADD_IMM(0, 1, 1)));
+    BLO("by_flush_c");
     I(A_CMP_IMM(1, 9));
     BEQ("by_flush_mouse");
     I(A_CMP_IMM(1, 0));
@@ -170,12 +175,12 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("by_flush_mouse");
     CALL("kc_flush_mouse");
     B("oc_ret");
-    L("by_flush_printer");
-    CALL("kc_print_flush");
+    L("by_flush_c");
+    CALL("kc_flush");
     B("oc_ret");
     L("by_flush_all");
-    I(A_CMP_IMM(1, 0));
-    TO(0x0B000000u, "kc_print_flush");
+    I(A_MOV_REG(0, 1));
+    CALL("kc_flush");
     CALL("kc_flush_mouse");
     I(A_MOV_IMM(0, 15));
     OW(4, 0);
@@ -219,8 +224,10 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(1, 4, BY(250)));
     I(A_CMP_IMM(0, 113));
     BEQ("by_bank_show");
+    I(A_SUB_REG(12, 8, 12));
+    I(A_ADD_IMM(12, 12, 0x2000000));
+    I(A_STR(12, 10, 0x780 - 0x164) & ~(1u << 23));
     I(A_ADD_IMM(8, 8, 0x2000000));
-    I(A_ADD_IMM(8, 8, R2_SCREEN_OFF));
     I(A_STR(8, 10, B_SCREEN));
     B("by_bank_end");
     L("by_bank_show");
@@ -244,6 +251,13 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("kc_byte");
     B("oc_ret");
 
+    /* 2, 7, 8, 156: in c/serial.c */
+    L("by_serial");
+    I(A_MOV_REG(1, 0));
+    I(A_ADD_IMM(0, 13, F_R1));
+    CALL("kc_serial_byte");
+    B("oc_ret");
+
     /* 5: another printer, when this one has everything */
     L("by_printer");
     CALL("kc_print_type");
@@ -252,25 +266,31 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(2, 0));
     B("by_variable");
     /* 128: how many characters there are in a buffer, or can still go into that
-     * of the printer */
+     * of the printer or the serial port: r1 = 255 - its number */
     L("by_space");
     I(A_AND_IMM(3, 1, 0xFF));
-    I(A_CMP_IMM(3, 255 - 3));
-    BNE("by_old");
+    I(A_RSB_IMM(4, 3, 255));
+    I(A_SUB_IMM(3, 4, 1));
+    I(A_CMP_IMM(3, 3));
+    BHS("by_old");
+    I(A_MOV_REG(2, 4));
     I(A_MOV_IMM(0, 0));
     CALL("kc_print_buffer");
     I(A_LSR_IMM(2, 0, 8));
     I(A_AND_IMM(1, 0, 0xFF));
     B("by_return");
-    /* 138, 145 and 152 for the printer: r0 = 1 to 3, as k_print_buffer has it */
+    /* 138, 145 and 152 for buffers 1 to 3: r0 = 1 to 3, as k_print_buffer has it */
     L("by_put_printer");
+    I(A_MOV_REG(3, 1));
     I(A_MOV_REG(1, 2));
+    I(A_MOV_REG(2, 3));
     I(A_MOV_IMM(0, 1));
     CALL("kc_print_buffer");
     I(A_ADD_IMM(3, 13, F_R1));
     I(A_LDM_NOWB(3, 0x0006u));
     B("by_buffer_end");
     L("by_get_printer");
+    I(A_MOV_REG(2, 1));
     CALL("kc_print_buffer");
     I(A_LDR(1, 13, F_R1));
     I(A_MOV_REG(2, 0));
@@ -279,10 +299,22 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BEQ("by_return_set");
     B("by_return_clear");
 
+    /* 153: the same for one that is for input, but the escape character does what
+     * the key does */
+    L("by_insert_input");
+    I(A_CMP_IMM(1, 2));
+    BHS("by_return_set");
+    I(A_AND_IMM(0, 2, 0xFF));
+    CALL("kc_escape_char");
+    I(A_CMP_IMM(0, 0));
+    I(A_ADD_IMM(3, 13, F_R1));
+    I(A_LDM_NOWB(3, 0x0006u));
+    BNE("by_return_clear");
     /* 138: r2 into buffer r1; C set if there is no room */
     L("by_insert");
-    I(A_CMP_IMM(1, 3));
-    BEQ("by_put_printer");
+    I(A_SUB_IMM(3, 1, 1));
+    I(A_CMP_IMM(3, 3));
+    BLO("by_put_printer");
     I(A_CMP_IMM(1, 0));
     BNE("by_return_set");
     I(A_MOV_IMM(4, 0x1680));
@@ -305,9 +337,10 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* 145: the next one of buffer r1 -> r2, 152: without taking it away; C set
      * if there is none */
     L("by_remove");
-    I(A_CMP_IMM(1, 3));
-    I(COND_EQ(A_MOV_IMM(0, 3)));
-    BEQ("by_get_printer");
+    I(A_SUB_IMM(3, 1, 1));
+    I(A_CMP_IMM(3, 3));
+    I(COND_LO(A_MOV_IMM(0, 3)));
+    BLO("by_get_printer");
     I(A_CMP_IMM(1, 0));
     BNE("by_return_set");
     CALL("iq_keys");
@@ -318,9 +351,10 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BEQ("by_return_set");
     B("by_return_clear");
     L("by_next");
-    I(A_CMP_IMM(1, 3));
-    I(COND_EQ(A_MOV_IMM(0, 2)));
-    BEQ("by_get_printer");
+    I(A_SUB_IMM(3, 1, 1));
+    I(A_CMP_IMM(3, 3));
+    I(COND_LO(A_MOV_IMM(0, 2)));
+    BLO("by_get_printer");
     I(A_CMP_IMM(1, 0));
     BNE("by_return_set");
     CALL("iq_keys");

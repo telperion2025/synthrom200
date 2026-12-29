@@ -119,9 +119,36 @@ static const oserror *along_path(swi_frame *f)
     if (!find) { f->r2 = r[2]; f->r3 = r[3]; f->r4 = r[4]; f->r5 = r[5]; }
     return done;
 }
+/* Does the call for a name with a variable in it, such as <Obey$Dir>.File,
+ * with that translated.  Returns 0 if there is none, or as along_path. */
+const oserror *k_expanded(swi_frame *f)
+{
+    char name[256];
+    const char *s = (const char *)f->r1;
+    const oserror *e;
+    u32 r[11] = { f->r1, (u32)name, 255 | 1u << 29 }, i;
+    while (*s == ' ') s++;
+    for (; *s != '<'; s++) if ((u8)*s <= ' ') return 0;
+    if (swi(OS_GSTrans, r)) return 0;
+    name[r[2] < 255 ? r[2] : 255] = 0;
+    for (s = name; *s; s++) if (*s == '<') return 0;    /* or for ever */
+    r[0] = f->r0; r[1] = (u32)name; r[2] = f->r2; r[3] = f->r3;
+    for (i = 0; i < 6; i++) r[4 + i] = (&f->r4)[i];
+    e = swi(f->number & 0xFF, r);
+    if (e) return e;
+    f->r0 = r[0]; f->r2 = r[2]; f->r3 = r[3]; f->r4 = r[4]; f->r5 = r[5];
+    return (const oserror *)1;
+}
 const oserror *k_path(swi_frame *f)
 {
     const oserror *e;
+    if ((f->number & 0xFF) != OS_Find || f->r0) {
+        e = k_expanded(f);
+        if (e) {
+            if ((u32)e == 1) WORD(0x1A08) = f->r11;
+            return e;
+        }
+    }
     if (depth > 3 || ((f->number & 0xFF) == OS_Find && !f->r0)) return k_fs_call(f);
     depth++;
     e = along_path(f);

@@ -35,12 +35,18 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 
 - **Memory:** probes RAM through the physical window with 8 KB pages, then
   selects the MEMC page size from the result (8 KB for 1 MB, 16 KB for
-  2 MB, 32 KB for 4 MB and up). Programs get one block from &8000: 640 KB
-  on a 1 MB machine, 1376 KB with 2 MB and 3168 KB with 4 MB. The kernel's
+  2 MB, 32 KB for 4 MB and up). Programs get one block from &8000. The kernel's
   module area is at &1800000, the heap for loaded modules at &1840000
-  (128 KB, 256 KB with 2 MB, 512 KB with 4 MB) and the screen just below
-  &2000000. The screen has 160 KB with 1 MB and 320 KB with more, always:
-  `*Configure ScreenSize` and `OS_ChangeDynamicArea` for it are missing.
+  (128 KB, 256 KB with 2 MB, 512 KB with 4 MB, and what `*Configure RMASize`
+  adds) and the screen just below &2000000.
+- **Memory areas** (`rom/c/areas.c`): the screen has 160 KB, or what
+  `*Configure ScreenSize` says, up to 160 KB with 1 MB and 320 KB with more.
+  Modes 21, 24 and 28 need more than 160 KB. `OS_ChangeDynamicArea` changes the
+  size of the module area, the screen, the sprite area and the RAM disc, and the
+  module area
+  grows by itself when no program outside the desktop is in the way.
+  `*Configure SystemSize` is only kept. The screen is the first memory of the
+  machine, at physical &2000000, as in RISC OS 2: games count on that.
   512 KB machines are not supported (Arculator has no 4 KB CAM decode).
 - **Exceptions:** the ARM2 vector table is complete: undefined instruction,
   prefetch abort, data abort and address exception print a RISC OS-style
@@ -55,8 +61,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
   menu leads to the prompt too. If the memory is blank it gets the defaults.
 - **`*Configure` and `*Status`** know all options of RISC OS 2 but `Baud`,
-  `Data`, `ScreenSize`, `SystemSize`, `RMASize` and those of the network, and
-  they have an effect: `Country`, `Mode`, `TV`, `Sync`, `Scroll`, `Caps`, `ShCaps`,
+  `Data` and those of the network, and they have an effect: `Country`, `Mode`, `TV`, `Sync`, `Scroll`, `Caps`, `ShCaps`,
   `Loud`, `SoundDefault`, `MouseStep`, `FileSystem`, `Drive`, `Dir`, `Step`,
   `HardDiscs`, `DumpFormat`, `SpriteSize`, `FontMax` to `FontMax5`, `WimpMode`,
   `WimpFlags` (which drags show the whole window, and the beep) and others. Only
@@ -87,8 +92,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   IrqV, EventV and TickerV and of devices (`OS_ClaimDeviceVector`) get
   interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
 - **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
-  `OS_SerialOp` finds no device, `OS_ChangedBox` gives the
-  whole screen.
+  `OS_ChangedBox` gives the whole screen.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. Files are looked for along
   `File$Path`, a path or a variable given to `OS_File` 12 to 15 or
@@ -128,8 +132,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   directory such as `!App` runs its `!Run` file. A file of another type is run
   by `Alias$@RunType_xxx`; Obey, Command and Text files need no such variable.
   `Alias$Name` makes a command, and `%Name` ignores it. `*Obey` takes `-v`
-  and parameters, and sets `Obey$Dir`. A program that calls `*Obey` gets its
-  commands done after it ends, not before the call returns.
+  and parameters, and sets `Obey$Dir`. Its commands are done before the call
+  returns, except when there are so many files inside others that the stack is
+  nearly full. Files of type &FFC (Transient) run in the module area.
 - **Programs:** `Name`, `*Run Name` and `/Name` load Absolute (&FF8) files and
   files with load/execution addresses from ADFS and run them in USR mode.
   A program can install error, escape and exit handlers with `OS_Control`
@@ -204,12 +209,21 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   138, 145 and 152, event 0 when it is empty) to the parallel port, which
   works from interrupts. `*FX 5` and `*Configure Print` choose the printer: 0
   is none, 1 the parallel port, and 3 to 255 the file or device that
-  `PrinterType$n` names. 2, the serial port, gives an error. A file system
+  `PrinterType$n` names, and 2 the serial port. A file system
   `printer:` takes files, with `printer#parallel:` and other names for one
   printer. A printer that does not answer holds up a program when the buffer
   is full; Escape stops that. After an error `VDU 2` is off. The port has been
   tried only on Arculator with a printer added for the tests, not on a real
   machine. There are no printer drivers, so nothing prints graphics.
+- **Serial port** (`rom/c/serial.c`): the 6551, at 75 to 19200 baud in all
+  formats, with `OS_SerialOp` 0 to 6, `OS_Byte` 2, 3, 5, 7, 8, 156, 181, 192,
+  203 and 204, buffers 1 and 2 of the calls for buffers, event 7 for errors,
+  `*Configure Baud` and `Data` and the file system `serial:`. The handshake is
+  RTS and CTS, or XON and XOFF. A character with an error raises the event and
+  is not kept. When the rates for receiving and sending differ, the first
+  comes from a timer, and above 4800 baud it is up to 9% off. A machine
+  without the chip gives an error. Tried only on Arculator with a serial port
+  added for the tests (`scripts/serial6551.c`), not on a real machine.
 - **RAM disc** (`rom/c/ramdisc.c`): `RAM::RamDisc0.$`, or `RAM:` for its current
   directory. `*Configure RamFsSize <size>K` gives its size from the next hard
   reset on; without K the number is that of memory pages. At first there is
@@ -361,6 +375,21 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   in `Wimp$Path` does not change its own windows.
 
 ## Real software tried
+
+By hand in Arculator, on an A3000 with 4 MB, with discs that are free to
+download and are not in this repository:
+
+- **Poizone**, a game: plays a level.
+- **MegaDemo** (Arc Angels): the menu works with the mouse, and the parts tried
+  start.
+- **The Rolling Ball Demonstration** (J. P. Doherty): runs, on a machine with 4 MB.
+- **Rotating3D** and other demos by Paolo Baerlocher: they need a RAM disc of 72 KB. `JUMP12` still stops with an abort, and
+  `WaterDEMO` wants 480 KB of screen memory.
+- **The Acorn User disc of February 1994:** its menu and windows, the read-only
+  ArcFS 0.63 (archives open as directories in the desktop), `!Stroke`,
+  `!FEMS`, the C interpreter and the texts. `!Larger` needs RISC OS 3.10. ArcFS
+  itself refuses `*Cat` on RISC OS 2. `FastWipe` and `FastForm` need the SWIs of
+  FileCore, which are missing.
 
 By hand, in a separate ARM2 emulator, with copies that are not in this
 repository:
@@ -520,7 +549,7 @@ The code of these three is in the space before the older code of the ROM, at
 &3800100, because the other C code did not leave room for them. More of the C
 code is at the end of the ROM, from &387BE00 on, and in three gaps between older
 tables (`rom/c/link.ld`). It is compiled to be small (`rom/c/build.sh`), but not
-BASIC and floating point, which have to be fast.
+floating point and BASIC, which have to be fast.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
@@ -558,7 +587,8 @@ behaviour no real Archimedes has:
 - There is only one layout of the keyboard.
 - The podule commands and the commands of the network are missing.
 - The boot path still runs the self-test probes that write the marker
-  words at physical 0x100-0x1FF and 0x540-0x67F.
+  words at physical 0x100-0x1FF and 0x540-0x67F; later that memory moves up, to
+  make room for the screen.
 - 512 KB machines are not supported.
 - The floppy driver now moves the heads as a real WD1772 needs it (it once
   relied on emulators), but discs have not been tried on a real Archimedes.

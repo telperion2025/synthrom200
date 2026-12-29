@@ -20,6 +20,7 @@ DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
 FDISC = f'{camp.OUT}/format.adf'
 ODISC = f'{camp.OUT}/commands.adl'
 RDISC = f'{camp.OUT}/redirect.adl'
+ZDISC = f'{camp.OUT}/serial.adl'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELP = ['*Help <subject> tells about a command or a module, or:', '  *Help Commands',
         '  *Help FileCommands', '  *Help Modules', '  *Help Syntax']
@@ -53,16 +54,20 @@ CHECKS = [
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
     # all but the first options, which have left the screen
-    ('status', [re.compile('Drive +0'), 'DumpFormat 4', 'FileSystem adfs', 'Floppies   1',
+    ('status', ['Floppies   1',
                 re.compile(r'FontMax    \d+K')] + [re.compile(rf'FontMax{n}   \d+') for n in range(1, 6)] + [
                 re.compile(r'FontSize   \d+K'), 'HardDiscs  0', 'Ignore     10', 'Language   0', 'Mode       0',
                 'MonitorType 0', 'MouseStep  2', 'NoBoot', 'NoCaps', 'Print      1', 'Quiet', 'RamFsSize  0K',
-                'Repeat     8', 'Scroll', 'SoundDefault 1 7 1', 'SpriteSize 8K', 'Step       3 3 3 3',
-                'Sync       1', 'TV         0,1', 'WimpFlags  0', 'WimpMode   12'], None),
+                'Repeat     8', 'RMASize    16K', 'ScreenSize 0K', 'Scroll', 'SoundDefault 1 7 1', 'SpriteSize 8K', 'Step       3 3 3 3',
+                'Sync       1', 'SystemSize 0K', 'TV         0,1', 'WimpFlags  0', 'WimpMode   12'], None),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
     (['configure fontsize 62k', 'status fontsize'], ['* status fontsize', 'FontSize   64K']),
     (['configure ramfssize 9k', 'status ramfssize', 'configure ramfssize 0'],
      ['* status ramfssize', re.compile('RamFsSize  (16|32)K'), '* configure ramfssize 0'], 'configure ramfssize 9k'),
+    (['configure rmasize 40k', 'status rmasize', 'configure rmasize 2'],
+     ['* status rmasize', 'RMASize    40K', '* configure rmasize 2'], 'configure rmasize 40k'),
+    (['configure screensize 20', 'status screensize', 'configure screensize 0'],
+     ['* status screensize', 'ScreenSize 160K', '* configure screensize 0'], 'configure screensize 20'),
     (['configure ignore', 'status ignore', 'configure ignore 10', 'status ignore'],
      ['* status ignore', 'NoIgnore', '* configure ignore 10', '* status ignore', 'Ignore     10'], 'configure ignore'),
     ('configure print 8', ['The number is too large']),
@@ -302,7 +307,7 @@ WRITE_CHECKS = [
 # "HardDisc4", and MANY files on :5, "Second".
 MANY = {f'F{i:02d}': bytes([i + 1]) * (i * 97) for i in range(70)}
 HARD_CHECKS = [
-    ('free :4', ['Bytes free &004AEA00 =    4909568', 'Bytes used &00019600 =     103936']),
+    ('free :4', ['Bytes free &004AE800 =    4909056', 'Bytes used &00019800 =     104448']),
     ('mount :4', []),
     ('cat Docs', where('$.Docs', csd='$', disc='HardDisc4', lib='BootCamp') + ['Note       WR/']),
     ('Hello', HELLO),
@@ -600,6 +605,8 @@ BASIC_CHECKS = [
      'show BFont$Result'),
     (['BASIC -quit BRam', 'show BRam$Result'], ['BRam$Result : RAM disc passed 36'],
      'show BRam$Result'),
+    (['BASIC -quit BReal', 'show BReal$Result'], ['BReal$Result : Real programs passed 49'],
+     'show BReal$Result'),
     (['BASIC -quit BColour', 'show BColour$Result'], ['BColour$Result : Colours passed 52'],
      'show BColour$Result'),
     (['BASIC -quit BDraw', 'show BDraw$Result'], ['BDraw$Result : Drawing passed 92'],
@@ -864,6 +871,49 @@ def redirecting():
     res.append(dict(cmd='directories and free space after redirection', ok=ok, out=d))
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
     return res
+
+# The serial port, which scripts/serial6551.c adds to Arculator with something at
+# its other end: SeTest calls the SWIs, SENT is what comes out, but for the codes
+# &FE that tell the other end what to do.
+SERIAL = f'{camp.OUT}/serial'
+SERIAL_CHECKS = [
+    ('SeTest', [']', 'Serial: 436 right, 0 wrong']),
+    ('copy ReadMe serial: ~c~v', []),
+    (['fx3,1', 'echo both', 'fx3'], ['* echo both', 'both', '* fx3'], 'fx3,1'),
+    (['fx5,2', '<Ctrl-B>echo typed', '<Ctrl-C><Stop>'], ['* echo typed', 'typed'], 'fx5,2'),
+    ('fx5,1', []),
+    # the other end types a command, and gives the prompt back to the keyboard
+    (['fx2,2', 'copy Ask serial: ~c~v'], ['* copy Ask serial: ~c~v'], 'fx2,2'),
+    ('fx2,1<Enter><Wait><Stop>', ['* echo from the other end', 'from the other end', '* fx2'], 'fx2,1'),
+    ('echo back', ['back']),
+    ('type serial:<Enter><Wait><Escape><Stop>', ['Escape'], 'type serial:'),
+    (['configure baud 0', 'status baud'], ['* status baud', 'Baud       7'], 'configure baud 0'),
+    (['configure baud 8', 'status baud'], ['* status baud', 'Baud       8'], 'configure baud 8'),
+    ('configure baud 9', ['The number is too large']),
+    (['configure data 5', 'status data'], ['* status data', 'Data       5'], 'configure data 5'),
+    ('configure data 8', ['The number is too large']),
+]
+SENT = (b'Helloabcctsdsrxoz' + bytes(48 + i % 10 for i in range(192)) + b'[stream]\rdevicesaved'
+        + bytes(97 + i % 26 for i in range(1000)) + b'[end]' + mkadfs.README
+        + b'* echo both\n\rboth\n\r* fx3\n\r' + b'echo typed\rtyped\r* ')
+NO_SERIAL_CHECKS = [
+    ('copy ReadMe serial: ~c~v', ['There is no serial port']),
+    (['fx3,1', 'echo on', 'fx3'], ['* echo on', 'on', '* fx3'], 'fx3,1'),
+    ('copy ReadMe printer#serial: ~c~v', ['There is no serial port']),
+    ('type serial:', ['There is no serial port']),
+    ('fx2,2', []),
+    ('echo on', ['on']),
+]
+
+def serial():
+    """The serial port, and a machine that has none."""
+    mkadfs.build(ZDISC, {'SeTest': compiled('fs')['SeTest'], 'Ask': (0xFFD, b'\xfeL\x64')})
+    res = session('a3000_1m', ZDISC, 'serial', SERIAL_CHECKS, env=dict(ARC_SERIAL=SERIAL))
+    # how often XOFF and XON come depends on how fast SeTest is
+    got = re.sub(rb'(?s)\xfe..|(?:\x13\x11)+', b'', open(SERIAL, 'rb').read())
+    res.append(dict(cmd='what was sent', ok=got == SENT, out=repr(got)))
+    print(f'{"PASS" if got == SENT else "FAIL"}  what was sent: {got}', flush=True)
+    return res + session('a3000_1m', ZDISC, 'noserial', NO_SERIAL_CHECKS)
 
 def printing(disc):
     """Two sessions with a printer, and what it got."""
@@ -1153,9 +1203,9 @@ def heard(cfg, disc):
         27 <= t <= 32 and clear >= 18 for _, t, clear in got)
     return ok, got
 
-def monitor(kind):
-    """CMOS RAM with *Configure MonitorType kind."""
-    return {**camp.PROMPT, 133: 1 | kind << 2}
+def monitor(kind, screen=0):
+    """CMOS RAM with *Configure MonitorType kind, and ScreenSize in pages."""
+    return {**camp.PROMPT, 133: 1 | kind << 2, 143: screen}
 
 def size_of(mode):
     """The size of the picture, where rows are doubled if the pixels are high."""
@@ -1169,13 +1219,13 @@ def modes():
         mkadfs.build(disc, {**{f'Mode{m}': progs.modetest(m, screen) for m in numbers},
                             'Screens': progs.screens(progs.NEW_SCREENS)})
         return session(cfg, disc, tag, [(f'Mode{m}', [f'Mode {m} passed']) for m in numbers] + list(more),
-                       cmos=monitor(kind))
+                       cmos=monitor(kind, 10 if screen > 163840 else 0))
     res = run('a3000_4m_multisync', 'multisync', 1, [m for m in progs.MODES if m != 23],
               ('status monitortype', ['MonitorType 1']), ('configure monitortype 4', ['The number is too large']),
               (['configure monitortype', 'status monitortype'],
                ['This option needs a number', '* status monitortype', 'MonitorType 1'],
                'configure monitortype'))
-    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adf', progs.NEW_SCREENS, monitor(1), size_of)
+    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adf', progs.NEW_SCREENS, monitor(1, 10), size_of)
     res += run('a440_4m_mono', 'mono', 2, [23], ('status monitortype', ['MonitorType 2']))
     res += run('a3000_1m_vga', 'vga', 3, [25, 26, 27], ('status monitortype', ['MonitorType 3']), screen=163840)
     return res
@@ -1327,7 +1377,7 @@ def commands():
             + session('a3000_1m', ODISC, 'configure', CONFIGURE_CHECKS))
 
 PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
-             lowlevel=lowlevel)
+             lowlevel=lowlevel, serial=serial)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

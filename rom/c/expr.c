@@ -658,11 +658,13 @@ static void eval(val *v)
     pc = old;
 }
 
+static void function(val *v, int c);
+
+/* Functions of a program can be deep inside each other, so this and what
+ * leads to it should not need much of the stack. */
 static void factor(val *v)
 {
     int c = spaces(), i;
-    fp f;
-    val w;
     lval l;
     if ((c >= '0' && c <= '9') || c == '.' || c == '&' || c == '%') {
         const u8 *s = pc;
@@ -723,6 +725,15 @@ static void factor(val *v)
         return;
     }
     pc++;
+    if (c == T_FN) call_proc(T_FN, v);
+    else function(v, c);
+}
+
+static __attribute__((noinline)) void function(val *v, int c)
+{
+    int i;
+    fp f;
+    val w;
     switch (c) {
     case T_ABS:
         factor(v);
@@ -836,7 +847,6 @@ static void factor(val *v)
         if (*pc == '$') { pc++; time_text(v); return; }
         set_int(v, (int)(os(OS_ReadMonotonicTime, 0, 0, 0, 0) - time0));
         return;
-    case T_FN: call_proc(T_FN, v); return;
     case T_EVAL: eval(v); return;
     case T_GET: set_int(v, get()); return;
     case T_GETS:

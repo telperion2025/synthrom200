@@ -44,7 +44,8 @@ typedef struct { u32 r4, r5, r6, r7, r8, r9, r10, lr, r11, number, r0, r1, r2, r
 #define VIDC    0x03400000u
 
 void wimp_reset(void);                          /* wimp.c: no desktop */
-void path_reset(void);                          /* path.c */
+void path_reset(void);
+const oserror *k_expanded(swi_frame *f);                          /* path.c */
 void disc_reset(void);                          /* disc.c */
 u32 k_hard(u32 write, u32 sector, u8 *p, u32 n);  /* hard.c: any drive, n sectors */
 void hard_reset(void);
@@ -68,7 +69,11 @@ u32 hard_error(void);
 void hard_controller(u32 base, u32 poll, u32 bits);
 int hard_ready(u32 drive);                      /* asks the controller */
 int hard_present(u32 drive);                    /* is there such a drive? */
-void ram_disc_reset(u32 soft, u32 pages);       /* ramdisc.c */
+void areas_reset(u32 soft, u32 heap, u32 screen, u32 disc);     /* areas.c: pages */
+void k_heap_back(void);
+u32 screen_size(void);                          /* bytes */
+void ram_disc_forget(void);                     /* ramdisc.c */
+void ram_disc_gone(void);
 u32 ram_disc_size(void);                        /* bytes */
 u32 ram_disc_sectors(u32 write, u32 sector, u8 *p, u32 n);
 /* The filing systems of discs here: 0 ADFS, 1 the RAM disc, drive 7, and 2 that
@@ -101,6 +106,7 @@ void disc_in_memory(u32 sectors, int make);     /* disc.c */
 u32 disc_least(u32 drive);
 u32 k_page_shift(void);                         /* kernel.c */
 u32 k_pages(void);
+u32 k_address_of(u32 page);                     /* ~0: not mapped */
 void filer_discs(void);                         /* filer.c */
 const char *disc_called(u32 drive);             /* the name last read there */
 u32 disc_option(u32 drive);                     /* disc.c: *Opt 4 of its disc */
@@ -138,6 +144,7 @@ u32 config_floppies(void);
 void sound_default(u32 v);
 void sprite_reset(u32 pages);                    /* sprite.c */
 void *sprite_area(u32 *size);
+u32 sprite_change(int bytes);
 void name_sprite(u32 get, u32 n);
 void no_directory(void);                        /* *NoDir */
 void k_dismounted(u32 drive);
@@ -156,4 +163,15 @@ void redirect_off(void);
 int redirected(void);                           /* the output */
 void k_redirect_none(void);
 void k_closed(u32 handle);
+u32 k_print_next(u32 take);                     /* printer.c */
+int k_print_pause(void);
+void k_print_flush(void);
+void serial_reset(u32 baud, u32 data);          /* serial.c */
+int serial_there(void);
+void k_serial_go(void);
+u32 k_serial_next(void);
+u32 k_serial_buffer(u32 n, u32 why, u32 c);
+void k_serial_out(u32 c);
+const oserror *serial_none(void);
+void k_flush(u32 n);
 #endif

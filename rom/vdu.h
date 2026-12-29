@@ -370,13 +370,15 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_9");
     B("x_done");
 
-    /* To the printer, the screen, or both: r0 = character, r1 = VD_FLAGS, r2 =
-     * OS_Byte 3: 2 not to the screen, 4 and &40 not to the printer, 8 all to the
+    /* To the serial port, the printer, the screen, or more of them: r0 =
+     * character, r1 = VD_FLAGS, r2 = OS_Byte 3: 1 to the serial port, 2 not to the screen, 4 and &40 not to the printer, 8 all to the
      * printer, &20 to VDUXV and not to the screen.  VDU 2 sends 8 to 13 and
      * characters to the printer, but nothing that belongs to another code. */
     L("vd_streams");
     I(A_MOV_REG(4, 0));
     I(A_MOV_REG(5, 2));
+    I(A_TST_IMM(5, 1));
+    TO(0x1B000000u, "kc_serial_out");
     I(A_TST_IMM(5, 0x20));
     BNE("vd_other");
     I(A_TST_IMM(5, 0x44));
@@ -385,6 +387,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("vd_print");
     I(A_TST_IMM(5, 2));
     BNE("x_done");
+    V(3, VD_FLAGS);
+    I(A_TST_IMM(3, 4));
+    BEQ("vd_not_printed");
     V(3, VD_NEED);                              /* VDU 2 it is */
     I(A_CMP_IMM(3, 0));
     BNE("vd_not_printed");
@@ -830,6 +835,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_REG(3, 0, 2));
     I(A_RSB_IMM(7, 1, 0));
     L("vd_scroll_row");
+    CALL("iq_serial");
     I(A_MOV_REG(1, 8));
     I(A_CMP_IMM(9, 0));
     PUSH(0x0009u);
@@ -1259,8 +1265,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(5, 4, 40));
     SV(5, VD_CELLH);
     I(A_MOV_IMM(5, 0x2000000));
-    I(A_ADD_IMM(5, 5, R2_SCREEN_OFF));
     I(A_STR(5, 10, B_SCREEN));
+    VIDEO_LIMIT(5);                             /* some programs look here */
+    I(A_RSB_IMM(5, 5, 0x2000000));
+    I(A_STR(5, 10, 0x780 - 0x164) & ~(1u << 23));    /* &164 */
     I(A_MOV_IMM(5, 1));
     I(A_STR(5, 10, 0x44));
     I(A_MOV_IMM(5, 0));
@@ -1342,7 +1350,6 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* Shows the screen from r8 bytes after its start.  Uses r0, r6. */
     L("vd_show");                               /* MEMC: addresses / 4 */
     I(A_MOV_IMM(6, 0x3600000));
-    I(A_ADD_IMM(6, 6, R2_SCREEN_OFF / 4));
     I(A_LSR_IMM(0, 8, 2));
     I(A_ADD_REG(6, 6, 0));
     I(A_STR(6, 6, 0));                          /* what comes next, */
@@ -1453,7 +1460,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     V(1, VD_BPC);
     I(A_LSL_BY(0, 0, 1));                       /* bits from the left */
     I(A_AND_IMM(1, 0, 31));
-    I(A_LSR_IMM(0, 0, 5));
+    I(A_ASR_IMM(0, 0, 5));                      /* it can be left of the screen */
     I(A_ADD_REG_LSL(0, 3, 0, 2));
     SCREEN(3);
     I(A_ADD_REG(0, 0, 3));
@@ -2803,7 +2810,6 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_RSB_IMM(3, 2, 0x2000000));              /* where it is for programs */
     I(A_LDR(2, 10, B_SCREEN));
     I(A_SUB_IMM(2, 2, 0x2000000));
-    I(A_SUB_IMM(2, 2, R2_SCREEN_OFF));
     I(A_ADD_REG(2, 2, 3));
     B("vd_vars_got");
     L("vd_vars_simple");

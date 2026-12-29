@@ -671,8 +671,8 @@ static void file_choice(dir *d, const u32 *b)
         complain(run_command(F->line));
         break;
     case 2: {
-        static const oserror ask = { 0, "Delete the selected files?" };
-        u32 r[11] = { (u32)&ask, 3 | 4 | 16, (u32)"Filer" };
+        ROM_ERROR(ask, 0, "Delete the selected files?");
+        u32 r[11] = { (u32)ask, 3 | 4 | 16, (u32)"Filer" };
         if (swi(0x400C0 + 0x1F, r) || r[1] != 1) return;
         for_each(d, "Wipe ", " ~CR~VF");
         break;

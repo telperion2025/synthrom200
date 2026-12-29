@@ -8,6 +8,10 @@ typedef unsigned int u32;
 typedef unsigned char u8;
 
 typedef struct { u32 number; char text[252]; } oserror;
+/* const oserror *name, an error in the ROM: no longer than its text needs */
+#define ROM_ERROR(name, n, words) \
+    static const struct { u32 number; char text[sizeof(words)]; } name##_error = { n, words }; \
+    static const oserror *const name = (const oserror *)&name##_error
 
 /* Calls a SWI in its X form with r[0-9]; they come back changed, and r[10] =
  * the flags.  Returns 0 or the error. */

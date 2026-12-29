@@ -285,9 +285,10 @@ static void do_command(char *line)
 static void command_line(void)
 {
     char *line = W->now->line;
-    if (!W->text_window) command_window((u32)"Command line");
-    command_window(1);
     for (;;) {
+        /* a task that starts closes it */
+        if (!W->text_window) command_window((u32)"Command line");
+        command_window(1);
         u32 r[11] = { (u32)line, 255, ' ', 255 };
         os(OS_WriteC, '*', 0, 0, 0);
         if (swi(OS_ReadLine, r) || (r[10] & CARRY) || !r[1]) break;
