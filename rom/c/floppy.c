@@ -34,7 +34,8 @@ void  fdc_poll(u32 which);
 #define ON(d, s)   ((u32)(d) << 29 | (s))
 #define NUMBER(s)  ((s) & 0x1FFFFFFFu)
 
-enum { RESTORE = 0x00, SEEK = 0x10, READ = 0x80, WRITE = 0xA0, FORMAT = 0xF4, STOP = 0xD0 };
+enum { RESTORE = 0x00, SEEK = 0x10, STEP_IN = 0x50, STEP_OUT = 0x70, READ = 0x80, WRITE = 0xA0,
+       READ_TRACK = 0xE4, FORMAT = 0xF4, STOP = 0xD0 };
 enum { BUSY = 1, LOST = 4, BAD_DATA = 8, NOT_FOUND = 0x10, PROTECTED = 0x40, NEVER = 0x100 };
 enum { SECOND = 100000 };                       /* turns of a waiting loop, about */
 enum { TRACKS = 80, BLOCK = 1024, UNKNOWN = 255, STARTED = 0x466C6F70 };
@@ -50,6 +51,9 @@ static struct {
     u32 good;                                   /* bit n: the last try was */
     u32 held, when, changed;                    /* block in HELD + 1, or 0 */
     u32 status;                                 /* of the last command */
+    u8 *image;                                  /* of the start of a disc in drive 6 */
+    u32 last, last_when;                        /* drive + 1 that was in use */
+    u32 single;                                 /* density, if not 0 */
 } S __attribute__((section(".kernel_bss")));
 
 /* The clock, the keyboard and the sound */
@@ -78,13 +82,17 @@ static u32 run(u32 write, u32 command, u8 *p, u32 n, u32 loops)
     S.status = ended ? STATUS : NEVER;
     return left;
 }
+static void select(u32 d, u32 side)
+{
+    LATCH_A = (0x0F ^ 1 << d) | (side ? 0 : 0x10);
+    LATCH_B = S.single ? 0x0A : 0x08;
+    idle(SECOND / 20);
+}
 /* Moves the heads -> 1, or 0 if there is no disc: then it never ends. */
 static int place(u32 d, u32 track, u32 side)
 {
     u32 far;
-    LATCH_A = (0x0F ^ 1 << d) | (side ? 0 : 0x10);
-    LATCH_B = 0x08;                             /* double density */
-    idle(SECOND / 20);
+    select(d, side);
     S.status = NEVER;
     if (S.head[d] >= TRACKS) {
         COMMAND = RESTORE | config_step(d);
@@ -110,15 +118,19 @@ static int find(u32 kind, u32 s, u32 *track, u32 *side)
         *side = half & 1;
         return (s >> 2) - half * 5;
     }
-    *track = s >> 5;
-    *side = s >> 4 & 1;
+    *side = s >= 80 * 16;                       /* all of side 0 first */
+    *track = (s >> 4) - (*side ? 80 : 0);
     return s & 15;
 }
+
+/* How often a sector is tried: the byte of disc_retries at bit at says how often
+ * again */
+static u32 tries_of(u32 at) { return (disc_retries >> at & 0xFF) + 1; }
 
 /* Reads the sector with s into HELD, as the disc in drive d has it. */
 static int get(u32 d, u32 s)
 {
-    u32 tries = S.good >> d & 1 ? 6 : 2, track, side, got = 0;
+    u32 tries = tries_of(S.good >> d & 1 ? 8 : 16), track, side, got = 0;
     int n;
     S.held = 0;
     if (S.empty[d]) {
@@ -160,7 +172,7 @@ static int put(u32 d, u32 s, u8 *p)
     const shape *k = &shapes[S.kind[d]];
     int n = find(S.kind[d], s, &track, &side);
     if (n < 0) return 0;
-    for (tries = 5; tries; tries--) {
+    for (tries = tries_of(8); tries; tries--) {
         if (!place(d, track, side)) return 0;
         SECTOR = n;
         if (!run(1, WRITE, p, k->size, 2 * SECOND) && !(S.status & 0x15C)) return 1;
@@ -178,14 +190,23 @@ static int flush(void)
     return 0;
 }
 
+static void begin(void)
+{
+    if (S.started == STARTED) return;
+    mem_set(&S, 0, sizeof S);
+    mem_set(S.head, UNKNOWN, 4);
+    S.good = 15;
+    S.started = STARTED;
+}
 static int transfer(u32 write, u32 sector, u8 *p, u32 n)
 {
     u32 d = sector >> 29, s = NUMBER(sector), step;
-    if (S.started != STARTED) {
-        mem_set(&S, 0, sizeof S);
-        mem_set(S.head, UNKNOWN, 4);
-        S.good = 15;
-        S.started = STARTED;
+    begin();
+    if (d == 6) {
+        if (!S.image) return 0;
+        if (write) mem_copy(S.image + s * 256, p, n * 256);
+        else mem_copy(p, S.image + s * 256, n * 256);
+        return 1;
     }
     for (; n; n -= step, s += step, p += step * 256) {
         u32 of = S.kind[d] ? s & ~3u : s;
@@ -212,6 +233,8 @@ static int transfer(u32 write, u32 sector, u8 *p, u32 n)
             if (((n == 1 && write != 2) || (s & 3) == 3) && !flush()) return 0;
         }
     }
+    S.last = d + 1;
+    S.last_when = TICKS;
     return 1;
 }
 /* n sectors of 256 bytes from or to p -> 1, or 0 if there was an error. */
@@ -221,6 +244,69 @@ u32 k_floppy(u32 write, u32 sector, u8 *p, u32 n)
     irqs_back(irqs);
     return ok;
 }
+/* What DiscOp does with a disc of any shape: op 1 = reads a sector of size
+ * bytes, 2 = writes it, 3 = reads a track, 4 = writes one, 5 = goes there, 6 =
+ * to track 0, 7 = a track in, 8 = out.  sector is for the first two only.
+ * -> 1, or 0 if there was an error, which floppy_error() tells */
+static int do_track(const floppy_place *a, u32 op, u8 *p, u32 size)
+{
+    u32 d = a->drive, tries, left;
+    if (!flush()) return 0;
+    S.held = 0;
+    S.empty[d] = 0;
+    if (op >= 6) {
+        select(d, 0);
+        S.status = NEVER;
+        COMMAND = (op == 6 ? RESTORE : op == 7 ? STEP_IN : STEP_OUT) | config_step(d);
+        if (!idle(3 * SECOND)) { S.head[d] = UNKNOWN; return 0; }
+        S.status = 0;
+        if (op == 6) S.head[d] = 0;
+        else if (S.head[d] < TRACKS) S.head[d] = op == 7 ? S.head[d] + 1 : S.head[d] - !!S.head[d];
+        return 1;
+    }
+    for (tries = tries_of(8); tries; tries--) {
+        if (!place(d, a->track, a->side)) return 0;
+        S.status = 0;
+        if (op == 5) return 1;
+        SECTOR = a->sector;
+        left = run(op == 2 || op == 4, op == 1 ? READ : op == 2 ? WRITE : op == 3 ? READ_TRACK
+                   : FORMAT | (a->track < 40 ? 2 : 0), p, size, 2 * SECOND);
+        if (!(S.status & (NEVER | NOT_FOUND | BAD_DATA | LOST | (op & 1 ? 0 : PROTECTED)))
+            && (op > 2 || !left)) return 1;
+        if (S.status & NEVER || (S.status & PROTECTED && !(op & 1))) return 0;
+        if (!(S.status & (NOT_FOUND | BAD_DATA | LOST))) S.status |= LOST;
+    }
+    return 0;
+}
+int floppy_do(const floppy_place *a, u32 op, u8 *p, u32 size)
+{
+    u32 irqs = irqs_off();
+    int ok;
+    begin();
+    S.single = a->single;
+    ok = do_track(a, op, p, size);
+    S.single = 0;
+    irqs_back(irqs);
+    return ok;
+}
+/* What went wrong last: the bits of the controller's status, or &100 if there
+ * was no disc.  It is tried again at once. */
+u32 floppy_error(u32 d)
+{
+    S.empty[d] = 0;
+    return S.status;
+}
+/* The kind of the disc is found out again, from that sector, if it may be
+ * another one. */
+void floppy_look(u32 sector)
+{
+    u8 room[256];
+    begin();
+    if (S.last == (sector >> 29) + 1 && TICKS - S.last_when < 200) return;
+    S.empty[sector >> 29] = 0;
+    k_floppy(0, sector, room, 1);
+}
+void floppy_image(u8 *p) { begin(); S.image = p; }
 u32 floppy_sectors(u32 d) { return shapes[S.kind[d]].total; }
 
 /* ---- *Format ---- */
@@ -264,7 +350,7 @@ static err format_track(u8 *room, u32 d, u32 kind, u32 track, u32 side)
     const shape *k = &shapes[kind];
     u32 n = build(room, k, track, side), tries, i, irqs = irqs_off();
     err e = 0;
-    for (tries = 3; tries; tries--) {
+    for (tries = tries_of(24); tries; tries--) {
         e = 0;
         if (!place(d, track, side)) { e = trouble(); break; }
         run(1, FORMAT | (track < 40 ? 2 : 0), room, n, 2 * SECOND);
@@ -282,7 +368,7 @@ static err format_track(u8 *room, u32 d, u32 kind, u32 track, u32 side)
 
 static void print(const char *s) { os(OS_Write0, (u32)s, 0, 0, 0); }
 static void two(char *to, u32 n) { to[0] = '0' + n / 10; to[1] = '0' + n % 10; }
-static err escape(void)
+err disc_escape(void)
 {
     u32 r[11] = { 0 };
     swi(OS_ReadEscapeState, r);
@@ -339,7 +425,7 @@ err format_command(const char *s)
         print(". Go on (Y/N)? ");
         mem_set(r, 0, sizeof r);
         if ((e = swi(OS_ReadC, r))) return e;
-        if (r[10] & CARRY) return escape();
+        if (r[10] & CARRY) return disc_escape();
         i = r[0] & 0xDF;
         os(OS_WriteC, i == 'Y' ? 'Y' : 'N', 0, 0, 0);
         os(OS_NewLine, 0, 0, 0, 0);
@@ -358,7 +444,7 @@ err format_command(const char *s)
         print(line);
         e = format_track(room, d, kind, track, 0);
         if (!e) e = format_track(room, d, kind, track, 1);
-        if (!e) e = escape();
+        if (!e) e = disc_escape();
     }
     give_back(room);
     S.held = 0;
@@ -382,10 +468,11 @@ err verify_command(const char *s)
     char line[24];
     err e = 0;
     s = spaces(s);
-    if (at & 1 || !(total = disc_size(at >> 29))) return problem(0x108D5, "There is no such disc");
+    if (at & 1) return disc_missing();
+    if (!(total = disc_size(at >> 29))) return problem(0x108D5, "There is no such disc");
     if (!(room = get_room(1024))) return problem(0x201, "There is not enough memory to verify a disc");
     for (n = 0; n < total && !e; n += 4) {
-        if (!(n & 63)) e = escape();
+        if (!(n & 63)) e = disc_escape();
         if (k_hard(0, at | n, room, 4)) continue;
         bad++;
         mem_copy(line, "Damaged at &", 12);

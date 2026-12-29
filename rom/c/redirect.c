@@ -36,6 +36,7 @@ typedef struct level {
     u8 to;                                      /* the file; 0 if it is not on a disc */
     u32 held;
     u8 *buffer;
+    u32 system;                                 /* for fs_after_command */
 } level;
 #define ROOM 1024
 #define NOWHERE 0xFF                            /* OUT when it could not be written */
@@ -86,6 +87,7 @@ static err pop(void)
     RAISED = raised;
     u32 in = IN, out = OUT;
     R.top = l->next;
+    fs_after_command(l->system);
     if (l->what & INPUT) IN = l->in; else in = 0;
     if (l->what & OUTPUT) OUT = l->out; else out = 0;
     shut(in);
@@ -285,23 +287,34 @@ err k_alias_lines(char *text)
     mem_copy(text, s, str_len(s) + 1);
     return 0;
 }
-/* From OS_CLI: ~0 if the line has no redirection.  If it has, the command has
- * been done, unless it was a program: 0, or an error */
+/* From OS_CLI: ~0 if the line has no redirection and no filing system before
+ * the command.  If it has, the command has been done, unless it was a program:
+ * 0, or an error */
 err k_redirect(const char *s)
 {
     const err none = (err)~0u;
     char line[256];
     oserror kept;
-    u32 i, n = 0, size, before, r[11];
+    u32 i, n = 0, size, before, system = 0, r[11];
     u32 raised = RAISED;
+    const char *start;
     level *l = 0;
     err e = 0;
     while (*s == ' ' || *s == '*') s++;
     if (*s == '|') return none;
     for (i = 0; (u8)s[i] >= ' '; i++) if (s[i] == '{' && braces(s + i, 0, 0)) break;
-    if ((u8)s[i] < ' ') return none;
-    if (too_deep()) return E(too_many);
-    if (!(l = get_room(sizeof *l))) return fs_no_memory;
+    start = s;
+    system = fs_for_command(&s, &e);
+    if (e) return e;
+    if ((u8)start[i] < ' ' && s == start) return none;
+    if (too_deep()) {
+        fs_after_command(system);
+        return E(too_many);
+    }
+    if (!(l = get_room(sizeof *l))) {
+        fs_after_command(system);
+        return fs_no_memory;
+    }
     mem_set(l, 0, sizeof *l);
     for (i = 0; (u8)s[i] >= ' ' && !e; ) {
         size = s[i] == '{' ? braces(s + i, l, &e) : 0;
@@ -316,6 +329,7 @@ err k_redirect(const char *s)
         shut(l->in);
         shut(l->out);
         give_up(l);
+        fs_after_command(system);
         return keep(ERROR, e);
     }
     while (n && line[n - 1] == ' ') n--;
@@ -328,6 +342,7 @@ err k_redirect(const char *s)
             && (l->buffer = get_room(ROOM))) l->to = out;
         RAISED = raised;
     }
+    l->system = system;
     push(l, in, out);
     r[0] = (u32)line;
     e = keep(&kept, swi(OS_CLI, r));

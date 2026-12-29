@@ -8,7 +8,8 @@ Layout from the RISC OS PRMs (old-map ADFS):
             boot option 0xFD, free-list end 0xFE, checksum 0xFF.
   root directory at sector 2, 5 sectors (1280 bytes): master sequence, "Hugo",
   26-byte entries, tail with name/parent/title, sequence, "Hugo".
-Image offset = logical sector * 256 (ADL images are side-interleaved).
+The sectors of an L disc go all the way up side 0, then up side 1.  An ADL image
+has the tracks of both sides in turn, so read_image and write_image reorder them.
 
 A hard disc has new directories instead: 2048 bytes, "Nick", 77 entries with
 an attribute byte, the root at sector 4, and a boot block at sector 12.  An 800K
@@ -23,6 +24,24 @@ SECT, TOTAL, BIG = 256, 2 * 80 * 16, 2 * 80 * 20
 HEADS, SPT = 4, 32                              # of the hard discs made here
 img = bytearray(SECT * TOTAL)
 new_dirs = False
+
+def in_turn(data, back=False):
+    """The tracks of an L disc as an image has them, or back; others are the same."""
+    if len(data) != SECT * TOTAL:
+        return data
+    t, half = 16 * SECT, 80
+    order = [i // 2 + i % 2 * half for i in range(2 * half)]
+    if back:
+        order = [i % half * 2 + i // half for i in range(2 * half)]
+    return b''.join(data[i * t:i * t + t] for i in order)
+
+def read_image(path):
+    with open(path, 'rb') as f:
+        return in_turn(f.read(), True)
+
+def write_image(path, data):
+    with open(path, 'wb') as f:
+        f.write(in_turn(data))
 
 def checksum(b):
     s = 255
@@ -169,6 +188,25 @@ def boot_block(cylinders):
     b[511] = (s & 255) + (s >> 8) & 255
     return b
 
+def damage(path, bad):
+    """The sectors bad of a hard disc, in order, become damaged ones, which its
+    boot block lists; what was there moves up -> its cylinders, one more."""
+    data = bytearray(read_image(path))
+    b = data[12 * SECT:14 * SECT]
+    for i, n in enumerate(bad + [0x200000]):
+        struct.pack_into('<I', b, 4 * i, n * SECT)
+    s = 0
+    for v in b[:511]:
+        s = (s & 255) + (s >> 8) + v
+    b[511] = (s & 255) + (s >> 8) & 255
+    data[12 * SECT:14 * SECT] = b
+    for n in bad:
+        data[n * SECT:n * SECT] = b'\xee' * SECT
+    per = HEADS * SPT * SECT
+    data += bytes(-len(data) % per)
+    write_image(path, data)
+    return len(data) // per
+
 BITS, FIRST_BIT, END_BIT = 15, 64 * 8, 64 * 8 + 800 * 8       # a bit: 128 bytes
 
 def zone_check(m):
@@ -269,7 +307,7 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False
 
     if new:
         new_map(disc, option)
-        open(path, 'wb').write(img)
+        write_image(path, img)
         return next_free
 
     # old free-space map: one free run from next_free to the end of the disc
@@ -286,7 +324,7 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False
     s1[0xFF] = checksum(s1)
     img[0:SECT] = s0
     img[SECT:2 * SECT] = s1
-    open(path, 'wb').write(img)
+    write_image(path, img)
     return next_free
 
 
@@ -366,12 +404,12 @@ def find_file(data, name):
 
 def read_file(path, name):
     """Contents of the file with that path."""
-    data = open(path, 'rb').read()
+    data = read_image(path)
     e = find_file(data, name)
     return contents(data, e['sector'], e['len'])
 
 def file_type(path, name):
-    return find_file(open(path, 'rb').read(), name)['load'] >> 8 & 0xFFF
+    return find_file(read_image(path), name)['load'] >> 8 & 0xFFF
 
 def check_new(data):
     """check_disc for an E disc; all in sectors of 256 bytes, as there."""
@@ -414,7 +452,7 @@ def check_new(data):
 
 def check_disc(path):
     """Directory order and free-space accounting for an image."""
-    data = open(path, 'rb').read()
+    data = read_image(path)
     if is_new(data):
         return check_new(data)
     s0, s1 = data[0:SECT], data[SECT:2 * SECT]

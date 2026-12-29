@@ -20,7 +20,7 @@ SECTIONS
         */colour.o(.text .text.* .rodata .rodata.*)
         */draw.o(.text .text.* .rodata .rodata.*)
         */newmap.o(.text .text.* .rodata .rodata.*)
-        */floppy.o(.text .text.* .rodata .rodata.*)
+        */backup.o(.text .text.* .rodata .rodata.*)
         */country.o(.text .text.*)
         */fscontrol.o(.text .text.* .rodata .rodata.*)
         */fsmodule.o(.text .text.* .rodata .rodata.*)
@@ -52,6 +52,7 @@ SECTIONS
         KEEP(*/desktopmod.o(.modules.first))
         KEEP(*/basicmod.o(.modules))
         KEEP(*(.modules))
+        KEEP(*(.modules.last))
         LONG(0)
         . = 0x80;
         KEEP(*(.kernel))

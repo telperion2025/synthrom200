@@ -137,6 +137,7 @@ static int good(void)
 int new_map(u32 d)
 {
     u32 copy;
+    if (d == 6 && N.drive == 7) return 1;       /* floppy_image() */
     if (d > 3) return 0;
     if (N.drive == d + 1 && TICKS - N.when < OLDEST) {
         N.when = TICKS;
@@ -393,6 +394,14 @@ u32 new_copies(u32 d)
     return bits;
 }
 u32 new_repair(void) { return write_back(); }   /* both are as M is */
+
+u32 new_free(void)
+{
+    u32 at, all = 0;
+    for (at = next_free(HEAD); at; at = next_free(at)) all += length(at);
+    return all << N.shift;
+}
+const u8 *new_record(void) { return RECORD; }
 
 /* The object that sector at of the disc belongs to -> its number, with that of
  * the sector in it, or 0 if it is free, and *spare = the fragment there */

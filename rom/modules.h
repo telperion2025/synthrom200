@@ -1094,6 +1094,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_STR(11, 12, 8));
     I(A_TST_IMM(10, V_FLAG));
     BEQ("x_done");
+    I(A_ADD_IMM(11, 13, F_NUM + 8));            /* r1-r3 as it left them */
+    I(A_STMIA(11, 0x000Eu));
     CALL("md_raise");
     B("oc_ret");
 

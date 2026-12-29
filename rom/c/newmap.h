@@ -7,6 +7,8 @@
 void new_map_reset(void);
 int  new_map(u32 d);                    /* call it before any of those below */
 void new_map_forget(u32 d);
+u32  new_free(void);                    /* bytes */
+const u8 *new_record(void);
 u32  new_number(u32 drive, u32 address);
 u32  new_address(u32 s);
 u32  new_root(void);

@@ -88,12 +88,12 @@ fdc_poll:
         ldmfd   sp!, {r4-r11, pc}
         .ltorg
 
-@ void hdc_in(u8 *p), void hdc_out(const u8 *p): a sector from or to the hard
-@ disc controller, as a DMA controller would, 16 bits at a time
+@ void hdc_in(u8 *p, u32 port), void hdc_out(const u8 *p, u32 port): a sector
+@ from or to the hard disc controller, as a DMA controller would, 16 bits at a
+@ time, on both halves of the bus
         .global hdc_in, hdc_out
 hdc_in:
         stmfd   sp!, {r4, r5, lr}
-        ldr     r1, =0x032D0008
         mov     r2, #64
         tst     r0, #3
         bne     2f
@@ -116,7 +116,6 @@ hdc_in:
         ldmfd   sp!, {r4, r5, pc}
 hdc_out:
         stmfd   sp!, {r4, r5, lr}
-        ldr     r1, =0x032D0028         @ data on both halves of the bus
         mov     r2, #64
         tst     r0, #3
         bne     2f

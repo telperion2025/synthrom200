@@ -226,6 +226,47 @@ static int is_path(const char *s, u32 n)
     mem_copy(name + n, "$Path", 6);
     return !swi(OS_ReadVarVal, r);
 }
+/* A command *s with "adfs:", "-adfs-" or a module's name before it: moves *s
+ * past that, unless what follows can only be the name of a file.  Returns what fs_after_command needs to select the filing system
+ * from before again, or 0. */
+u32 fs_for_command(const char **s, err *e)
+{
+    const char *name, *special;
+    u32 n, was, kept = back, length = fs_prefix(*s, &name, &n, &special), number;
+    const char *word = *s + length;
+    u32 raised = RAISED;
+    if (!length) return 0;
+    while (in_name((u8)*word)) word++;
+    if (word == *s + length || (u8)word[*word == '.'] > ' ') return 0;
+    was = is_path(name, n);
+    RAISED = raised;
+    if (was) return 0;
+    number = fs_number_of(name, n);
+    if (!number) {
+        char module[32];
+        u32 r[11] = { 18, (u32)module };
+        if (special) n = *s + length - 1 - special, name = special;     /* -Module#name- */
+        if (n >= sizeof module) return 0;
+        mem_copy(module, name, n);
+        module[n] = 0;
+        if (!swi(OS_Module, r)) *s += length;
+        RAISED = raised;
+        return 0;
+    }
+    if (is_device(fs_called(name, n))) return 0;
+    was = fs_is_none() ? 0 : which();
+    if ((*e = use(number))) return 0;
+    *s += length;
+    return 1u << 24 | which() << 16 | was << 8 | kept;
+}
+void fs_after_command(u32 state)
+{
+    u32 was = state >> 8 & 0xFF;
+    if (!state || which() != (state >> 16 & 0xFF)) return;      /* it selected another one */
+    if (was) go(was);
+    else fs_none(), fs_selected();
+    back = state & 0xFF;
+}
 static err temporary(swi_frame *f)
 {
     const char *s = no_spaces((const char *)f->r1), *name, *special;
@@ -714,6 +755,9 @@ static err media(job *j, const char *which)
     }
     return e;
 }
+
+/* For *Backup */
+err take_application(const char *name) { return start_application("", 0, name); }
 
 /* Memory for n bytes, or for a part of them at a time. */
 static err get_buffer(job *j, u32 n)

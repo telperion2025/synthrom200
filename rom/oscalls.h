@@ -82,7 +82,9 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_CHANGED,   0x0C8, "Disc changed") \
     X(E_WRITE,     0x0C7, "Disc error") \
     X(E_BADNAME,   0x0CC, "Bad name") \
-    X(E_NODISC,    0x0D4, "Disc not found") \
+    X(E_NODISC,    0x108D4, "Disc not found") \
+    X(E_UNKNOWN,   0x108D4, "Disc not known") \
+    X(E_ABSENT,    0x108D5, "Disc not present") \
     X(E_NOTDIR,    0x0AF, "Not a directory") \
     X(E_RENAME,    0x0B0, "Bad rename") \
     X(E_EXISTS,    0x0C4, "Already exists") \
@@ -1066,7 +1068,11 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     POP(0x4000u);
     I(COND_NE(A_MOV_REG(15, 14)));
     I(A_MOV_IMM(1, OC_DINFO));
-    I(A_LDR(0, 1, DI_REASON));
+    I(A_LDR(0, 1, DI_REASON));                  /* missing of c/disc.c */
+    I(A_CMP_IMM(0, 2));
+    ABORT_IF(IF_EQ, E_UNKNOWN);
+    I(A_CMP_IMM(0, 3));
+    ABORT_IF(IF_EQ, E_ABSENT);
     I(A_CMP_IMM(0, 0));
     ABORT_IF(IF_NE, E_NODISC);
     I(A_LDR(1, 1, DI_VALID));                   /* a directory was read? */
