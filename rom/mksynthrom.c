@@ -416,24 +416,31 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
     *c++ = A_BNE(pc, 0);            pc += 4;
     *c++ = A_MOV_IMM(5, 0xFF);      pc += 4;
     *dc_mask_br = A_BNE(dc_mask_addr, pc);
-    /* Per-depth expansion table at ROM 0x03872400 + depth*2048 + glyph*8. */
+    /* VD_MASKS of vdu.h has all bits of each pixel; r3 leaves the lowest. */
     *c++ = A_MOV_IMM(6, 0x38);      pc += 4;
     *c++ = A_MOV_LSL(6, 6, 20);     pc += 4;
     *c++ = A_ADD_IMM(6, 6, 0x70000);pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x2400); pc += 4;
-    *c++ = A_MOV_LSL(3, 9, 11);     pc += 4;   /* depth * 2048 */
-    *c++ = A_ADD_REG(6, 6, 3);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x9900); pc += 4;   /* VD_MASKS - 256 */
+    *c++ = A_MOV_IMM(3, 0x01000000); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x110000); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x5500); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xFF);   pc += 4;
+    *c++ = A_MOV_LSL(9, 9, 3);      pc += 4;
+    *c++ = 0xE1A00930u | 3u << 12 | 3u; pc += 4;    /* MOV r3, r3, LSR r9 */
+    *c++ = A_LSR_IMM(9, 9, 3);      pc += 4;
     *c++ = A_MOV_IMM(7, 1);         pc += 4;
     *c++ = A_MOV_LSL_REG(7, 7, 9);  pc += 4;   /* bytes per pixel */
+    *c++ = 0xE0866407u;             pc += 4;   /* ADD r6, r6, r7, LSL #8 */
     *c++ = A_MOV_IMM(10, 8);        pc += 4;   /* eight glyph rows */
     uint32_t dc_row_loop = pc;
     *c++ = A_LDRB_POST(0, 2, 1);    pc += 4;
     *c++ = A_EOR_REG(0, 0, 5);      pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 3);      pc += 4;
-    *c++ = A_ADD_REG(0, 6, 0);      pc += 4;
+    *c++ = A_MUL(1, 0, 7);          pc += 4;
+    *c++ = A_ADD_REG(0, 6, 1);      pc += 4;
     *c++ = A_MOV_REG(9, 7);         pc += 4;
     uint32_t dc_copy_loop = pc;
     *c++ = A_LDRB_POST(1, 0, 1);    pc += 4;
+    *c++ = 0xE0011003u;             pc += 4;   /* AND r1, r1, r3 */
     *c++ = A_STRB_POST(1, 12, 1);   pc += 4;
     *c++ = A_SUBS_IMM(9, 9, 1);     pc += 4;
     *c++ = A_BNE(pc, dc_copy_loop); pc += 4;
