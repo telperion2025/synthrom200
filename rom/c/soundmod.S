@@ -6,12 +6,14 @@
         .arm
         .section .modules, "a"
         .word   dma_module, channels_module, scheduler_module
+        .section .modules.last, "a"
+        .word   wavesynth_module, stringlib_module, percussion_module
 
         .text
         .align  2
-        .macro  module name, chunk
+        .macro  module name, chunk, init=0
 \name\()_module:
-        .word   0, 0, 0, 0
+        .word   0, \init, 0, 0
         .word   \name\()_title - \name\()_module, \name\()_help - \name\()_module
         .word   \name\()_commands - \name\()_module
         .word   \chunk
@@ -21,9 +23,14 @@
         orr     r11, r11, #0x100
         b       swi_entry
         .endm
-        module  dma, 0x40140
+        module  dma, 0x40140, dma_init - dma_module
         module  channels, 0x40180
         module  scheduler, 0x401C0
+dma_init:
+        ldr     r11, =sound_dma                 @ see sound.c
+        str     r11, [r12]
+        movs    pc, lr
+        .ltorg
 swi_entry:
         stmfd   sp!, {r0-r9, lr}
         mov     r0, sp
@@ -34,6 +41,19 @@ swi_entry:
         ldmfd   sp!, {r0-r9, lr}
         orrsne  pc, lr, #0x10000000
         bics    pc, lr, #0x10000000
+
+        @ The voices are in sound.c; programs only start these modules again.
+        .macro  voices name, title
+\name\()_module:
+        .word   0, 0, 0, 0
+        .word   1f - \name\()_module, 2f - \name\()_module, 0, 0, 0, 0, 0
+1:      .asciz  "\title"
+2:      .asciz  "\title\()\t1.14 (29 Dec 2026) synthrom200"
+        .align  2
+        .endm
+        voices  wavesynth, "WaveSynth"
+        voices  stringlib, "StringLib"
+        voices  percussion, "Percussion"
 
 dma_title:
         .asciz  "SoundDMA"
@@ -123,6 +143,7 @@ sound_enter:
         stmfd   r13!, {r3}
         str     r13, [r2]
         adr     r14, 1f
+        orr     r14, r14, #0x08000002           @ it may restore the flags
         stmfd   r13!, {r14}
         stmfd   r13!, {r1}
         ldmia   r0, {r0-r12}
@@ -140,7 +161,8 @@ sound_enter:
 @ u32 voice_enter(u32 r0, u32 code)
 voice_enter:
         stmfd   sp!, {r4-r11, lr}
-        adr     r14, 1f
+        mov     r14, pc                         @ with the flags
+        add     r14, r14, #1f - . - 4
         stmfd   sp!, {r14}
         mov     pc, r1
 1:      ldmfd   sp!, {r4-r11, pc}

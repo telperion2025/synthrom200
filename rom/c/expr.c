@@ -1084,7 +1084,7 @@ static void compare(val *v, int c)
 static void binary(val *v, int least)
 {
     val w;
-    int c, b;
+    int c, b, compared = 0;
     c = spaces();
     b = pc[1];
     if (c >= 'A' && c <= 'Z' && b == '%' && pc[2] != '(' && pc[2] != '!' && pc[2] != '?') {
@@ -1100,9 +1100,10 @@ static void binary(val *v, int least)
         c = spaces();
         b = binds(c);
         if (b == 0 || b < least) return;
+        if (compared && c == '=') return;       /* IF a$="" ="none" */
         if (v->t == V_ARRAY && b > 3) return;   /* the assignment deals with it */
         pc++;
-        if (b == 3) { compare(v, c); continue; }
+        if (b == 3) { compared = c == '=' || *pc != c; compare(v, c); continue; }
         binary(&w, b + 1);
         if (b > 3) {
             if (w.t == V_ARRAY && b == 5) error(6, "Type mismatch between arrays");

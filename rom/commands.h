@@ -230,6 +230,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     RET();
     L("cm_word_end");
     I(A_CMP_IMM(0, 0x20));
+    I(COND_HI(A_CMP_IMM(0, '"')));              /* *Load"name" */
     BLS("cm_found");
     I(A_CMP_IMM(6, cm_n_fx));                   /* "*FX15" and the like */
     I(COND_NE(A_CMP_IMM(6, cm_n_key)));
@@ -312,7 +313,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* ---- arguments ---- */
 
-    /* Copies the next word at r4 to r1, ended by 0.  Z set: there was none.
+    /* Copies the next word at r4, without ", to r1, ended by 0.  Z set: there was none.
      * Uses r0, r2. */
     L("cm_arg");
     I(A_LDRB(0, 4, 0));
@@ -324,8 +325,10 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDRB(0, 4, 0));
     I(A_CMP_IMM(0, 0x20));
     BLS("cm_arg_end");
-    I(A_STRB_REG(0, 1, 2));
     I(A_ADD_IMM(4, 4, 1));
+    I(A_CMP_IMM(0, '"'));
+    BEQ("cm_arg_char");
+    I(A_STRB_REG(0, 1, 2));
     I(A_ADD_IMM(2, 2, 1));
     I(A_CMP_IMM(2, CM_PATHMAX + 1));
     BNE("cm_arg_char");
@@ -1318,6 +1321,8 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(7, 0));
     I(COND_NE(A_MOV_REG(6, 2)));
     MEMORY_LIMIT(3);                         /* it must fit in memory */
+    I(A_CMP_IMM(6, RMA_BASE));                  /* also in the module area or */
+    I(COND_CS(A_MOV_IMM(3, 0x2000000)));        /* on the screen */
     I(A_CMP_IMM(6, APP_BASE));
     STOP_IF(IF_LO, E_NOADDR);
     I(A_CMP_R(6, 3));

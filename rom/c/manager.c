@@ -526,7 +526,11 @@ static void desktop(void)
 err desktop_command(const char *line)
 {
     int n;
-    if (W && (W->desktop || W->tasks->next)) return problem(0x28D, "The desktop is running already");
+    if (W && (W->desktop || W->tasks->next)) {  /* back to it */
+        err e = (u8)*line < ' ' ? 0 : start_task(line, 0);
+        if (e) return e;
+        os(OS_Exit, 0, 0, 0, 0);
+    }
     M = get_room(sizeof *M);
     if (!M) return problem(0x280, "The window manager needs more memory");
     mem_set(M, 0, sizeof *M);

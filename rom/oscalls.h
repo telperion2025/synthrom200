@@ -830,8 +830,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     POP(0x4000u);
     RET();
 
-    /* OS_Find: r0 = 0 closes r1 (0 = all); &4x or &Cx opens r1 -> r0 =
-     * handle, or 0 if there is no such file. */
+    /* OS_Find: r0 = 0 closes r1 (0 = all); others open r1 -> r0 = handle, or 0
+     * if there is no such file.  1 to &3F are as &40: some players use 1. */
     L("oc_find");
     I(A_CMP_IMM(0, 0));
     BNE("oc_find_open");
@@ -902,7 +902,7 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_flush");
     I(A_AND_IMM(4, 0, 0xC0));
     I(A_CMP_IMM(4, 0));
-    FAIL_IF(IF_EQ, E_REASON);
+    I(COND_EQ(A_MOV_IMM(4, 0x40)));
     I(A_CMP_IMM(4, 0x80));
     BNE("oc_find_existing");
     /* Output: always a new, empty file. */

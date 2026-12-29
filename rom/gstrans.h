@@ -141,6 +141,10 @@ static void emit_gstrans(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(COND_NE(A_CMP_IMM(1, 9)));
     BHI("gs_variable");
     CALL("ev_number");
+    I(A_LDRB(1, 7, 0));                         /* a name can start with a digit */
+    OW(7, OW_NAME);
+    I(A_CMP_IMM(1, 0));
+    BNE("gs_variable");
     I(A_AND_IMM(0, 0, 0xFF));
     B("gs_emit");
     L("gs_variable");

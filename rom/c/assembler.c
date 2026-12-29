@@ -3,6 +3,7 @@
  * instructions of the ARM2 and SWP.
  */
 #include "basic.h"
+#include "basic2.h"
 
 #define PP vint['P' - '@']
 #define OO vint['O' - '@']
@@ -69,7 +70,7 @@ static void emit(u32 w, int size)
     if (opt & 4) OO += size;
 }
 
-static int reg(void)
+static int one_reg(int listed)               /* in a list, 0-3 is four of them */
 {
     char t[24];
     const u8 *s;
@@ -92,11 +93,16 @@ static int reg(void)
         if (t[0] == 'L' && upper(t[1]) == 'R') { pc = s; return 14; }
         if (t[0] == 'S' && upper(t[1]) == 'P') { pc = s; return 13; }
     }
-    n = expr_int();
+    if (listed) {
+        val v;
+        factor_only(&v);
+        n = to_int(&v);
+    } else n = expr_int();
 check:
     if (n < 0 || n > 15) error(3, "Bad register");
     return n;
 }
+static int reg(void) { return one_reg(0); }
 
 static u32 immediate(u32 v)
 {
@@ -208,8 +214,8 @@ static u32 register_list(void)
     for (;;) {
         int a, b;
         if (spaces() == '}') break;
-        a = b = reg();
-        if (spaces() == '-') { pc++; b = reg(); }
+        a = b = one_reg(1);
+        if (spaces() == '-') { pc++; b = one_reg(1); }
         if (b < a) { int t = a; a = b; b = t; }
         for (; a <= b; a++) list |= 1u << a;
         if (!comma()) break;

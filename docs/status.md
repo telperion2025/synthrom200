@@ -439,11 +439,23 @@ download and are not in this repository:
 - **The Rolling Ball Demonstration** (J. P. Doherty): runs, on a machine with 4 MB.
 - **Rotating3D** and other demos by Paolo Baerlocher: they need a RAM disc of 72 KB.
 - **WaterDEMO**: it takes 480 KB of screen memory by itself, so it needs 2 MB.
+- **About 110 demos of 1989 to 1992**, free ones from the archives of the time,
+  started from the desktop. Nearly all run, among them 1stChapter, 2DWaves,
+  3DLife, Agony, Animal Animator (Gallop), BouncyNut, Demolition, Froggy,
+  JollyDemo, Mania, Nirvana, Pirates, Rotate, SoundDemo, TransMortal and Wurld.
+  Music players work, also those with a sound handler of their own. What does not
+  run:
+  - **Armatas** reads the private memory of Acorn's kernel (at &10C0).
+  - **Tut-Anch** writes 32 bytes past the end of its own table.
+  - **PV_Demo**, **Spin** and **Crimbo90** need `!System`, which is not free.
+  - **SinDemo** and **MEGAdemo** need 320 KB of screen memory, so set that first
+    with `*Configure ScreenSize`.
+- **FastWipe** (*Acorn User*, February 1994) wipes a floppy disc correctly.
+  **FastForm** needs the module ABCLibrary, which is not free.
 - **The Acorn User disc of February 1994:** its menu and windows, the read-only
   ArcFS 0.63 (archives open as directories in the desktop), `!Stroke`,
   `!FEMS`, the C interpreter and the texts. `!Larger` needs RISC OS 3.10. ArcFS
-  itself refuses `*Cat` on RISC OS 2. `FastWipe` and `FastForm` need the SWIs of
-  FileCore, which are missing.
+  itself refuses `*Cat` on RISC OS 2.
 
 By hand, in a separate ARM2 emulator, with copies that are not in this
 repository:

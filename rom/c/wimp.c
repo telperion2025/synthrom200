@@ -1065,12 +1065,12 @@ static err swis(u32 *r, u32 number)
         return 0;
     }
     case 0x0D:
-        if (!(w = find_window(b[0]))) return bad_window();
+        if (!(w = b[0] == ~0u ? W->bar : find_window(b[0]))) return bad_window();
         if (b[1] >= (u32)w->icons) return problem(0x28C, "There is no such icon");
         set_icon(w, b[1], b[2], b[3]);
         return 0;
     case 0x0E:
-        if (!(w = find_window(b[0]))) return bad_window();
+        if (!(w = b[0] == ~0u ? W->bar : find_window(b[0]))) return bad_window();
         if (b[1] >= (u32)w->icons) return problem(0x28C, "There is no such icon");
         mem_copy(b + 2, &w->icon[b[1]], 32);
         return 0;

@@ -928,7 +928,8 @@ static COLD int room_for(u32 n)
 {
     u8 here, *old = limit, *new = (u8 *)(((u32)heap + n + 67) & ~3u);
     if (n + 64 <= (u32)(limit - heap)) return 1;
-    if (ctop != limit || n > (u32)(himem - heap) || new + 3072 > &here) return 0;
+    if (ctop != limit || n > (u32)(himem - heap) || new + 1700 > &here) return 0;
+    new += (u32)(&here - new - 1700) / 4 * 3 & ~3u;    /* some for variables */
     ctop = ttop = limit = new;
     if (on_error.ctop == old) on_error.ctop = new;
     return 1;
@@ -1299,6 +1300,7 @@ static int by(void)                     /* MOVE BY and so on */
 }
 
 static void session(int how);
+static COLD void set_himem(int more);
 static const u8 *resume;
 
 /* LEFT$(a$, n) =, RIGHT$(a$, n) = and MID$(a$, m, n) = change what is there. */
@@ -2083,13 +2085,33 @@ static COLD void star(void)
     command(t);
 }
 
+/* HIMEM=, and END=, which asks the window manager for memory if x is past
+ * what there is; it does not give any back. */
+static COLD void set_himem(int more)
+{
+    int x = expr_int() & ~3;
+    if (more) {
+        u32 r[10] = { (u32)x - 0x8000, ~0u };
+        if (x <= (int)himem) return;
+        if (x > (int)memory_end) {
+            fail(swi(0x400EC, r));      /* Wimp_SlotSize */
+            memory_end = (u8 *)(r[0] + 0x8000);
+        }
+        if (x > (int)memory_end) error(0, "No room");
+        x = (int)memory_end;
+    }
+    if (ftop || x < (int)heap + 4096 || x > (int)memory_end)
+        error(0, "Attempt to use badly placed HIMEM");
+    himem = (u8 *)x;                    /* the stack moves too */
+    if (!at_end()) syntax();
+    resume = pc;
+    set_limit();
+    on_stack(himem, session, 1);
+}
+
 static COLD void do_end(void)
 {
-    if (spaces() == '=') {              /* END= memory */
-        pc++;
-        expr_int();
-        return;
-    }
+    if (spaces() == '=') { pc++; set_himem(1); return; }
     finish();
 }
 
@@ -2383,16 +2405,7 @@ static void statement(void)
         lomem = (u8 *)x;
         clear();
         break;
-    case T_LHIMEM:
-        need('=');
-        x = expr_int() & ~3;
-        if (x < (int)heap + 4096 || x > (int)memory_end) error(0, "Attempt to use badly placed HIMEM");
-        if (ftop) error(0, "HIMEM cannot be changed here");
-        himem = (u8 *)x;                /* the stack moves too */
-        if (!at_end()) syntax();
-        resume = pc;
-        set_limit();
-        on_stack(himem, session, 1);
+    case T_LHIMEM: need('='); set_himem(0); break;
     case T_CLEAR: clear(); break;
     case T_RUN: start(); return;
     case T_CHAIN: load_program(expr_name()); pc = page; return;

@@ -45,7 +45,8 @@ ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20
 MODULE_NAMES = ('UtilityModule', 'FileSwitch', 'Desktop', 'BASIC', 'WindowManager', 'Filer', 'TaskManager',
                 'SoundDMA', 'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary',
                 'FontManager', 'ColourTrans', 'Draw', 'Hourglass', 'ADFS', 'International',
-                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS', 'FileCore', 'RamFS')
+                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS',
+                'WaveSynth', 'StringLib', 'Percussion', 'FileCore', 'RamFS')
 ROM_MODULES = ['No. Position Workspace Name'] + [
     re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
@@ -609,7 +610,7 @@ BASIC_CHECKS = [
      'show BFont$Result'),
     (['BASIC -quit BRam', 'show BRam$Result'], ['BRam$Result : RAM disc passed 36'],
      'show BRam$Result'),
-    (['BASIC -quit BReal', 'show BReal$Result'], ['BReal$Result : Real programs passed 56'],
+    (['BASIC -quit BReal', 'show BReal$Result'], ['BReal$Result : Real programs passed 70'],
      'show BReal$Result'),
     (['BASIC -quit BColour', 'show BColour$Result'], ['BColour$Result : Colours passed 52'],
      'show BColour$Result'),

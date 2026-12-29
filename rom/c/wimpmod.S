@@ -82,7 +82,7 @@ commands:
         .asciz  "WimpSlot"
         .align  2
         .word   slot_command - wimp_module
-        .word   0x000A0002
+        .word   0x000A0001
         .word   slot_syntax - wimp_module
         .word   slot_help - wimp_module
         .asciz  "WimpTask"
