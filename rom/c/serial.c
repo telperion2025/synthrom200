@@ -39,8 +39,8 @@ static struct {
     u8 status, command;
 } S __attribute__((section(".kernel_bss")));
 
-static ERR(no_serial, 0x1C6, "There is no serial port");
-static ERR(escape, 0x11, "Escape");
+ROM_ERROR(no_serial, 0x1C6, "There is no serial port");
+ROM_ERROR(escape, 0x11, "Escape");
 
 /* For each code of OS_Byte 7 and 8: the 6551's, 1 MHz / 16 / the rate, and what
  * OS_Byte 242 calls it */
@@ -299,11 +299,11 @@ void k_serial_out(u32 c)
 {
     if (S.in) send(c & 0xFF);
 }
-err serial_none(void) { return E(no_serial); }
+err serial_none(void) { return no_serial; }
 static err escaped(void)
 {
     os(OS_Byte, 126, 0, 0, 0);
-    return E(escape);
+    return escape;
 }
 /* As a routine of a filing system in a module: from redirect.c.  Files that can
  * be read have the handle 2 there. */
@@ -314,7 +314,7 @@ err serial_call(u32 which, u32 *r)
     r[8] = 0;
     switch (which) {
     case OPEN:
-        if (!S.in) return E(no_serial);
+        if (!S.in) return no_serial;
         c = r[0] != 1;
         r[1] = 1 + c;
         r[0] = (c ? 3u << 30 : 1u << 31) | 1u << 27;
@@ -342,7 +342,7 @@ err serial_call(u32 which, u32 *r)
     case WHOLE:
         if (r[0] == 5) r[0] = 0;                /* there never is a file */
         else if (!r[0]) {
-            if (!S.in) return E(no_serial);
+            if (!S.in) return no_serial;
             for (p = (const u8 *)r[4]; p < (const u8 *)r[5]; p++)
                 if (!send(*p)) return escaped();
         }

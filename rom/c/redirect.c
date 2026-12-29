@@ -38,6 +38,7 @@ typedef struct level {
     u8 to;                                      /* the file; 0 if it is not on a disc */
     u32 held;
     u8 *buffer;
+    u32 system;                                 /* for fs_after_command */
 } level;
 #define ROOM 1024
 #define NOWHERE 0xFF                            /* OUT when it could not be written */
@@ -48,11 +49,11 @@ static struct {
     u32 at, length;
 } R __attribute__((section(".kernel_bss")));
 
-static ERR(not_found, 0xD6, "File not found");
-static ERR(escape, 0x11, "Escape");
-static ERR(too_long, 0xFB, "Command line too long");
-static ERR(too_many, 0x1A6, "Too many aliases");
-static ERR(only_out, 0xFD, "Files cannot be saved there");
+ROM_ERROR(not_found, 0xD6, "File not found");
+ROM_ERROR(escape, 0x11, "Escape");
+ROM_ERROR(too_long, 0xFB, "Command line too long");
+ROM_ERROR(too_many, 0x1A6, "Too many aliases");
+ROM_ERROR(only_out, 0xFD, "Files cannot be saved there");
 
 /* ---- what is open ---- */
 
@@ -86,6 +87,7 @@ static err pop(void)
     RAISED = raised;
     u32 in = IN, out = OUT;
     R.top = l->next;
+    fs_after_command(l->system);
     if (l->what & INPUT) IN = l->in; else in = 0;
     if (l->what & OUTPUT) OUT = l->out; else out = 0;
     shut(in);
@@ -216,14 +218,14 @@ static err open_file(const char *name, u32 n, u32 how, u8 *handle)
     char text[256], path[256];
     u32 r[11];
     err e;
-    if (n > sizeof text - 1) return E(too_long);
+    if (n > sizeof text - 1) return too_long;
     mem_copy(text, name, n);
     text[n] = 0;
     r[0] = (u32)text;
     r[1] = (u32)path;
     r[2] = sizeof path - 1;
     if ((e = swi(OS_GSTrans, r))) return e;
-    if (r[10] & CARRY) return E(too_long);
+    if (r[10] & CARRY) return too_long;
     path[r[2]] = 0;
     r[0] = how;
     r[1] = (u32)path;
@@ -233,7 +235,7 @@ static err open_file(const char *name, u32 n, u32 how, u8 *handle)
         r[1] = (u32)path;
         if ((e = swi(OS_Find, r))) return e;
     }
-    if (!r[0]) return E(not_found);
+    if (!r[0]) return not_found;
     shut(*handle);
     *handle = r[1] = r[0];
     if (how != 0xC0) return 0;
@@ -283,7 +285,7 @@ err k_alias_lines(char *text)
         for (next = s; *next && *next != 13 && *next != 10; next++) ;
         if (!*next) break;
         *next++ = 0;
-        r[0] = too_deep() ? (u32)E(too_many) : (u32)s;
+        r[0] = too_deep() ? (u32)too_many : (u32)s;
         if ((e = swi(too_deep() ? OS_GenerateError : OS_CLI, r))) return e;
         s = next;
     }
@@ -291,30 +293,41 @@ err k_alias_lines(char *text)
     mem_copy(text, s, str_len(s) + 1);
     return 0;
 }
-/* From OS_CLI: ~0 if the line has no redirection.  If it has, the command has
- * been done, unless it was a program: 0, or an error */
+/* From OS_CLI: ~0 if the line has no redirection and no filing system before
+ * the command.  If it has, the command has been done, unless it was a program:
+ * 0, or an error */
 err k_redirect(const char *s)
 {
     const err none = (err)~0u;
     char line[256];
     oserror kept;
-    u32 i, n = 0, size, before, r[11];
+    u32 i, n = 0, size, before, system = 0, r[11];
     u32 raised = RAISED;
+    const char *start;
     level *l = 0;
     err e = 0;
     while (*s == ' ' || *s == '*') s++;
     if (*s == '|') return none;
     for (i = 0; (u8)s[i] >= ' '; i++) if (s[i] == '{' && braces(s + i, 0, 0)) break;
-    if ((u8)s[i] < ' ') return none;
-    if (too_deep()) return E(too_many);
-    if (!(l = get_room(sizeof *l))) return fs_no_memory;
+    start = s;
+    system = fs_for_command(&s, &e);
+    if (e) return e;
+    if ((u8)start[i] < ' ' && s == start) return none;
+    if (too_deep()) {
+        fs_after_command(system);
+        return too_many;
+    }
+    if (!(l = get_room(sizeof *l))) {
+        fs_after_command(system);
+        return fs_no_memory;
+    }
     mem_set(l, 0, sizeof *l);
     for (i = 0; (u8)s[i] >= ' ' && !e; ) {
         size = s[i] == '{' ? braces(s + i, l, &e) : 0;
         i += size;
         if (size) {
             if (n && line[n - 1] == ' ' && s[i] == ' ') i++;
-        } else if (n == sizeof line - 1) e = E(too_long);
+        } else if (n == sizeof line - 1) e = too_long;
         else line[n++] = s[i++];
     }
     if (e) {
@@ -322,6 +335,7 @@ err k_redirect(const char *s)
         shut(l->in);
         shut(l->out);
         give_up(l);
+        fs_after_command(system);
         return keep(ERROR, e);
     }
     while (n && line[n - 1] == ' ') n--;
@@ -334,6 +348,7 @@ err k_redirect(const char *s)
             && (l->buffer = get_room(ROOM))) l->to = out;
         RAISED = raised;
     }
+    l->system = system;
     push(l, in, out);
     r[0] = (u32)line;
     e = keep(&kept, swi(OS_CLI, r));
@@ -464,7 +479,7 @@ static err typed(u32 number, u32 *r)
     if (e || !(r[10] & CARRY)) return e;
     os(OS_Byte, 126, 0, 0, 0);
     os(OS_NewLine, 0, 0, 0, 0);
-    return E(escape);
+    return escape;
 }
 static err get(u32 number, u32 *r)
 {
@@ -519,7 +534,7 @@ err device_call(const fsystem *s, u32 which, u32 *r)
         break;
     case WHOLE:
         if (r[0] == 5) r[0] = 0;                /* there never is a file */
-        else if (!r[0] && keys) return E(only_out);
+        else if (!r[0] && keys) return only_out;
         else if (!r[0])
             for (p = (const u8 *)r[4]; p < (const u8 *)r[5] && !e; p++) e = show(number, *p);
     }
