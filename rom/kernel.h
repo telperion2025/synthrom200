@@ -41,7 +41,8 @@ static const char *const kernel_calls[] = {
     "kc_set_var", "kc_read_var", "kc_make_vars",
     "kc_buffer", "kc_unhooked", "kc_unknown_vdu", "kc_unknown_plot", "kc_error", "kc_new_mode", "kc_mode_set",
     "kc_flash_colour", "kc_paged", "kc_claim_screen", "kc_more_byte", "kc_more_word",
-    "kc_sprite_op", "kc_changed", "kc_dictionary" };
+    "kc_sprite_op", "kc_changed", "kc_dictionary",
+    "kc_card_module", "kc_card_of", "kc_card_claim", "kc_card_irq", "kc_card_drop", "kc_card_settle" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -57,7 +58,7 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
         { "ks_mouse", "kc_mouse" }, { "ks_cursors", "kc_cursors" },
         { "ks_read_map", "kc_read_map" }, { "ks_set_map", "kc_set_map" },
         { "ks_ecf", "kc_ecf_origin" }, { "ks_ram_area", "kc_ram_area" },
-        { "ks_print_char", "kc_print_char" }, { "ks_serial", "kc_serial_op" }, { "ks_more", "kc_more" }, { "oc_control", "kc_more" },
+        { "ks_print_char", "kc_print_char" }, { "ks_card_claim", "kc_card_claim" }, { "ks_serial", "kc_serial_op" }, { "ks_more", "kc_more" }, { "oc_control", "kc_more" },
         { "cs_screen", "kc_claim_screen" }, { "cs_keys", "kc_more" }, { "oc_readline", "kc_readline" } };
     for (unsigned i = 0; i < sizeof swis / sizeof swis[0]; i++) {
         L(swis[i][0]);

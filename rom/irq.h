@@ -161,6 +161,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_IMM(5, 5, 12));
     I(A_SUBS_IMM(6, 6, 1));
     BNE("iq_start_vector");
+    CALL("kc_card_drop");
     I(A_LDR(0, 4, IQ_ON));
     I(A_CMP_IMM(0, 0));
     BNE("iq_restarted");
@@ -444,9 +445,17 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_IMM(8, 8, 1));
     I(0xE1B07087u);                             /* MOVS r7, r7, LSL #1 */
     TO(0x5A000000u, "iq_device_next");          /* BPL */
+    I(A_CMP_IMM(8, V_DEVICE + 13));             /* expansion cards */
+    I(COND_NE(A_CMP_IMM(8, V_DEVICE + 8)));
+    I(COND_EQ(A_SUB_IMM(0, 8, V_DEVICE)));
+    BEQ("iq_card");
     I(A_MOV_REG(3, 12));
     I(A_MOV_REG(12, 8));
     CALL("iq_vector");
+    B("iq_device_done");
+    L("iq_card");
+    CALL("kc_card_irq");
+    L("iq_device_done");
     I(A_MOV_IMM(12, R2_IOC_BASE));
     I(A_LDRB(4, 12, 0x14));
     I(A_LDRB(5, 12, 0x24));
@@ -457,6 +466,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_BIC_IMM(4, 0, 0x80000000u));
     I(A_CMP_IMM(4, 16));
     FAIL_IF(IF_HS, E_VECTOR);
+    I(A_CMP_IMM(4, 13));
+    I(COND_NE(A_CMP_IMM(4, 8)));
+    BEQ("ks_card_claim");
     IQ(5);
     I(A_LDR(6, 5, IQ_DEVICES));
     I(A_MOV_IMM(7, 1));
@@ -470,6 +482,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("iq_release_device");
     I(A_BIC_IMM(4, 0, 0x80000000u));
     I(A_AND_IMM(4, 4, 15));
+    I(A_CMP_IMM(4, 13));
+    I(COND_NE(A_CMP_IMM(4, 8)));
+    BEQ("ks_card_claim");
     I(A_ADD_IMM(0, 4, V_DEVICE));
     CALL("iq_find");
     I(A_CMP_IMM(7, 0));
@@ -628,6 +643,10 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(1, 0));
     I(COND_NE(A_MOV_IMM(1, 0x45)));             /* Service_PreReset */
     TO(0x1B000000u, "md_services");
+    IQ(1);
+    I(A_LDR(1, 1, IQ_ON));
+    I(A_CMP_IMM(1, 0));
+    TO(0x1B000000u, "kc_card_settle");
     POP(0x0008u);
     I(A_AND_IMM(0, 3, 4));
     I(A_CMP_IMM(0, 0));

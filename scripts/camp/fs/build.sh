@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Compiles the filing system module MemFS, the program FsTest, which uses it,
-# PrTest, RdTest, SeTest and OsTest with the compiler of rom/c/compiler.sh.  The results are kept,
+# PrTest, RdTest, SeTest, OsTest and PoTest with the compiler of rom/c/compiler.sh.  The results are kept,
 # so that the tests need no compiler.
 #
 #   sh scripts/camp/fs/build.sh [directory for them]
@@ -16,7 +16,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$here"
 arm-none-eabi-as -mcpu=arm2 -o "$tmp/crt.o" "$root/rom/c/crt.S"
-for name in MemFS FsTest PrTest RdTest SeTest OsTest; do
+for name in MemFS FsTest PrTest RdTest SeTest OsTest PoTest; do
     start=start at=0x8000 type=ff8 more=
     [ $name != MemFS ] || { start=module at=0 type=ffa more=-fpic; }
     arm-none-eabi-as -mcpu=arm2 -o "$tmp/$start.o" $start.S
@@ -26,5 +26,13 @@ for name in MemFS FsTest PrTest RdTest SeTest OsTest; do
         -fno-strict-aliasing -Wall -Wextra -Werror $more -c -o "$tmp/$name.o" $name.c
     arm-none-eabi-ld -T link.ld --defsym=BASE=$at --no-warn-mismatch \
         -o "$tmp/$name.elf" "$tmp/$start.o" "$tmp/$name.o" "$tmp/crt.o"
+    arm-none-eabi-objcopy -O binary "$tmp/$name.elf" "$out/$name,$type"
+done
+# What is in the ROMs of the expansion cards of the test: cards.py
+for name in CardMod CardLdr; do
+    type=ffa
+    [ $name = CardMod ] || type=ffd
+    arm-none-eabi-as -mcpu=arm2 -o "$tmp/$name.o" $name.S
+    arm-none-eabi-ld -T link.ld --defsym=BASE=0 -o "$tmp/$name.elf" "$tmp/$name.o"
     arm-none-eabi-objcopy -O binary "$tmp/$name.elf" "$out/$name,$type"
 done

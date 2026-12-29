@@ -12,7 +12,7 @@ and then checks that disc's directories and free space.
 Exit status 1 if any check fails.  Needs Arculator built by
 scripts/arculator-test.sh.
 """
-import array, math, os, re, sys, time, camp, mkadfs, mkfont, progs
+import array, math, os, re, sys, time, camp, cards, mkadfs, mkfont, progs
 from PIL import Image
 
 DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
@@ -22,6 +22,7 @@ ODISC = f'{camp.OUT}/commands.adl'
 RDISC = f'{camp.OUT}/redirect.adl'
 ZDISC = f'{camp.OUT}/serial.adl'
 YDISC = f'{camp.OUT}/system.adl'
+PDISC = f'{camp.OUT}/cards.adl'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELP = ['*Help <subject> tells about a command or a module, or:', '  *Help Commands',
         '  *Help FileCommands', '  *Help Modules', '  *Help Syntax']
@@ -29,8 +30,9 @@ HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
 # <Stop>: do not press Return; <Enter>: press it; <Wait>: for 8 seconds.
 # <Alt-[>, <Alt-S-c>, <Alt-233>: see Session.alt().
-# <Copy>, <Shift-F1>, <Ctrl-Shift-F1>.
-KEYS = re.compile(r'<(Left|Right|Up|Down|Copy|Prior|Next|Insert|BackSpace|Delete|Escape|Ctrl-[UBCD]|(?:Ctrl-)?(?:Shift-)?F\d+|Hold-h|Enter|Wait|Stop|Caps_Lock|Alt-(?:S-)?(?:\d+|.))>')
+# <Copy>, <Shift-F1>, <Ctrl-Shift-F1>.  <Soft-reset>, <Hard-reset>: Break with
+# Shift or Ctrl, and wait for the prompt.
+KEYS = re.compile(r'<(Left|Right|Up|Down|Copy|Prior|Next|Insert|BackSpace|Delete|Escape|Ctrl-[UBCD]|(?:Ctrl-)?(?:Shift-)?F\d+|Hold-h|Enter|Wait|Stop|Caps_Lock|Soft-reset|Hard-reset|Alt-(?:S-)?(?:\d+|.))>')
 def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None, of=None):
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
@@ -43,7 +45,7 @@ ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20
 MODULE_NAMES = ('UtilityModule', 'FileSwitch', 'Desktop', 'BASIC', 'WindowManager', 'Filer', 'TaskManager',
                 'SoundDMA', 'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary',
                 'FontManager', 'ColourTrans', 'Draw', 'Hourglass', 'ADFS', 'International',
-                'ShellCLI', 'Debugger', 'SpriteUtils', 'DeskFS')
+                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS')
 ROM_MODULES = ['No. Position Workspace Name'] + [
     re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
@@ -901,9 +903,74 @@ NO_SERIAL_CHECKS = [
 
 # OsTest clears the screen, says which of its lines were wrong, and how many.
 SYSTEM_CHECKS = [
-    ('OsTest', ['System: 454 right, 0 wrong'], None),
+    ('OsTest', ['System: 455 right, 0 wrong'], None),
     # a key, and Escape, while it watches the events
     ('OsTest keys<Enter><Wait>a<Wait><Escape><Stop>', ['System: 16 right, 0 wrong'], None),
+]
+
+# Expansion cards.  The first session ends with a soft and a hard reset.
+CARD_TEXT = b'This text was put into the memory of an expansion card and back.\n'
+CARD_RAM = 0x1F800      # where it starts in the code space of scripts/testcard.c
+def rom_list(*of_cards):
+    """*ROMModules"""
+    return ['No. Position      Module Name      Status'] + [
+        f'{n:3} System ROM    {name:17}Active' for n, name in enumerate(MODULE_NAMES, 1)] + list(of_cards)
+CARD_MODULES = '  1 Podule 0      CardMod          ', '  1 Podule 2      CardTwo          '
+CARDS = ['Podule 0: Test card with a loader', 'Podule 1: Simple podule &8', 'Podule 2: Test card without one']
+CARD_RIGHT = re.compile(r'Cards: \d+ right, 0 wrong')
+AFTER_RESET = [
+    ('podules', CARDS + ['Podule 3: No installed podule']),
+    ('CardMod', ['Said by a module of a card']),
+    ('PoTest', [CARD_RIGHT]),
+]
+CARD_CHECKS = AFTER_RESET + [
+    (f'poduleload 0 Words {CARD_RAM}', []),
+    (f'podulesave 0 Copy {len(CARD_TEXT)} {CARD_RAM}', []),
+    ('type Copy', [CARD_TEXT.decode().strip()]),
+    ('podulesave 0 Copy 4 &1F800', []),
+    ('type Copy', ['This']),
+    ('poduleload 0 Words', ['Read only device']),
+    ('podulesave 0 Copy 1000000', ['Address too big']),
+    ('poduleload 0 Nothing 129024', ['File not found']),
+    ('poduleload 2 Words', ['No loader to call']),
+    ('podulesave 3 Copy 10', ['No installed podule']),
+    ('podulesave 4 Copy 10', ['Bad podule number']),
+    ('podulesave 0 Copy', ['Syntax: *PoduleSave <expansion card number> <filename> <size> [<offset>]']),
+    ('poduleload 0', ['Syntax: *PoduleLoad <expansion card number> <filename> [<offset>]']),
+    ('rommodules', rom_list(*(m + 'Active' for m in CARD_MODULES))),
+    ('unplug CardMod', []),
+    ('unplug', ['CardMod']),
+    ('CardMod', ['Unknown command']),
+    ('rmkill CardTwo', []),
+    ('rommodules', rom_list(CARD_MODULES[0] + 'Unplugged', CARD_MODULES[1] + 'Dormant')),
+    ('rmreinit CardMod', []),
+    ('rmreinit CardTwo', []),
+    ('unplug', ['No modules are unplugged']),
+    ('rmtidy', []),
+    ('PoTest', [CARD_RIGHT]),
+    ('unplug CardMod', []),
+    ('<Hard-reset><Stop>', [re.compile('.+')], None),
+    ('CardMod', ['Unknown command']),
+    ('podules', CARDS + ['Podule 3: No installed podule']),
+    ('rmreinit CardMod', []),
+    ('podulesave 0 Copy 4', []),                         # the card shows another page now
+    ('<Soft-reset><Stop>', [re.compile('.+')], None),
+] + AFTER_RESET + [
+    ('<Hard-reset><Stop>', [re.compile('.+')], None),
+] + AFTER_RESET
+ODD_CARD_CHECKS = [
+    ('podules', ['Podule 0: Podule type &0102 of manufacturer &0304', 'Podule 1: Test card with links',
+                 'Podule 2: Podule type &0000 of manufacturer &0000', 'Podule 3: Test card with a loader']),
+    ('CardMod', ['Said by a module of a card']),
+    ('unplug CardMod', []),
+    ('modules', ROM_MODULES),
+]
+NO_CARD_CHECKS = [
+    ('podules', [f'Podule {n}: No installed podule' for n in range(4)]),
+    ('rommodules', rom_list()),
+    ('poduleload 0 Words', ['No installed podule']),
+    ('help podules', ['==> Help on keyword Podules', '*Podules tells which expansion cards there are.',
+                      'Syntax: *Podules']),
 ]
 def serial():
     """The serial port, and a machine that has none."""
@@ -986,6 +1053,12 @@ def type_line(s, line):
             s.tap('h', hold=1.2)
         elif part == 'Enter':
             s.tap('Return')
+        elif part.endswith('-reset'):
+            held = 'Control_L' if part[0] == 'H' else 'Shift_L'
+            s._x('keydown', held); time.sleep(0.1)
+            s.tap('Pause', hold=0.3)
+            time.sleep(18)
+            s._x('keyup', held)
         elif part == 'Wait':
             time.sleep(8)
         elif part != 'Stop':
@@ -998,9 +1071,9 @@ def type_line(s, line):
 CLEARS = ('desktop ', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat',
           'BASIC -quit BColour', 'BASIC -quit BDraw')
 
-def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None):
+def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None, roms={}):
     """Runs the checks; returns the results."""
-    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others, cmos=cmos, extra_env=env), []
+    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others, cmos=cmos, extra_env=env, cards=roms), []
     try:
         s.boot(wait=18)
         for cmd, want, *shown in checks:
@@ -1317,8 +1390,18 @@ def system():
     mkadfs.build(YDISC, {'OsTest': compiled('fs')['OsTest'], **{n: made[n] for n in ('Docs', 'Fault') if n in made}})
     return session('a3000_1m', YDISC, 'system', SYSTEM_CHECKS)
 
+def expansion_cards():
+    """Expansion cards, their loaders, modules and interrupts; and a machine
+    that has none."""
+    made = compiled('fs')
+    mkadfs.build(PDISC, {'PoTest': made['PoTest'], 'Words': (0xFFF, CARD_TEXT)})
+    roms = cards.build(camp.OUT, made['CardLdr'][1], made['CardMod'][1])
+    res = session('a3000_1m', PDISC, 'cards', CARD_CHECKS, roms=roms['usual'])
+    res += session('a3000_4m', PDISC, 'oddcards', ODD_CARD_CHECKS, roms=roms['odd'])
+    return res + session('a3000_1m', PDISC, 'nocards', NO_CARD_CHECKS)
+
 PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
-             serial=serial, system=system)
+             serial=serial, system=system, cards=expansion_cards)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

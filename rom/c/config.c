@@ -9,6 +9,7 @@
 #include "kernel.h"
 #include "command.h"
 #include "hooks.h"
+#include "podule.h"
 
 #define CMOS    ((u8 *)0xD00)                   /* CMOS_RAM of ../bytes.h */
 #define CSD     WORD(0x1F90)                    /* the current directory */
@@ -433,6 +434,7 @@ u32 k_boot(char *line)
         for (i = 0; i < 15; i++) os(OS_Byte, 19, 0, 0, 0);      /* the keyboard starts */
         os(OS_Byte, 247, 1, 0, 0);              /* Break, if down, has been seen */
         if (!RESET && down(-2)) return 3;       /* the switch, with Ctrl */
+        podules_reset(RESET);
         os(0x30, 0, 0x27, 0, 0);                /* to the modules: a reset */
         if (down(-92)) {
             step = PROMPT;

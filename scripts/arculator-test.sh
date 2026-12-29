@@ -156,6 +156,11 @@ EOF
         { echo "Arculator build failed; see $out/arculator-build.log"; exit 2; }
 fi
 
+# An expansion card for scripts/camp/programs.py: only a machine that names it
+# in its configuration has it.
+mkdir -p "$arc/podules/testcard"
+cc -O2 -Wall -shared -fPIC -I"$arc/src" -o "$arc/podules/testcard/testcard.so" scripts/testcard.c
+
 rm -f "$arc"/roms/riscos200/*[!t]   # keep roms.txt, drop old images
 cp roms/synthrom200 "$arc/roms/riscos200/synthrom200"
 for m in 1024 2048 4096; do
