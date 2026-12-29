@@ -283,7 +283,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   kilobytes as `*Configure ADFSbuffers` says, and of directories, as `ADFSDirCache`
   says. 0 buffers is none; 1 buffer and 0K for directories, the defaults, stand for 4K each on a
   machine with 1 MB and 16K each on others. A part of a file that is read brings the
-  rest of its kilobyte. What is written goes to the disc at once. As nothing tells
+  rest of its kilobyte; whole sectors, as for `*Load`, go straight to memory. What is written goes to the disc at once. As nothing tells
   when a floppy disc is changed, its sectors count only for a second after the
   drive was used.
 - **Discs by name**: if a disc with that name has been used but is not in a

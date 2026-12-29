@@ -32,7 +32,7 @@ SECTIONS
         */country.o(.rodata .rodata.*)
         */backup.o(.text .text.* .rodata .rodata.*)
         */clibtime.o(.text .text.* .rodata .rodata.*)
-        */cache.o(.text.cached .text.k_file_sector .text.cache_start)
+        */cache.o(.text.cached .text.sectors_forget .text.k_file_sector .text.cache_start)
         . = ALIGN(4);
     }
     ASSERT(. <= 0x03872000, "the C code in gap 1 is too large")
@@ -59,7 +59,7 @@ SECTIONS
     ASSERT(. <= 0x03879000, "the C code in gap 3 is too large")
     . = 0x03872100;
     .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.*)
-            */cache.o(.text.cache_sectors .text.sectors_forget .text.keep* .text.there*) }
+            */cache.o(.text.cache_sectors .text.keep* .text.there*) }
     ASSERT(. <= 0x03874400, "the C code in gap 4 is too large")
     . = 0x0387A900;
     .gap5 : { */sprite.o(.text .text.* .rodata .rodata.*) */path.o(.text .text.* .rodata .rodata.*)

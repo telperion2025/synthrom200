@@ -9,6 +9,8 @@
 #include "kernel.h"
 #include "hooks.h"
 
+void fdc_poll(u32 which);                       /* calls.S */
+
 typedef struct {
     u32 kind;                                   /* that is read now, + 1, or 0 */
     u32 count[2], next[2];                      /* of files, of directories */
@@ -61,6 +63,13 @@ static void keep(cache *c, u32 s, const u8 *p, u32 n, int all)
         if (t) mem_copy(c->data[t - c->tag], p, 256);
     }
 }
+/* *Load and others may run with interrupts off, and sound needs one each 10 ms. */
+static void sound_goes_on(void)
+{
+    u32 irqs = irqs_off();
+    fdc_poll(1);
+    irqs_back(irqs);
+}
 /* n sectors of a disc, from or to p: disc_sectors() of hard.c, or without it */
 u32 cache_sectors(u32 write, u32 s, u8 *p, u32 n)
 {
@@ -73,15 +82,20 @@ u32 cache_sectors(u32 write, u32 s, u8 *p, u32 n)
         for (i = 0; i < n && there(c, s + i); i++) ;
         if (i == n) {
             for (i = 0; i < n; i++) t = there(c, s + i), mem_copy(p + i * 256, c->data[t - c->tag], 256);
+            sound_goes_on();
             return 1;
         }
         if (n == 1 && c->kind == 1 && c->count[0]) {        /* a part of a file: what follows, too */
             u8 *ahead = c->data[c->count[0] + c->count[1]];
             const u32 first = s & -AHEAD;
-            if (disc_sectors(0, first, ahead, AHEAD)) {
+            /* one at a time, so that interrupts are not off for long */
+            for (i = 0; i < AHEAD && disc_sectors(0, first + i, ahead + i * 256, 1); i++) ;
+            if (i == AHEAD) {
                 if (d < 4) c->when[d] = TICKS;
                 mem_copy(p, ahead + (s - first) * 256, 256);
+                sound_goes_on();
                 keep(c, first, ahead, AHEAD, 1);
+                sound_goes_on();
                 return 1;
             }
         }
@@ -90,6 +104,7 @@ u32 cache_sectors(u32 write, u32 s, u8 *p, u32 n)
     if (d < 4) c->when[d] = TICKS;
     if (!ok) sectors_forget(d);
     else keep(c, s, p, n, !write && n <= 8);
+    sound_goes_on();
     return ok;
 }
 /* The same for part of a file (kind 0) or a directory (1) */
@@ -102,4 +117,10 @@ u32 cached(u32 kind, u32 write, u32 s, u8 *p, u32 n)
     if (c) c->kind = 0;
     return ok;
 }
-u32 k_file_sector(u32 write, u32 s, u8 *p, u32 n) { return cached(0, write, s, p, n); }
+/* A sector for the kernel, by way of its buffer if only a part is wanted.  Whole
+ * ones go straight to memory: sound would not go on while they were copied twice. */
+u32 k_file_sector(u32 write, u32 s, u8 *p, u32 n)
+{
+    enum { OC_BUF = 0x7D00 };                   /* of ../oscalls.h */
+    return (u32)p == OC_BUF ? cached(0, write, s, p, n) : k_hard(write, s, p, n);
+}

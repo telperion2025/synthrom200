@@ -700,7 +700,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(12, 0, IQ_CALL));
     RET();
 
-    /* Passes on the ticks and vertical syncs counted so far. */
+    /* Passes on the ticks and vertical syncs counted so far: after a load from a
+     * disc there are many, and the sound cannot wait for all of them. */
     L("iq_pass");
     PUSH(0x5FFFu);
     IQ(4);
@@ -715,7 +716,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BMI("iq_pass_sync");
     I(A_STR(0, 4, IQ_OWED));
     CALL("iq_tick");
-    CALL("iq_serial");
+    CALL("iq_poll");
+    CALL("iq_poll_b");
     B("iq_pass_tick");
     L("iq_pass_sync");
     I(A_LDR(0, 4, IQ_VSYNC));
@@ -723,7 +725,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BMI("iq_pass_done");
     I(A_STR(0, 4, IQ_VSYNC));
     CALL("kc_vsync");
-    CALL("iq_serial");
+    CALL("iq_poll");
+    CALL("iq_poll_b");
     I(A_MOV_IMM(0, EV_VSYNC));
     CALL("iq_event");
     B("iq_pass_sync");

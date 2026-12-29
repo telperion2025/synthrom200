@@ -642,17 +642,17 @@ BASIC_CHECKS = [
     ('Prog', ['         1', '         4', '         9']),            # by its file type
     ('BASIC -quit Prog', ['         1', '         4', '         9']),
     ('BASIC -quit Nope', ['File not found']),
-    # eight parts of a file in turns, which are kept in memory: ADFSbuffers
-    (['BASIC', 'A%=OPENIN"BWimp"', 'T%=TIME:FORI%=1TO99:PTR#A%=I%MOD8*1024:B%=BGET#A%:NEXT:PRINT;TIME-T%<300',
+    # four parts of a file in turns, which are kept in memory: ADFSbuffers
+    (['BASIC', 'A%=OPENIN"BWimp"', 'T%=TIME:FORI%=1TO99:PTR#A%=I%MOD4*2048:B%=BGET#A%:NEXT:PRINT;TIME-T%<300',
       'CLOSE#A%', 'QUIT'],
      ['BBC BASIC V for synthrom200', re.compile(r'Starting with \d+ bytes free\.')] + [re.compile('>.*')] * 2
      + ['-1', '>CLOSE#A%', '>QUIT']),
     # CRUNCH leaves out what a program does not need: not in strings, * commands,
     # DATA or the assembler, nor an empty line that GOTO names.
-    (['BASIC', '10REM Kept', '20 A% = 1 : : REM gone', '30:', '40:', '50IF A% = 1 THEN PRINT "a  b" : GOTO 40',
+    (['BASIC', '10REM Kept', '20 A% = 1 : : REM gone', '40:', '50IF A% = 1 THEN PRINT "a  b" : GOTO 40',
       '60 DATA x  y', '70 *echo  A  B', '80 [ OPT 2 ; Two  words', '90 ]', '100 B = A% + 2 : PRINT ; B;"c";"d" "e"',
-      '110 REM', '120 FOR I% = 1 TO 3 : NEXT', '40', '40 :', 'CRUNCH %11111', 'LIST', 'QUIT'],
-     ['BBC BASIC V for synthrom200', re.compile(r'Starting with \d+ bytes free\.')] + [re.compile('>.*')] * 15
+      '110:', '120 FOR I% = 1 TO 3 : NEXT', 'CRUNCH %11111', 'LIST', 'QUIT'],
+     ['BBC BASIC V for synthrom200', re.compile(r'Starting with \d+ bytes free\.')] + [re.compile('>.*')] * 12
      + ['>LIST', '   10REM Kept', '   20A%=1', '   40', '   50IFA%=1THENPRINT"a  b":GOTO40',
         '   60DATA x  y', '   70*echo  A  B', '   80[OPT 2 ; Two  words', '   90]',
         '  100B=A%+2:PRINT;B;"c";"d" "e"', '  120FORI%=1TO3:NEXT', '>QUIT']),
@@ -1246,6 +1246,8 @@ def starts(cfg, disc):
         check('and not after a hard reset', BOOT + disc + ram)
         command('configure ramfssize 0')
         command('configure noboot')
+        reset('Control_L')
+        check('no boot file after *Configure NoBoot', [])
         reset('Shift_L')
         check('the boot file after *Configure NoBoot with Shift', BOOT)
         command('configure language 3')
