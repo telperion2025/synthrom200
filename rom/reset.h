@@ -77,7 +77,7 @@ static void emit_reset(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(8, 0, 0));
     /* Lower down: keys, events, open files, characters */
     static const struct { uint32_t from, size; } low[] = {
-        { 0x780, 0x80 }, { 0x1680, 0x80 }, { 0x1A00, 0xB0 }, { OC_SLOTS, 0x400 }, { 0x7400 + 96 * 8, 128 * 8 } };
+        { 0x780, 0x80 }, { 0x1680, 0x80 }, { 0x1A00, 0xB0 }, { OC_SLOTS, 0x400 } };
     I(A_MOV_IMM(2, 0));
     for (unsigned i = 0; i < sizeof low / sizeof low[0]; i++) {
         I(A_MOV_IMM(0, low[i].from & 0xFF00u));
@@ -89,7 +89,7 @@ static void emit_reset(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     }
     ROMADDR(0, R2_FONT_OFF);
     I(A_MOV_IMM(1, 0x7400));
-    I(A_MOV_IMM(3, 96));
+    I(A_MOV_IMM(3, 224));
     I(A_LDMIA(0, 0x0030u));
     I(A_STMIA(1, 0x0030u));
     I(A_SUBS_IMM(3, 3, 1));

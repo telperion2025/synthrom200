@@ -245,8 +245,10 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `95` draw with patterns of colours (`VDU 23,2-5`, `23,11-15`, `23,17,4`
   and `6`, `OS_SetECFOrigin`); the patterns that are there at the start are
   this project's own. Mode 7 shows ordinary text, not teletext. The self-tests at boot still use the older text driver in
-  `mksynthrom.c`. Font: printable ASCII
-  0x20-0x7E, original 5x8 glyphs, RISC OS bit order (bit 7 leftmost).
+  `mksynthrom.c`. Font: printable ASCII and characters 128-255
+  (`rom/latin1.h`), original glyphs, RISC OS bit order (bit 7 leftmost). From
+  160 on they are Latin1. RISC OS 2 leaves 128-159 undefined; here they are
+  what later versions made them, such as curly quotes, dashes and the euro.
 - **Sprites** (`rom/sprites.h`): `OS_SpriteOp` makes, reads, copies, turns
   and plots sprites with masks, scaled or not and also from another number of
   colours, draws into sprites, and loads and saves sprite files and the
@@ -265,7 +267,12 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   RAK2 handshake, two-byte key data acknowledged with BACK/SACK). Key codes
   are the documented low-level key numbers. Shift and Escape are verified
   at the prompt; Ctrl is tested by the Ctrl-U check. Print and F1-F12 type
-  the text set with `*Key`. Caps Lock is handled by `key_feed` but not part of
+  the text set with `*Key`. Alt types characters above 127: an accent for
+  the next letter (Alt with `[ ] ; ' , . /`), symbols (such as Alt-Shift-C for
+  the copyright sign) or the number of a character on the keypad (Alt-163 for
+  the pound sign). The table is in `rom/latin1.h`; it follows the description
+  of a later RISC OS, and has not been compared with a real RISC OS 2. The pound key of
+  Acorn's keyboards works too, but Arculator has no key for it. Caps Lock is handled by `key_feed` but not part of
   the CI tests.
 - **Command line:** `*` prompt with echo; blank lines and leading spaces are
   ignored; module commands match case-insensitively and by abbreviation;
@@ -481,7 +488,8 @@ behaviour no real Archimedes has:
 - Most of RISC OS 2.00 is missing or stubbed: see the backlog.
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
-- There are no characters above 127 unless a program defines them.
+- There is only the Latin1 alphabet and one layout of the keyboard: no
+  `*Alphabet`, `*Country` or `*Keyboard`.
 - The boot path still runs the self-test probes that write the marker
   words at physical 0x100-0x1FF and 0x540-0x67F.
 - 512 KB machines are not supported.

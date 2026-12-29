@@ -8,6 +8,7 @@ the top-level [NOTICE](../NOTICE)).
   the image with `make -C rom` (or `make` from the top level). It refuses to
   build on non-encodable immediates, out-of-range offsets or branches,
   overlapping fixed ROM/RAM ranges and ARM2-illegal `MUL` forms.
+- `latin1.h` draws characters 128 to 255 and says which of them Alt types.
 - `c/` holds the parts written in C: BBC BASIC, the mouse, pointer, memory
   map and patterns of the kernel (`kernel.c`), `*Configure` and what is
   started after a reset (`config.c`), paths (`path.c`), `OS_FSControl` (`fscontrol.c`),

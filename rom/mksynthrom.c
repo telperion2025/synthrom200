@@ -177,6 +177,7 @@ enum {
 #define ROM_WORDS     0x400u   /* 4KB dummy ROM image */
 
 #include "asm.h"
+#include "latin1.h"
 
 /* ldr r13, [r15]; b over it; the word */
 #define SVC_SP(c, pc) do { *(c)++ = A_LDR(13, 15, 0); *(c)++ = 0xEA000000u; \
@@ -318,8 +319,8 @@ static uint32_t emit_module_init(uint32_t **cpp, uint32_t *pcp, uint32_t msg_off
     return start;
 }
 
-#define R2_FONT_OFF        0x74400u       /* 96 x 8-byte console font (0x20-0x7F) */
-#define R2_FAULT_MSG_OFF   0x74700u       /* 4 x 32-byte fault messages */
+#define R2_FONT_OFF        0x74400u       /* 224 x 8-byte console font (0x20-0xFF) */
+#define R2_FAULT_MSG_OFF   0x74B00u       /* 4 x 32-byte fault messages */
 
 /* Advance the text cursor one row, clamping at the window bottom.  Emitted
  * inline (no subroutine) so the SWI stack frame is untouched. */
@@ -574,6 +575,7 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 0x1A,'0',')'},
     { 0x1B,'-','_'},
     { 0x1C,'=','+'},
+    { 0x1D,0xA3,0xA4} /* pound and currency signs */,
     { 0x55,',','<'},
     { 0x56,'.','>'},
     { 0x57,'/','?'},
@@ -651,6 +653,8 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 0x0C,KEY_F0+12,KEY_F0+12},
 };
 #define R2_KEYMAP_OFF       0x72000u
+#define R2_ACCENTS_OFF      0x74B80u       /* latin1_accents */
+#define R2_ALTMAP_OFF       0x74D00u       /* latin1_alt by key number, +&80 with Shift */
 #define R2_MODE_TABLE_OFF   0x71400u       /* 16 modes x 8 words (32 bytes) */
 #define R2_FONT_EXP_OFF     0x72400u       /* 4 depths x 256 glyph bytes x 8 */
 #define R2_ATDIR_OFF        0x71170u       /* @. name (fixture 1) */
@@ -1213,8 +1217,10 @@ static void check_layout(void)
     static const struct fixed_range rom[] = {
         { "video table",     0x70000u, 0x80u },
         { "fill table",      0x70080u, 0x80u },
-        { "font",            0x74400u, 0x300u },
-        { "fault messages",  0x74700u, 0x80u },
+        { "font",            R2_FONT_OFF, 0x700u },
+        { "fault messages",  R2_FAULT_MSG_OFF, 0x80u },
+        { "accents",         R2_ACCENTS_OFF, sizeof latin1_accents },
+        { "Alt characters",  R2_ALTMAP_OFF, 0x100u },
         { "banner",          0x70400u, 0x20u },
         { "module headers",  0x70500u, 0x100u },
         { "module titles",   0x70600u, 0x80u },
@@ -1308,6 +1314,7 @@ static void check_layout(void)
         { "key state",       0x1680u, 0x40u },
         { "escape state",    0x16C0u, 0x04u },
         { "KART state",      KEY_STATE, 0x08u },
+        { "Alt state",       0x1680u + KA_LITERAL, 0x08u },
         { "input probe",     0x1700u, 0x40u },
         { "error block",     0x1A00u, 0x40u },
         { "mouse state",     0x1A80u, 0x20u },
@@ -2111,24 +2118,14 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_STRB(0, 4, 0xD0);      pc += 4;
 
     /* Copy the ROM console glyphs into a 224-cell RAM font at 0x7400 so
-     * VDU 23 can redefine characters. The first 96 cells hold the ROM
-     * glyphs (0x20-0x7F); the rest are blank. */
+     * VDU 23 can redefine characters. */
     *c++ = A_MOV_IMM(5, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(5, 5, 20);      pc += 4;
     *c++ = A_ADD_IMM(5, 5, R2_FONT_OFF & 0xFF0000u); pc += 4;
     *c++ = A_ADD_IMM(5, 5, R2_FONT_OFF & 0xFF00u);   pc += 4;   /* ROM font */
     *c++ = A_MOV_IMM(4, 0x74);       pc += 4;
     *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;   /* 0x7400 */
-    *c++ = A_MOV_IMM(6, 224);        pc += 4;
-    *c++ = A_MOV_IMM(0, 0);          pc += 4;
-    *c++ = A_MOV_IMM(1, 0);          pc += 4;
-    uint32_t font_zero_loop = pc;
-    *c++ = A_STMIA(4, 0x0003);       pc += 4;
-    *c++ = A_SUBS_IMM(6, 6, 1);      pc += 4;
-    *c++ = A_BNE(pc, font_zero_loop);pc += 4;
-    *c++ = A_MOV_IMM(4, 0x74);       pc += 4;
-    *c++ = A_MOV_LSL(4, 4, 8);       pc += 4;   /* 0x7400 */
-    *c++ = A_MOV_IMM(6, 96);         pc += 4;   /* 0x20-0x7F */
+    *c++ = A_MOV_IMM(6, 224);        pc += 4;   /* 0x20-0xFF */
     uint32_t font_copy_loop = pc;
     *c++ = A_LDMIA(5, 0x0003);       pc += 4;
     *c++ = A_STMIA(4, 0x0003);       pc += 4;
@@ -6045,6 +6042,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(9, 4, 0x30); pc += 4;
     *c++ = A_ADD_REG(9, 9, 6); pc += 4;
     *c++ = A_LDRB(0, 9, 0); pc += 4;
+    *c++ = A_AND_REG(10, 0, 8); pc += 4;           /* not 0: it repeats */
     *c++ = A_ORR_REG(0, 0, 8); pc += 4;
     *c++ = A_STRB(0, 9, 0); pc += 4;
     *c++ = A_CMP_IMM(2, 0x4C); pc += 4;
@@ -6133,6 +6131,10 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ORR_REG(5, 5, 0); pc += 4;
     uint32_t kf_load = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDRB_REG(1, 5, 2); pc += 4;
+    oc_to(&ra, 0xEB000000u, "in_alt", rom, &c, &pc);
+    *c++ = A_CMP_IMM(6, 1); pc += 4;                /* a character made with Alt */
+    ra_branch(&ra, "i_kf_literal", 0x0A000000u, rom, &c, &pc);
+    ra_branch(&ra, "i_kf_alt_none", 0x8A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(1, 0xFF); pc += 4;
     ra_branch(&ra, "i_kf_done_136", 0x0A000000u, rom, &c, &pc);
     *c++ = A_LDRB(3, 4, 12); pc += 4;
@@ -6171,6 +6173,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_plain", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_val(&ra, "i_kf_in_line", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_val(&ra, "i_kf_function", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    ra_patch_val(&ra, "i_kf_literal", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    uint32_t kf_typed = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDRB(2, 4, 8); pc += 4;
     *c++ = A_CMP_IMM(2, 32); pc += 4;
     ra_branch(&ra, "i_kf_done_148", 0xAA000000u, rom, &c, &pc);
@@ -6181,6 +6185,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_AND_IMM(3, 3, 31); pc += 4;
     *c++ = A_ADD_IMM(5, 4, 0x10); pc += 4;
     *c++ = A_STRB_REG(1, 5, 3); pc += 4;
+    *c++ = A_LDR(0, 4, KA_LITERAL); pc += 4;        /* a bit for each place: */
+    *c++ = A_MOV_IMM(5, 1); pc += 4;                /* no key has this code */
+    *c++ = A_MOV_LSL_REG(5, 5, 3); pc += 4;
+    *c++ = A_BIC_REG(0, 0, 5); pc += 4;
+    *c++ = A_CMP_IMM(6, 1); pc += 4;
+    *c++ = COND_EQ(A_ORR_REG(0, 0, 5)); pc += 4;
+    *c++ = A_STR(0, 4, KA_LITERAL); pc += 4;
     *c++ = A_ADD_IMM(2, 2, 1); pc += 4;
     *c++ = A_STRB(2, 4, 8); pc += 4;
     ra_branch(&ra, "i_kf_done_184", 0xEA000000u, rom, &c, &pc);
@@ -6238,6 +6249,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_LDRB(3, 4, 12); pc += 4;
     *c++ = A_AND_IMM(3, 3, 0xF7); pc += 4;
     *c++ = A_STRB(3, 4, 12); pc += 4;
+    oc_to(&ra, 0xEB000000u, "in_alt_end", rom, &c, &pc);
+    *c++ = A_CMP_IMM(6, 1); pc += 4;
+    ra_branch(&ra, "i_kf_typed", 0x0A000000u, rom, &c, &pc);
     ra_branch(&ra, "i_kf_clalt_done", 0xEA000000u, rom, &c, &pc);
     uint32_t kf_clshift = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDRB(3, 4, 12); pc += 4;
@@ -6381,6 +6395,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_clalt_256", kf_clalt_pc);
     ra_patch_val(&ra, "i_kf_clctrl_done", kf_done);
     ra_patch_val(&ra, "i_kf_clalt_done", kf_done);
+    ra_patch_val(&ra, "i_kf_alt_none", kf_done);
+    ra_patch_val(&ra, "i_kf_typed", kf_typed);
     ra_patch_val(&ra, "i_kf_noc", kf_noc_pc);
     ra_patch_val(&ra, "i_kf_c1", kf_c1_pc);
     ra_patch_val(&ra, "i_kf_c2", kf_c1_pc);
@@ -9558,6 +9574,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         /* r2_font rows are 5 pixels wide with bit 4 leftmost; store them in
          * the RISC OS/VDU 23 convention (bit 7 = leftmost pixel). */
         rombytes[R2_FONT_OFF + i] = (uint8_t)(((const uint8_t *)r2_font)[i] << 2);
+    for (unsigned i = 0; i < 128; i++) {
+        const char *p = latin1_font[i];
+        if (strlen(p) != 8 * 9 - 1) enc_fail("character's picture", i + 128, 8 * 9 - 1);
+        for (unsigned j = 0; j < 8 * 9 - 1; j++)
+            if (p[j] == '#') rombytes[R2_FONT_OFF + sizeof r2_font + i * 8 + j / 9] |= (uint8_t)(0x80u >> j % 9);
+    }
+    memcpy(&rombytes[R2_ACCENTS_OFF], latin1_accents, sizeof latin1_accents);
+    for (unsigned i = 0; i < sizeof latin1_alt / sizeof latin1_alt[0]; i++) {
+        rombytes[R2_ALTMAP_OFF + latin1_alt[i].key] = latin1_alt[i].lo;
+        rombytes[R2_ALTMAP_OFF + 0x80 + latin1_alt[i].key] = latin1_alt[i].hi;
+    }
     {
         static const char *fm[4] = { "Undefined instruction at &",
             "Abort on instruction fetch at &", "Abort on data transfer at &",

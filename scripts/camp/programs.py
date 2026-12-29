@@ -22,7 +22,8 @@ SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
 # <Stop>: do not press Return; <Enter>: press it; <Wait>: for 8 seconds.
-KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|Ctrl-B|Ctrl-C|F1|F12|Hold-h|Enter|Wait|Stop)>')
+# <Alt-[>, <Alt-S-c>, <Alt-233>: see Session.alt().
+KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|Ctrl-B|Ctrl-C|F1|F12|Hold-h|Enter|Wait|Stop|Caps_Lock|Alt-(?:S-)?(?:\d+|.))>')
 def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None, of=None):
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
@@ -465,6 +466,16 @@ BASIC_CHECKS = [
     ('BASIC -quit BSound', ['Sound passed 42']),
     (['BASIC -quit BKeys', 'typed while a disc is read', '<Hold-h><Stop>'],
      ['Type:', 'typed while a disc is read', 'Repeats passed']),
+    # Alt: accents, symbols, numbers on the keypad, and characters whose codes
+    # are also those of cursor and function keys
+    ("echo <Alt-[>e<Alt-]>a<Alt-;>u<Alt-'>o<Alt-,>n<Alt-.>a<Alt-/>c <Alt-[>E<Alt-;>x<Alt-e>", ['éàüôñåç Éx'],
+     'echo éàüôñåç Éx'),
+    ('echo <Alt-S-v>q<Alt-S-b> <Alt-163>5 <Alt-S-c><Alt-a><Alt-S-a><Alt-65><Alt-419>',
+     ['“q” £5 ©æÆA£'], 'echo “q” £5 ©æÆA£'),
+    ('echo <Alt-140>b<Left><Left>c<Right>d<Alt-144><BackSpace>', ['c…db'], 'echo c…db'),
+    ('echo <Caps_Lock><Alt-a><Alt-q><Alt-b><Alt-[>e<Alt-s><Caps_Lock>e', ['ÆŒ’Éße'], 'echo ÆŒ’Éße'),
+    (['BASIC -quit BAlt', 'a<Alt-[>E<Alt-]>A<Alt-140><Alt-S-v><F1><Alt-;>Ib<Enter><Wait><Stop>', 'show BAlt$Result'],
+     ['BAlt$Result : Alt passed'], 'show BAlt$Result'),
     (['BASIC -quit BFont', 'show BFont$Result'], ['BFont$Result : Fonts passed 71'],
      'show BFont$Result'),
     (['BASIC -quit BRam', 'show BRam$Result'], ['BRam$Result : RAM disc passed 36'],
@@ -687,6 +698,8 @@ def type_line(s, line):
             s.type(part)
         elif part.startswith('Ctrl-'):
             s.combo('Control_L', part[-1].lower())
+        elif part.startswith('Alt-'):
+            s.alt(part[4:])
         elif part == 'Hold-h':
             s.tap('h', hold=1.2)
         elif part == 'Enter':

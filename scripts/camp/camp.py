@@ -15,17 +15,19 @@ ARC = os.environ.get('CAMP_ARCULATOR', f'{ROOT}/.arculator')
 SRC = f'{ROOT}/rom/mksynthrom.c'
 ROM = os.environ.get('CAMP_ROM', f'{ROOT}/roms/synthrom200')
 OUT = os.environ.get('CAMP_OUT', f'{ROOT}/camp-out')
-FONT_OFF = 0x74400  # R2_FONT_OFF in rom/mksynthrom.c: 96 glyphs x 8 bytes, bit 7 leftmost
+FONT_OFF = 0x74400  # R2_FONT_OFF in rom/mksynthrom.c: 224 glyphs x 8 bytes, bit 7 leftmost
+# Characters 128 to 159, as in rom/latin1.h; from 160 on they are those of Latin1
+HIGH = '€Ŵŵ\u25f0✗Ŷŷ\u2087⇦⇨⇩⇧…™‰•‘’‹›“”„–—−Œœ†‡ﬁﬂ'
 os.makedirs(OUT, exist_ok=True)
 
 # ---- font (for reading the screen), taken from the ROM image ----
 def load_font():
     rom = open(ROM, 'rb').read()
     font = {}
-    for c in range(0x20, 0x7F):
+    for c in (*range(0x20, 0x7F), *range(0x80, 0x100)):
         g = rom[FONT_OFF + (c - 0x20) * 8:FONT_OFF + (c - 0x20) * 8 + 8]
-        cell = tuple(''.join('#' if b >> (6 - k) & 1 else '.' for k in range(5)) for b in g)
-        font.setdefault(cell, chr(c))
+        cell = tuple(''.join('#' if b >> (7 - k) & 1 else '.' for k in range(8)) for b in g)
+        font.setdefault(cell, HIGH[c - 0x80] if 0x80 <= c < 0xA0 else chr(c))
     return font
 FONTMAP = load_font()
 
@@ -94,10 +96,10 @@ def screen_text(png):
     for cy in range(h // (8 * tall)):
         line = ''
         for cx in range(w // 8):
-            cell = tuple(''.join('#' if px[cx * 8 + 1 + k, (cy * 8 + r) * tall] > 128 else '.'
-                                 for k in range(5)) for r in range(8))
-            if all(px[cx * 8 + k, (cy * 8 + 7) * tall] > 128 for k in range(8)):
-                cell = cell[:7] + ('.....',)    # the text cursor
+            cell = tuple(''.join('#' if px[cx * 8 + k, (cy * 8 + r) * tall] > 128 else '.'
+                                 for k in range(8)) for r in range(8))
+            if cell[7] == '########':
+                cell = cell[:7] + ('........',)    # the text cursor
             line += FONTMAP.get(cell, '\x7f')
         rows.append(line.rstrip())
     while rows and not rows[-1]:
@@ -234,6 +236,20 @@ class Session:
         self._x('keydown', mod); time.sleep(0.06)
         self.tap(keysym)
         self._x('keyup', mod); time.sleep(0.06)
+
+    def alt(self, keys):
+        """With Alt held: the number of a character on the keypad, or a key,
+        with S- before it for Shift."""
+        self._x('keydown', 'Alt_L'); time.sleep(0.06)
+        if keys.isdigit() and len(keys) > 1:
+            for d in keys:                      # X key codes, for its Num Lock
+                self.tap(str({'0': 90, '1': 87, '2': 88, '3': 89, '4': 83, '5': 84,
+                              '6': 85, '7': 79, '8': 80, '9': 81}[d]))
+        elif keys.startswith('S-'):
+            self.combo('Shift_L', KEYSYM[CHARKEY[keys[2:]][0]])
+        else:
+            self.tap(KEYSYM[CHARKEY[keys][0]])
+        self._x('keyup', 'Alt_L'); time.sleep(0.06)
 
     def type(self, text):
         for ch in text:
