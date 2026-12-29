@@ -7,6 +7,7 @@
  * both.
  */
 #include "kernel.h"
+#include "command.h"
 
 #define CMOS    ((u8 *)0xD00)                   /* CMOS_RAM of ../bytes.h */
 #define CSD     WORD(0x1F90)                    /* the current directory */
@@ -16,32 +17,68 @@
 #define PRINTER ((u8 *)0x018007DF)              /* OS_Byte 245 and 246, */
 #define NO_IGNORE BYTE(0x018007A0)              /* and 182, bit 7 */
 #define KEYS    BYTE(0x168C)                    /* bit 1: Caps Lock is on */
+#define SHIFT_CAPS 16                           /* and with it Shift gives small letters */
 
 enum { SIZE = 240, YEAR = 128 };                /* bytes; two for the year */
-enum { NUMBER = 0xFF };                         /* the option takes one */
 enum { FLAGS = 15, ALL = 2 };                   /* a byte; its bit: Ignore without a number */
 
-static const struct option { char name[12]; u8 at, shift, bits, value; } options[] = {
-    { "Boot", 16, 4, 1, 1 },
-    { "Caps", 11, 3, 3, 4 },
-    { "Delay", 12, 0, 8, NUMBER },
-    { "Drive", 11, 0, 3, NUMBER },
-    { "Floppies", 135, 0, 3, NUMBER },          /* the drives on the icon bar */
-    { "FontSize", 134, 0, 8, NUMBER },          /* the font cache, in 4K */
-    { "Ignore", 14, 0, 8, NUMBER },             /* not printed */
-    { "Language", 185, 0, 8, NUMBER },
-    { "MonitorType", 133, 2, 2, NUMBER },       /* for the next change of mode */
-    { "NoBoot", 16, 4, 1, 0 },
-    { "NoCaps", 11, 3, 3, 2 },
-    { "Print", 15, 5, 3, NUMBER },              /* the kind of printer */
-    { "RamFsSize", 144, 0, 8, NUMBER },         /* the RAM disc, in pages */
-    { "Repeat", 13, 0, 8, NUMBER },
-    { "RMASize", 146, 0, 8, NUMBER },           /* more for modules, in pages */
-    { "ScreenSize", 143, 0, 8, NUMBER },        /* in pages; 0: 160K */
-    { "SystemSize", 145, 0, 8, NUMBER } };      /* not used */
-enum { BOOT, CAPS, DELAY, DRIVE, FLOPPIES, FONTSIZE, IGNORE, LANGUAGE, MONITOR, NOBOOT, NOCAPS,
-       PRINT, RAMSIZE, REPEAT, RMASIZE, SCREENSIZE, SYSTEMSIZE, OPTIONS };
+/* What an option takes: nothing, and then it is value; a number up to most;
+ * one or kilobytes, in units of value K, 0: pages; or what its name says. */
+enum { FLAG, NUMBER, MEMORY, NAMED };
+static const struct option { char name[13]; u8 kind, at, shift, bits, value, most; } options[] = {
+    { "ADFSbuffers", NUMBER, 137, 0, 8, 0, 255 },
+    { "ADFSDirCache", MEMORY, 196, 0, 8, 1, 255 },
+    { "Boot", FLAG, 16, 4, 1, 1, 0 },
+    { "Caps", FLAG, 11, 3, 3, 4, 0 },
+    { "Country", NAMED, 186, 0, 8, 0, 255 },
+    { "Delay", NUMBER, 12, 0, 8, 0, 255 },
+    { "Dir", FLAG, 11, 6, 1, 0, 0 },
+    { "Drive", NUMBER, 11, 0, 3, 0, 7 },
+    { "DumpFormat", NUMBER, 132, 0, 4, 0, 15 },
+    { "FileSystem", NAMED, 5, 0, 8, 0, 255 },
+    { "Floppies", NUMBER, 135, 0, 3, 0, 7 },    /* the drives on the icon bar */
+    { "FontMax", MEMORY, 197, 0, 8, 4, 255 },
+    { "FontMax1", NUMBER, 198, 0, 8, 0, 255 },
+    { "FontMax2", NUMBER, 199, 0, 8, 0, 255 },
+    { "FontMax3", NUMBER, 200, 0, 8, 0, 255 },
+    { "FontMax4", NUMBER, 201, 0, 8, 0, 255 },
+    { "FontMax5", NUMBER, 202, 0, 8, 0, 255 },
+    { "FontSize", MEMORY, 134, 0, 8, 4, 255 },  /* the font cache */
+    { "HardDiscs", NUMBER, 135, 3, 3, 0, 2 },   /* 0: those that are there */
+    { "Ignore", NUMBER, 14, 0, 8, 0, 255 },     /* not printed */
+    { "Language", NUMBER, 185, 0, 8, 0, 255 },
+    { "Loud", FLAG, 16, 1, 1, 1, 0 },
+    { "Mode", NAMED, 10, 0, 4, 0, 31 },         /* its bit 4 is bit 1 of byte 133 */
+    { "MonitorType", NUMBER, 133, 2, 2, 0, 3 }, /* for the next change of mode */
+    { "MouseStep", NAMED, 191, 0, 8, 2, 127 },
+    { "NoBoot", FLAG, 16, 4, 1, 0, 0 },
+    { "NoCaps", FLAG, 11, 3, 3, 2, 0 },
+    { "NoDir", FLAG, 11, 6, 1, 1, 0 },
+    { "NoScroll", FLAG, 16, 3, 1, 1, 0 },
+    { "Print", NUMBER, 15, 5, 3, 0, 7 },        /* the kind of printer */
+    { "Quiet", FLAG, 16, 1, 1, 0, 0 },
+    { "RamFsSize", MEMORY, 144, 0, 8, 0, 255 }, /* the RAM disc */
+    { "Repeat", NUMBER, 13, 0, 8, 0, 255 },
+    { "RMASize", MEMORY, 146, 0, 8, 0, 255 },   /* more for modules */
+    { "ScreenSize", MEMORY, 143, 0, 8, 0, 255 },        /* 0: 160K */
+    { "Scroll", FLAG, 16, 3, 1, 0, 0 },
+    { "ShCaps", FLAG, 11, 3, 3, 1, 0 },
+    { "SoundDefault", NAMED, 148, 0, 8, 0, 255 },
+    { "SpriteSize", MEMORY, 147, 0, 7, 0, 127 },
+    { "Step", NAMED, 136, 0, 8, 0, 255 },       /* 2 bits for each floppy drive */
+    { "Sync", NUMBER, 133, 0, 1, 0, 1 },
+    { "SystemSize", MEMORY, 145, 0, 8, 0, 255 },        /* not used */
+    { "TV", NAMED, 10, 4, 4, 0, 255 },
+    { "WimpFlags", NUMBER, 194, 0, 5, 0, 31 },
+    { "WimpMode", NAMED, 193, 0, 8, 12, 127 } };
+enum { BUFFERS, DIRCACHE, BOOT, CAPS, COUNTRY, DELAY, DIR, DRIVE, DUMP, FILES, FLOPPIES,
+       FONTMAX, FONTMAX1, FONTMAX2, FONTMAX3, FONTMAX4, FONTMAX5, FONTSIZE, HARD, IGNORE,
+       LANGUAGE, LOUD, MODE, MONITOR, MOUSE, NOBOOT, NOCAPS, NODIR, NOSCROLL, PRINT, QUIET,
+       RAMSIZE, REPEAT, RMASIZE, SCREENSIZE, SCROLL, SHCAPS, SOUND, SPRITES, STEP, SYNC, SYSTEMSIZE, TV, WIMPFLAGS, WIMPMODE,
+       OPTIONS };
+#define MODE_TOP 2                              /* of byte 133 */
 
+enum { ADFS = 8, BASIC = 4 };                   /* a filing system, a module in the ROM */
 enum { BOOT_FILE, START, PROMPT };              /* what k_boot does next */
 static u8 step __attribute__((section(".kernel_bss")));
 
@@ -49,10 +86,48 @@ static u32 mask(const struct option *o)
 {
     return ((1u << o->bits) - 1) << o->shift;
 }
+/* MouseStep and WimpMode are kept so that 0 is their default. */
 static u32 value(u32 n)
 {
     const struct option *o = &options[n];
-    return (CMOS[o->at] & mask(o)) >> o->shift;
+    u32 v = (CMOS[o->at] & mask(o)) >> o->shift;
+    if (n == MOUSE || n == WIMPMODE) v ^= o->value;
+    if (n == MODE) v |= (u32)(CMOS[133] & MODE_TOP) << 3;
+    return v;
+}
+u32 config_mode(void) { return value(MODE); }
+/* One that has room for windows; else 12 */
+u32 config_wimp_mode(void)
+{
+    u32 mode = value(WIMPMODE);
+    return mode > 28 || mode == 3 || mode == 6 || mode == 7 ? 12 : mode;
+}
+/* How many hard discs there may be; without *Configure HardDiscs as many as
+ * there are */
+u32 config_hard_discs(void) { return value(HARD) ? value(HARD) : 4; }
+/* The step rate of floppy drive d, as the drives' controller has it */
+u32 config_step(u32 d) { return CMOS[136] >> 2 * d & 3; }
+
+/* A character of a file for *Type and *List, or for *Dump, as *Configure
+ * DumpFormat says */
+void k_show_char(u32 c, u32 dump)
+{
+    u32 f = CMOS[132], low;
+    if (f & 8) c &= 0x7F;
+    low = c & 0x7F;
+    if (c < 32 || low == 127 || (c > 127 && !(f & 4))) {
+        if (dump || (f & 3) == 1) c = '.';
+        else if (f & 2) {
+            say(f & 1 ? "<&" : "<");
+            if (f & 1) say_hex(c, 2); else say_number(c, 0);
+            c = '>';
+        } else {
+            if (c > 127) say("|!");
+            if (low < 32 || low == 127) say("|");
+            c = low < 32 ? low + 64 : low == 127 ? '?' : low;
+        }
+    }
+    os(OS_WriteC, c, 0, 0, 0);
 }
 
 /* When the prompt starts; there = the clock chip gave its memory.  Returns 1
@@ -61,9 +136,9 @@ u32 k_config(u32 there)
 {
     static const struct { u8 at, value; } first[] = {
         { 1, 0xFE }, { 3, 0xEB }, { 5, 8 },     /* file server, printer, ADFS */
-        { 10, 0x10 }, { 11, 0x10 }, { 12, 32 }, { 13, 8 }, { 14, 10 }, { 15, 0x20 },
+        { 10, 0x10 }, { 11, 0x10 }, { 12, 32 }, { 13, 8 }, { 14, 10 }, { 15, 0x20 }, { 16, 2 },
         { 132, 4 }, { 133, 1 }, { 134, 6 }, { 135, 1 },
-        { 148, 0xF0 }, { 185, 3 }, { 186, 1 } };
+        { 136, 0xFF }, { 137, 1 }, { 147, 1 }, { 148, 0xF0 }, { 185, 3 }, { 186, 1 } };
     u32 r[11], i, blank = 1;
     for (i = 1; i < SIZE - 1; i++)
         if (i - YEAR >= 2 && CMOS[i] != CMOS[0]) blank = 0;
@@ -84,125 +159,244 @@ u32 k_config(u32 there)
         NO_IGNORE = CMOS[FLAGS] & ALL ? 0x80 : 0;
     }
     areas_reset(!KIND, value(RMASIZE), value(SCREENSIZE), value(RAMSIZE));
-    KEYS = (KEYS & ~2) | (value(CAPS) == 2 || !value(CAPS) ? 0 : 2);
+    sprite_reset(value(SPRITES));
+    sound_default(value(SOUND));
+    os(OS_Byte, 212, value(LOUD) ? 0x90 : 0xD0, 0, 0);
+    mouse_step(value(MOUSE));
+    no_scroll(value(NOSCROLL));
+    KEYS = (KEYS & ~(2 | SHIFT_CAPS)) | (value(CAPS) == 2 || !value(CAPS) ? 0 : 2)
+         | (value(CAPS) == 1 ? SHIFT_CAPS : 0);
     step = BOOT_FILE;
     return there && blank;
 }
 
-/* ---- *Configure and *Status ---- */
+/* The mode to start with, or ~0 if the screen is right as it is */
+u32 k_first_mode(void)
+{
+    u32 mode = value(MODE), b[2];
+    unsigned long long to = k_mode_check(mode);
+    b[0] = CMOS[10] & 0xF0;                     /* TV 0,1 */
+    b[1] = CMOS[133] & 1;                       /* Sync 1 */
+    screen_reset((s8)CMOS[10] >> 5, CMOS[10] >> 4 & 1, b[1]);
+    if ((u32)to) mode = to >> 32;
+    if ((int)mode < 0 || (mode == (BLOCK(36) & 0x7F) && b[0] == 0x10 && b[1])) return ~0u;
+    return mode;
+}
 
-static int letter(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
+/* ---- *Configure and *Status ---- */
 
 /* The option at *ps, which may be cut short with a dot; or OPTIONS. */
 static u32 find(const char **ps)
 {
-    u32 n, i;
+    u32 n;
+    const char *s = *ps;
     for (n = 0; n < OPTIONS; n++) {
-        const char *s = *ps, *name = options[n].name;
-        for (i = 0; name[i] && letter(s[i]) == letter(name[i]); i++) ;
-        if (i && s[i] == '.') i++;
-        else if (name[i] || (u8)s[i] > ' ') continue;
-        *ps = s + i;
+        if (!is_word(s, options[n].name)) continue;
+        while ((u8)*s > ' ' && *s != '.') s++;
+        *ps = skip(s + (*s == '.'));
         return n;
     }
     return OPTIONS;
 }
-static const char *spaces(const char *s)
+/* What one stands for, in K */
+static u32 unit(const struct option *o)
 {
-    while (*s == ' ') s++;
-    return s;
+    return o->value ? o->value : (1u << k_page_shift()) >> 10;
 }
-static void text(const char *s) { os(OS_Write0, (u32)s, 0, 0, 0); }
-static int in_pages(u32 n)
-{
-    return n == RAMSIZE || n == RMASIZE || n == SCREENSIZE || n == SYSTEMSIZE;
-}
-/* What a number stands for, in K; 0 = for itself. */
-static u32 unit(u32 n)
-{
-    return n == FONTSIZE ? 4 : in_pages(n) ? (1u << k_page_shift()) >> 10 : 0;
-}
+static u32 step_time(u32 code) { return "\6\14\2\3"[code]; }  /* ms */
 static void show(u32 n)
 {
-    static const char gap[] = "           ";
-    char digits[6];
-    u32 v = value(n) * (unit(n) ? unit(n) : 1), i = 4;
-    if (n == IGNORE && CMOS[FLAGS] & ALL) text("No");
-    text(options[n].name);
-    if (options[n].value == NUMBER && !(n == IGNORE && CMOS[FLAGS] & ALL)) {
-        text(n == MONITOR ? " " : gap + str_len(options[n].name));
-        digits[4] = unit(n) ? 'K' : 0;
-        digits[5] = 0;
-        do digits[--i] = '0' + v % 10; while (v /= 10);
-        text(digits + i);
+    const struct option *o = &options[n];
+    u32 v = value(n), r[11];
+    if (n == IGNORE && CMOS[FLAGS] & ALL) { say_line("NoIgnore"); return; }
+    if (o->kind == FLAG) { say_line(o->name); return; }
+    say_name(o->name, str_len(o->name) < 10 ? 11 : str_len(o->name) + 1);
+    switch (n) {
+    case COUNTRY: say_country(v); return;
+    case FILES:
+        r[0] = 13; r[1] = v; r[2] = 0;
+        if (!swi(OS_FSControl, r) && r[2]) { say_line((const char *)r[2]); return; }
+        break;
+    case SOUND:
+        say_number(v >> 7, 0);
+        say_number(v >> 4 & 7, 2);
+        say(" ");
+        v = (v & 15) + 1;
+        break;
+    case STEP:
+        for (r[0] = 0; r[0] < 3; r[0]++) {
+            say_number(step_time(v >> 2 * r[0] & 3), 0);
+            say(" ");
+        }
+        v = step_time(v >> 6);
+        break;
+    case TV:
+        say_number((u8)((s8)CMOS[10] >> 5), 0);
+        say(",");
+        v &= 1;
+        break;
     }
-    os(OS_NewLine, 0, 0, 0, 0);
+    say_number(o->kind == MEMORY ? v * unit(o) : v, 0);
+    say_line(o->kind == MEMORY ? "K" : "");
 }
-/* Which of two such as Boot and NoBoot it is. */
+/* Which of two or three such as Boot and NoBoot it is */
 static int is_set(u32 n)
 {
-    return options[n].value == NUMBER || options[n].value == value(n)
+    return options[n].kind != FLAG || options[n].value == value(n)
         || (n == NOCAPS && !value(n));
 }
 
-static const oserror *change(u32 at, u32 byte)
+static err change(u32 at, u32 byte)
 {
     u32 r[11] = { 162, at, byte };
     return swi(OS_Byte, r);
 }
 
-/* The rest of the line is s -> 0 or an error. */
-const oserror *k_configure(const char *s, u32 status)
+/* Options of modules in memory, such as *Configure WaveSynth: their commands
+ * for that.  s = the line, or 0 for a list of them; status: *Status.  Returns 0
+ * if there is none, or 1 and *e. */
+static int of_modules(const char *s, u32 status, err *e)
 {
-    static const oserror unknown = { 0xDC, "Unknown configuration option" },
-                         number = { 0xDC, "This option needs a number" },
-                         large = { 0xDC, "The number is too large" },
-                         more = { 0xDC, "Too many parameters" };
+    static const char *const wrong[] = { "Bad configuration option", "Numeric parameter needed",
+                                         "Configuration parameter too large", "Too many parameters" };
+    module *m;
+    const char *p, *name;
+    const struct command *c;
+    u32 r[3];
+    for (m = LOADED; m; m = m->next) {
+        if (!m->commands || (m->next && m->next->base == m->base)) continue;
+        for (p = (const char *)m->commands; (c = next_command(&p, &name)); ) {
+            if (!(c->info & ONLY_CONFIG) || !c->code || (s && !is_word(s, name))) continue;
+            r[0] = status;
+            if (s && !status) {
+                while ((u8)*s > ' ' && *s != '.') s++;
+                r[0] = (u32)skip(s + (*s == '.'));
+            }
+            r[1] = r[2] = 0;
+            *e = module_enter((u32)m->base + c->code, &m->private, r, 0, 0);
+            if (!s) { *e = 0; continue; }
+            if ((u32)*e < 4 && r[2] == ~0u) *e = problem(0xDC, wrong[(u32)*e]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The number of milliseconds, and the drive, or for all */
+static err set_step(const char *s)
+{
+    u32 ms, drive, code = 1, v = CMOS[136], i;
+    if (!number_at(&s, &ms, 255)) goto bad;
+    for (i = 0; i < 4; i++)                     /* the fastest that is not faster */
+        if (step_time(i) >= ms && step_time(i) < step_time(code)) code = i;
+    if (!length_of(s)) return change(136, code * 0x55);
+    if (!number_at(&s, &drive, 3) || length_of(s)) goto bad;
+    return change(136, (v & ~(3 << 2 * drive)) | code << 2 * drive);
+bad:
+    return wrong_use("Syntax: *Configure Step <milliseconds> [<drive>]");
+}
+static err set_sound(const char *s)
+{
+    u32 speaker, volume, voice;
+    if (!number_at(&s, &speaker, 1) || !number_at(&s, &volume, 7) || !number_at(&s, &voice, 16)
+        || !voice || length_of(s))
+        return wrong_use("Syntax: *Configure SoundDefault <speaker> <volume> <voice>");
+    return change(148, speaker << 7 | volume << 4 | (voice - 1));
+}
+static err set_tv(const char *s)
+{
+    u32 up = 0, off = 1;
+    if (length_of(s)) {
+        if (!number_at(&s, &up, 255) || (up > 3 && up < 252)) goto bad;
+        if (*s == ',') s = skip(s + 1);
+        if (length_of(s) && !number_at(&s, &off, 1)) goto bad;
+        if (length_of(s)) goto bad;
+    }
+    return change(10, (CMOS[10] & 15) | off << 4 | (up & 7) << 5);
+bad:
+    return wrong_use("Syntax: *Configure TV [<lines up> [[,]<interlace off>]]");
+}
+
+/* The rest of the line is s -> 0 or an error. */
+err k_configure(const char *s, u32 status)
+{
+    static const char *const takes[] = { "", " <number>", " <size>K", 0 };
     const struct option *o;
-    u32 r[11], n, v;
-    s = spaces(s);
-    if ((u8)*s < ' ') {
-        if (!status) text("Configuration options:\n\r");
+    err e = 0;
+    u32 n, v, r[11];
+    s = skip(s);
+    if (!length_of(s)) {
+        if (!status) say_line("Configuration options:");
         for (n = 0; n < OPTIONS; n++) {
+            o = &options[n];
             if (status) {
                 if (is_set(n)) show(n);
-            } else {
-                text(options[n].name);
-                text(options[n].value != NUMBER ? "\n\r" : unit(n) ? " <size>K\n\r"
-                     : n == IGNORE ? " [<number>]\n\r" : " <number>\n\r");
+                continue;
             }
+            say(o->name);
+            say_line(n == IGNORE ? " [<number>]" : n == COUNTRY ? " <country>"
+                     : n == FILES ? " <name>|<number>" : n == SOUND ? " <speaker> <volume> <voice>"
+                     : n == STEP ? " <milliseconds> [<drive>]" : n == TV ? " [<lines up> [[,]<interlace off>]]"
+                     : o->kind == NAMED ? takes[NUMBER] : takes[o->kind]);
         }
+        of_modules(0, status, &e);
         return 0;
     }
+    r[0] = (u32)s;
     n = find(&s);
-    if (n == OPTIONS) return &unknown;
+    if (n == OPTIONS) {
+        if (of_modules((const char *)r[0], status, &e)) return e;
+        return problem(0xDC, "Unknown configuration option");
+    }
     o = &options[n];
-    s = spaces(s);
-    v = o->value;
     if (status) {
-        if ((u8)*s >= ' ') return &more;
-        if (!is_set(n)) n = n == BOOT ? NOBOOT : n == CAPS ? NOCAPS : n == NOBOOT ? BOOT : CAPS;
+        if (length_of(s)) goto more;
+        if (!is_set(n))                         /* the other one */
+            for (v = 0; v < OPTIONS; v++)
+                if (options[v].at == o->at && options[v].shift == o->shift
+                    && options[v].kind == FLAG && is_set(v)) n = v;
         show(n);
         return 0;
     }
-    if (n == IGNORE && (u8)*s < ' ') return change(FLAGS, CMOS[FLAGS] | ALL);
-    if (v == NUMBER) {
-        r[0] = 10;
-        r[1] = (u32)s;
-        r[2] = 0;
-        if ((u8)*s < ' ' || swi(OS_ReadUnsigned, r) || r[1] == (u32)s) return &number;
-        v = r[2];
-        s = (const char *)r[1];
-        if (n == FONTSIZE || (in_pages(n) && letter(*s) == 'K')) {
-            v = (v + unit(n) - 1) / unit(n);
-            s += letter(*s) == 'K';
-        }
-        if (v >> o->bits) return &large;
-        s = spaces(s);
+    v = o->value;
+    switch (n) {
+    case IGNORE:
+        if (!length_of(s)) return change(FLAGS, CMOS[FLAGS] | ALL);
+        break;
+    case STEP: return set_step(s);
+    case SOUND: return set_sound(s);
+    case TV: return set_tv(s);
+    case COUNTRY:
+        if ((e = country_called(s, &v))) return e;
+        s = skip(s + length_of(s));
+        goto last;
+    case FILES:
+        if (*s >= '0' && *s <= '9') break;
+        r[0] = 13; r[1] = (u32)s; r[2] = 0;
+        if ((e = swi(OS_FSControl, r))) return e;
+        if (!r[2]) return problem(0xF8, "Filing system not present");
+        v = r[1];
+        s = skip(s + length_of(s));
+        goto last;
     }
-    if ((u8)*s >= ' ') return &more;
+    if (o->kind != FLAG) {
+        if (!number_at(&s, &v, ~0u)) return problem(0xDC, "This option needs a number");
+        /* 4K for a font's memory, whether or not it says K */
+        if (o->kind == MEMORY && (*s == 'K' || *s == 'k' || n == FONTSIZE)) {
+            u32 each = unit(o), k = v;
+            for (v = 0; k && v <= 256; v++) k = k > each ? k - each : 0;
+            if (*s == 'K' || *s == 'k') s = skip(s + 1);
+        }
+        if (v > o->most || (n == MOUSE && !v)) return problem(0xDC, "The number is too large");
+    }
+last:
+    if (length_of(s)) goto more;
     if (n == IGNORE) change(FLAGS, CMOS[FLAGS] & ~ALL);
-    return change(o->at, (CMOS[o->at] & ~mask(o)) | v << o->shift);
+    if (n == MODE) change(133, (CMOS[133] & ~MODE_TOP) | (v >> 3 & MODE_TOP));
+    if (n == MOUSE || n == WIMPMODE) v ^= o->value;
+    return change(o->at, (CMOS[o->at] & ~mask(o)) | (v << o->shift & mask(o)));
+more:
+    return problem(0xDC, "Too many parameters");
 }
 
 /* ---- after a reset ---- */
@@ -221,6 +415,7 @@ static int down(int key)                        /* as BASIC's INKEY */
 u32 k_boot(char *line)
 {
     static const char commands[3][14] = { "Load $.!Boot", "Run $.!Boot", "Exec $.!Boot" };
+    static const char path[] = "Wimp$Path";
     const char *s;
     u32 i, option;
     if (step == BOOT_FILE) {
@@ -234,7 +429,13 @@ u32 k_boot(char *line)
             HELD = 0;
             os(OS_Byte, 21, 0, 0, 0);           /* it is not part of a command */
         }
+        unplug_all();
+        country_reset();
+        if (RESET)                              /* after others the variables stay */
+            swi(OS_SetVarVal, (u32[11]){ (u32)path, (u32)"DeskFS:", 7 });
         CSD = value(DRIVE) << 29 | 2;
+        if (value(NODIR)) no_directory();
+        if (value(FILES) != ADFS) os(OS_FSControl, 14, value(FILES), 0, 0);
         if (value(BOOT) != (u32)down(-1)) {
             option = disc_option(value(DRIVE));
             if (option == 3) step = PROMPT;  /* the file goes on there */
@@ -247,7 +448,7 @@ u32 k_boot(char *line)
     if (step != START) return 0;
     step = PROMPT;
     if (!value(LANGUAGE)) return 0;
-    s = value(LANGUAGE) == 1 ? "BASIC" : "Desktop";
+    s = value(LANGUAGE) == BASIC ? "BASIC" : "Desktop";
     mem_copy(line, s, str_len(s) + 1);
     return 1;
 }

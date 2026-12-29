@@ -226,7 +226,7 @@ int hard_ready(u32 drive)
 {
     u32 d = drive - 4;
     if (drive == 7) return ram_disc_size() != 0;
-    if (d >= UNITS || !H.there) return 0;
+    if (d >= UNITS || d >= config_hard_discs() || !H.there) return 0;
     if (!(H.ready >> d & 1) && drive_status(d) & READY) H.ready |= 1 << d;
     return H.ready >> d & 1;
 }
@@ -253,7 +253,7 @@ u32 k_hard(u32 write, u32 sector, u8 *p, u32 n)
 int hard_present(u32 drive)
 {
     if (drive == 7) return ram_disc_size() != 0;
-    return drive >= 4 && H.ready >> (drive - 4) & 1;
+    return drive >= 4 && drive - 4 < config_hard_discs() && H.ready >> (drive - 4) & 1;
 }
 
 /* At a reset.  Without a controller its status is no register. */

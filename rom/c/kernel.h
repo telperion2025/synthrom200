@@ -86,6 +86,12 @@ u32 k_address_of(u32 page);                     /* ~0: not mapped */
 void filer_discs(void);                         /* filer.c */
 const char *disc_called(u32 drive);             /* the name last read there */
 u32 disc_option(u32 drive);                     /* disc.c: *Opt 4 of its disc */
+u32 config_wimp_mode(void);                     /* config.c: *Configure WimpMode */
+unsigned long long k_mode_check(u32 mode);      /* kernel.c */
+void screen_reset(int up, u32 interlace_off, u32 sync);
+void screen_byte(swi_frame *f);
+void mouse_step(u32 n);
+void no_scroll(u32 on);
 void boot_done(void);                           /* config.c */
 u32 k_floppy(u32 write, u32 sector, u8 *p, u32 n);     /* floppy.c */
 int new_disc(u32 d, u32 total, u32 is_new, const char *name);   /* disc.c */
@@ -94,6 +100,17 @@ int disc_in_use(u32 d);
 u32 disc_size(u32 d);
 u32 k_drive(const char *s);
 void k_name(const char *s, char *to);
+#define MODES   ((const u32 (*)[12])0x03879220) /* VD_MODES of ../vdu.h */
+u32 config_mode(void);
+u32 config_hard_discs(void);
+u32 config_step(u32 d);
+void sound_default(u32 v);
+void sprite_reset(u32 pages);                    /* sprite.c */
+void *sprite_area(u32 *size);
+u32 sprite_change(int bytes);
+void name_sprite(u32 get, u32 n);
+void no_directory(void);                        /* *NoDir */
+void k_dismounted(u32 drive);
 u32 k_resolve(const char *s, u32 *r);
 int disc_same(const char *a, const char *b, int into);
 void *get_room(u32 n);                          /* wimp.c: in the module area */

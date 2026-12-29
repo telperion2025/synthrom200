@@ -5,6 +5,9 @@
 #include "basic.h"
 #include "basic2.h"
 
+/* What is not done often, or takes long anyway, is made small. */
+#define COLD __attribute__((cold, noinline))
+
 /* ---- workspace ---- */
 int      vint[27];
 u8      *page, *top, *lomem, *himem, *heap, *limit;
@@ -330,7 +333,7 @@ static int line_number(void)            /* at pc: written or worked out */
     return expr_int();
 }
 
-static void skip_line(void)
+static HOT void skip_line(void)
 {
     while (*pc != 13) pc += skip_token(pc);
 }
@@ -353,7 +356,7 @@ static int last_token(const u8 *p)      /* of the line */
 }
 
 /* To after the ELSE or ENDIF of the block that has just started. */
-static void skip_if(int stop_at_else)
+static HOT void skip_if(int stop_at_else)
 {
     int depth = 0;
     for (;;) {
@@ -438,7 +441,7 @@ static void do_case(void)
     }
 }
 
-static void do_while(void)
+static HOT void do_while(void)
 {
     const u8 *start = pc;
     if (expr_int()) {
@@ -460,7 +463,7 @@ static void do_while(void)
 
 /* ---- procedures and functions ---- */
 
-static proc *search(const u8 *l, const u8 *name, int len, int kind)
+static HOT proc *search(const u8 *l, const u8 *name, int len, int kind)
 {
     for (; l[1] != 0xFF; l += l[3]) {
         const u8 *p = l + 4;
@@ -740,7 +743,7 @@ static int read_line(int max)
     return (int)r[1];
 }
 
-static void do_input(int whole)
+static COLD void do_input(int whole)
 {
     const char *left = 0;               /* of what was typed */
     int question = 1;
@@ -876,7 +879,7 @@ int tokenise_expression(const char *s, u8 *to)
     return n;
 }
 
-static void do_restore(void)
+static COLD void do_restore(void)
 {
     if (at_end()) { data = 0; return; }
     if (*pc == T_ERROR) {               /* what LOCAL ERROR kept */
@@ -913,7 +916,7 @@ static void do_restore(void)
 
 /* ---- DIM and arrays ---- */
 
-static void do_dim(void)
+static COLD void do_dim(void)
 {
     do {
         lval l;
@@ -1086,7 +1089,7 @@ static void assign_array(const lval *l, int op)
 
 /* ---- assignment ---- */
 
-static void assign(void)
+static HOT void assign(void)
 {
     lval l;
     val v, w;
@@ -1129,7 +1132,7 @@ static void assign(void)
 
 /* ---- FOR ---- */
 
-static void do_for(void)
+static HOT void do_for(void)
 {
     lval l;
     val v;
@@ -1165,7 +1168,7 @@ static void do_for(void)
     *f = keep;
 }
 
-static void do_next(void)
+static HOT void do_next(void)
 {
     do {
         fr_for *f = (fr_for *)back_to(FR_FOR);
@@ -1280,7 +1283,7 @@ static void session(int how);
 static const u8 *resume;
 
 /* LEFT$(a$, n) =, RIGHT$(a$, n) = and MID$(a$, m, n) = change what is there. */
-static void replace(int token)
+static COLD void replace(int token)
 {
     lval l;
     val v, w;
@@ -1326,7 +1329,7 @@ static void do_vdu(void)
     }
 }
 
-static void do_colour(void)
+static COLD void do_colour(void)
 {
     int n = expr_int();
     if (spaces() == T_ESCST && pc[1] == S_TINT) {
@@ -1355,7 +1358,7 @@ static void do_colour(void)
     put(17); put(n);
 }
 
-static void do_gcol(void)
+static COLD void do_gcol(void)
 {
     int a = 0, n = expr_int();
     if (comma()) { a = n; n = expr_int(); }
@@ -1368,7 +1371,7 @@ static void do_gcol(void)
     }
 }
 
-static void do_circle(void)
+static COLD void do_circle(void)
 {
     int fill = 0, x, y, r;
     if (spaces() == T_ESCST && pc[1] == S_FILL) { pc += 2; fill = 8; }
@@ -1380,7 +1383,7 @@ static void do_circle(void)
     plot(4, x, y);
 }
 
-static void do_ellipse(void)
+static COLD void do_ellipse(void)
 {
     int fill = 0, x, y, a, b;
     if (spaces() == T_ESCST && pc[1] == S_FILL) { pc += 2; fill = 8; }
@@ -1415,7 +1418,7 @@ static void do_ellipse(void)
     plot(4, x, y);
 }
 
-static void do_rectangle(void)
+static COLD void do_rectangle(void)
 {
     int fill = 0, x, y, w, h, x2, y2;
     if (spaces() == T_ESCST && pc[1] == S_FILL) { pc += 2; fill = 1; }
@@ -1440,7 +1443,7 @@ static void do_rectangle(void)
     if (fill) plot(4, x + w, y + h);
 }
 
-static void do_mouse(void)
+static COLD void do_mouse(void)
 {
     int c = spaces(), k = 0;
     u8 b[10] = { 23, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
@@ -1573,7 +1576,7 @@ static void do_sys(void)
 
 /* ---- programs ---- */
 
-static u32 file_info(const char *name, u32 *type)
+static COLD u32 file_info(const char *name, u32 *type)
 {
     u32 r[11];
     r[0] = 17; r[1] = (u32)name;
@@ -1594,7 +1597,7 @@ static void load_at(const char *name, u8 *to, u32 room)
     fail(swi(OS_File, r));
 }
 
-static void insert(int n, const u8 *t, int len);
+static COLD void insert(int n, const u8 *t, int len);
 
 static void load_text(const char *name)
 {
@@ -1629,7 +1632,7 @@ static void load_text(const char *name)
     swi(OS_Find, r);
 }
 
-static void load_program(const char *name)
+static COLD void load_program(const char *name)
 {
     u32 type;
     file_info(name, &type);
@@ -1677,7 +1680,7 @@ static void save_program(void)
     fail(swi(OS_File, r));
 }
 
-static void start(void)                 /* RUN */
+static COLD void start(void)                 /* RUN */
 {
     find_top();
     clear();
@@ -1714,7 +1717,7 @@ static void range(int *from, int *to, int all)
     }
 }
 
-static void do_list(void)
+static COLD void do_list(void)
 {
     int from, to, indent = 0;
     const u8 *l, *find = 0;
@@ -1818,7 +1821,7 @@ static void list_variables(void)
         }
 }
 
-static void do_auto(void)
+static COLD void do_auto(void)
 {
     int n = 10, step = 10;
     if (spaces() == T_LINENO) { n = line_ref(pc + 1); pc += 4; }
@@ -1834,7 +1837,7 @@ static void do_auto(void)
     }
 }
 
-static void prompt_command(int c)
+static COLD void prompt_command(int c)
 {
     int from, to;
     switch (c) {
@@ -1915,7 +1918,7 @@ static void leave(int code)
     leave_basic();
 }
 
-void end_of_statement(void)
+HOT void end_of_statement(void)
 {
     ttop = ctop;
     here = pc;
@@ -1965,7 +1968,7 @@ static void do_local(void)
     } while (comma());
 }
 
-static void do_if(void)
+static HOT void do_if(void)
 {
     int yes = expr_int();
     if (spaces() == T_THEN) {
@@ -1986,7 +1989,7 @@ static void do_if(void)
     if (spaces() == T_LINENO) go(line_number());
 }
 
-static void star(void)
+static COLD void star(void)
 {
     char *t = temp(256);
     int n = 0;
@@ -1997,7 +2000,7 @@ static void star(void)
     command(t);
 }
 
-static void do_end(void)
+static COLD void do_end(void)
 {
     if (spaces() == '=') {              /* END= memory */
         pc++;
@@ -2013,7 +2016,7 @@ static int file_number(void)
     return expr_int();
 }
 
-static void do_ptr(void)
+static COLD void do_ptr(void)
 {
     u32 r[11];
     int c = pc[-1];
@@ -2423,7 +2426,7 @@ static void file_name(const char **s)   /* the next word -> line */
 
 /* The prompt, on a stack that ends at HIMEM.  how: 0 at the start, 1 to go on
  * at resume. */
-static void session(int how)
+static COLD void session(int how)
 {
     const char *s = "";
     int again;

@@ -4,7 +4,9 @@
         .arch   armv2
         .arm
         .section .modules, "a"
-        .word   desktop_module, filer_module, manager_module
+        .word   filer_module, manager_module
+        .section .modules.first, "a"
+        .word   desktop_module
 
         .text
         .align  2

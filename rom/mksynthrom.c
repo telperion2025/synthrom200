@@ -1321,6 +1321,9 @@ static void check_layout(void)
         { "FS op table",     R2_FS_TABLE_OFF, R2_FS_TABLE_ENTRIES * 12u },
         { "pow10 table",     OC_POWERS, 0x28u },
         { "C code",          CI_HIGH, sizeof c_high },
+        { "C code 1",        0x71800u, sizeof c_gap1 },
+        { "C code 2",        0x77800u, sizeof c_gap2 },
+        { "C code 3",        0x789C0u, sizeof c_gap3 },
         { "SWI errors",      OC_ERRORS, E_COUNT * 36u },
         { "default handler", OC_DEFAULT, 32u },     /* and C_CALLS */
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
@@ -1696,7 +1699,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SUB_REG(5, 5, 9); pc += 4;             /* r5 = usable logical pages */
     ra_add_lit(&ra, "cam_ptr_lit", 6, 15, rom, &c, &pc); /* literal: CAM tables */
     *c++ = A_SUB_IMM(9, 10, 1); pc += 4;
-    *c++ = A_ADD_REG_LSL(6, 6, 9, 10); pc += 4;     /* table for this page size */
+    *c++ = A_ADD_REG_LSL(6, 6, 9, 9); pc += 4;      /* table for this page size */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20); pc += 4;            /* r7 = ROM/CAM window */
     *c++ = A_CMP_IMM(5, 0); pc += 4;
@@ -1805,12 +1808,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t s1_nops_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = R2_MEMC_CTRL_NOPS; pc += 4;
     ra_patch_val(&ra, "s1_memc_nops", s1_nops_pc);
-    /* Three 256-entry CAM tables (1 KiB apart) for page-size codes 1, 2, 3.
-     * Entry p is for physical page p + (32K / page size). */
+    /* CAM tables for the page-size codes: 128 entries for 1 and 2, which are
+     * used up to 1 and 2 MB, and 256 for 3.  Entry p is for physical page p + (32K / page size). */
     uint32_t cam_table_pc = ra_label(&ra, "cam_table_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     for (int code = 1; code <= 3; code++) {
         uint32_t skip = 8u >> code, maxp = (code == 3) ? 256u : 128u;
-        for (uint32_t p = 0; p < 256; p++) {
+        for (uint32_t p = 0; p < maxp; p++) {
             *c++ = (p + skip < maxp) ? r2_cam_word_ps(code,
                 r2_logical_of(code, (p + skip) << (12 + code)) >> (12 + code), p + skip) : 0xffffffffu;
             pc += 4;
@@ -3134,6 +3137,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
                 ra_branch(&ra, "flt_fpe", 0xEA000000u, rom, &c, &pc);
                 ra_patch_sym(&ra, "flt_fpe", "kc_fpe");
             }
+            /* The registers, for *ShowRegs */
+            *c++ = A_STMDB(13, 0x5FFFu);       pc += 4;
+            *c++ = A_MOV_REG(0, 13);           pc += 4;
+            *c++ = A_MOV_IMM(1, fh[k].back);   pc += 4;
+            oc_to(&ra, 0xEB000000u, "kc_keep_regs", rom, &c, &pc);
+            *c++ = A_LDR(14, 13, 52);          pc += 4;
             *c++ = A_MOV_IMM(7, fh[k].kind);   pc += 4;
             *c++ = A_SUB_IMM(8, 14, fh[k].back); pc += 4;
             ra_branch(&ra, fh[k].kind == 4 ? "flt_go4" : fh[k].kind == 3 ? "flt_go3"
@@ -3358,7 +3367,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * expects it to finish at done_pc, which restores r4-r10/lr and returns
      * from the exception.  Call the direct dispatcher, then exit via done_pc. */
     uint32_t servicecall_swi_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_MOV_REG(11, 13); pc += 4;
+    *c++ = A_LDM_NOWB(11, 0x03F0u); pc += 4;        /* as the caller had them */
     *c++ = A_BL(pc, servicecall_pc); pc += 4;
+    *c++ = A_MOV_REG(11, 13); pc += 4;              /* what modules give in r4-r8 */
+    *c++ = A_STMIA(11, 0x03F0u); pc += 4;
     oc_to(&ra, 0xEA000000u, "x_done", rom, &c, &pc);
     ra_patch_val(&ra, "i_svc_done", svc_done);
     ra_patch_val(&ra, "i_svc_loaded", svc_done);
@@ -6170,6 +6183,17 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_CMP_IMM(1, 0x7A); pc += 4;
     ra_branch(&ra, "i_kf_lo_96", 0xCA000000u, rom, &c, &pc);
     ra_branch(&ra, "i_kf_hi_100", 0xEA000000u, rom, &c, &pc);
+    /* Shift: small letters with *Configure ShCaps, bit 4, and Caps Lock on */
+    uint32_t kf_hi_small = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_AND_IMM(3, 3, 0x12); pc += 4;
+    *c++ = A_CMP_IMM(3, 0x12); pc += 4;
+    ra_branch(&ra, "i_kf_hi_small", 0x1A000000u, rom, &c, &pc);
+    *c++ = A_MOV_IMM(5, 0x03800000u); pc += 4;
+    *c++ = A_ADD_IMM(5, 5, 0x72000u); pc += 4;
+    *c++ = A_LDRB_REG(1, 5, 2); pc += 4;
+    *c++ = A_SUB_IMM(1, 1, 0x61); pc += 4;
+    *c++ = A_CMP_IMM(1, 26); pc += 4;
+    ra_branch(&ra, "i_kf_lo_small", 0x3A000000u, rom, &c, &pc);
     uint32_t kf_hi = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(5, 0x72); pc += 4;
     *c++ = A_MOV_LSL(5, 5, 12); pc += 4;
@@ -6379,7 +6403,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_shift_32", kf_shift);
     ra_patch_val(&ra, "i_kf_shift_40", kf_shift);
     ra_patch_val(&ra, "i_kf_caps_48", kf_caps);
-    ra_patch_val(&ra, "i_kf_hi_60", kf_hi);
+    ra_patch_val(&ra, "i_kf_hi_60", kf_hi_small);
+    ra_patch_val(&ra, "i_kf_hi_small", kf_hi);
+    ra_patch_val(&ra, "i_kf_lo_small", kf_lo);
     ra_patch_val(&ra, "i_kf_lo_68", kf_lo);
     ra_patch_val(&ra, "i_kf_lo_88", kf_lo);
     ra_patch_val(&ra, "i_kf_lo_96", kf_lo);

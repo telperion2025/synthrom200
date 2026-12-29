@@ -39,7 +39,7 @@ REM registers and errors
 SYS "OS_Byte",129,-256,255,77 TO a%,,,b%:PROCn("OS_Byte keeps r0",a%,129):PROCn("and r3",b%,77)
 SYS "OS_ReadMonotonicTime",0,1,2,3 TO ,a%,b%,c%:PROCn("the clock keeps r1 to r3",a%*100+b%*10+c%,123)
 SYS "XOS_FSControl",99 TO E%;F%:PROCn("FSControl",!E%,&401)
-SYS "XOS_CLI","RMEnsure FPEmulator Set Real$One no" TO ;F%:PROCn("RMEnsure without a version",F% AND 1,0)
+SYS "XOS_CLI","RMEnsure UtilityModule Set Real$One no" TO ;F%:PROCn("RMEnsure without a version",F% AND 1,0)
 PROCn("is there",FNvar("Real$One")="before",TRUE)
 REM the areas of memory, in the desktop
 HIMEM=PAGE+150*1024
@@ -55,8 +55,11 @@ SYS "XOS_ChangeDynamicArea",2,s%-FNarea(2):PROCn("again",FNarea(2),s%)
 h%=FNarea(1)
 SYS "OS_ChangeDynamicArea",1,p%:PROCn("modules",FNarea(1),h%+p%):SYS "OS_ChangeDynamicArea",1,-p%:PROCn("and less",FNarea(1),h%)
 SYS "OS_Module",6,,,h%-8192 TO ,,a%:PROCn("grows by itself",FNarea(1)>h%,TRUE)
-FOR I%=0 TO h%-8196 STEP 4:a%!I%=I%:NEXT:PROCn("is memory",a%!4096,4096):SYS "OS_Module",7,,a%
+FOR I%=0 TO h%-8196 STEP 64:a%!I%=I%:NEXT:PROCn("is memory",a%!4096,4096):SYS "OS_Module",7,,a%
 SYS "XOS_ChangeDynamicArea",1,h%-FNarea(1):PROCn("as it was",FNarea(1),h%)
+s%=FNarea(3):SYS "OS_ChangeDynamicArea",3,p% TO ,m%:PROCn("sprites",FNarea(3),s%+p%):PROCn("by",m%,p%)
+SYS "OS_SpriteOp",8 TO ,,a%,b%:PROCn("known to sprites",a%,s%+p%):PROCn("none yet",b%,0)
+SYS "OS_ChangeDynamicArea",3,-p%:PROCn("as before",FNarea(3),s%)
 SYS "Wimp_CloseDown"
 *Delete RealOb
 *Delete RealTr

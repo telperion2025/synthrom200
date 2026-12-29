@@ -913,7 +913,7 @@ def testmodule():
     a.swi(X | NewLine); a.w(0xE8FD8001)     # LDMFD r13!,{r0,pc}^
     return a.done()
 
-ROMMODULES = 15            # as listed by *Modules
+ROMMODULES = 22            # as listed by *Modules
 
 def modtest():
     """The SWIs, service calls and workspace of the loaded TestMod."""
@@ -1287,7 +1287,7 @@ def spritetest():
         user(letter, 40, name)
         for r, v in zip((3, 4, 5, 6), want): a.eq(letter, r, v)
     a.area('A'); counts('A', 0, 16)
-    a.op('A', 24, 0, b'one', bad=VC); a.error('A', 0x82)
+    a.op('A', 24, 0, b'one', bad=VC); a.error('A', 0x86)      # in the system area
     user('A', 24, b'one', bad=VC); a.error('A', 0x86); user('A', 1, b'one', bad=VC)
     # 10 x 4 pixels of 4 bits: 2 words in a row
     vdu(22, 12); user('B', 15, b'One', 0, 10, 4, 12); counts('B', 1, 16 + 44 + 32)
@@ -1331,6 +1331,10 @@ def spritetest():
     vdu(plot(4, 218, 112), plot(4, 202, 100)); user('G', 14, b'got', 0)
     info('G', b'got', 9, 4, 0, 12); user('G', 41, b'got', 0, 3); a.eq('G', 5, 3)
     user('G', 16, b'got', 0, 202, 100, 220, 104); info('G', b'got', 10, 2, 0, 12)
+    # half outside the screen: the size is that of the box
+    vdu(18, 0, 5, plot(69, 0, 0), plot(69, 8, 4)); user('G', 16, b'edge', 0, -10, -8, 8, 4)
+    info('G', b'edge', 10, 4, 0, 12); user('G', 34, b'edge', 500, 500, 0)
+    points('G', (510, 508, 5), (518, 512, 5)); user('G', 25, b'edge')
     user('G', 41, b'got', 9, 0); a.eq('G', 5, 2); counts('G', 2, 92 + 44 + 16)
     # other sizes and colours, and another depth
     vdu(24, words(0, 0, 1000, 1000), 18, 0, 128)

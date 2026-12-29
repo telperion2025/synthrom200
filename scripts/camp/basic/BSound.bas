@@ -85,6 +85,7 @@ A%=0:SYS "OS_SWINumberFromString",,"Sound_QSchedule" TO A%
 PROCcheck("name of SWI",A%=&401C1)
 
 REM The bell, and OS_Word 7
+OSCLI "FX 212,144":REM as loud as after *Configure Loud
 PROCstart:VDU 7:PROCwait:PROCwave
 PROCcheck("bell "+STR$FNhertz,T%>2500 AND ABS(FNhertz-515)<6)
 PROCstart:SYS "OS_Word",7,O%:PROCwait:PROCwave

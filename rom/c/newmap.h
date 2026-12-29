@@ -17,4 +17,11 @@ u32  new_release(u32 s);
 void new_map_as_old(u8 *p);
 u32  new_option(u32 option);
 u32  new_map_create(u32 d, const char *name);
+u32  new_name(const char *name);
+u32  new_copies(u32 d);
+u32  new_repair(void);
+u32  new_holder(u32 d, u32 at, u32 *spare);
+u32  new_defect(u32 at, u32 spare);
+u32  new_mark(u32 s, u32 n, u32 *used);
+u32  new_unknown(u32 d, const u32 *used);
 u32  floppy_sectors(u32 d);             /* floppy.c */

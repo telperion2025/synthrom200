@@ -12,7 +12,7 @@
 
 #define K_BASE     (RMA_BASE + 0x6300u) /* workspace, as in c/link.ld */
 #define K_SIZE     0x0F00u
-#define K_TABLE    (CI_BASE + 0x40u)
+#define K_TABLE    (CI_BASE + 0x80u)
 #define C_CALLS    0x759F4u     /* ROM offset, as in c/calls.S */
 
 static const char *const kernel_calls[] = {
@@ -30,7 +30,8 @@ static const char *const kernel_calls[] = {
     "kc_disc_map", "kc_address", "kc_set_option",
     "kc_fs_call", "kc_fs_command", "kc_fs_look", "kc_fs_whole", "kc_fs_base",
     "kc_print", "kc_print_char", "kc_print_type", "kc_print_buffer", "kc_print_flush", "kc_print_go",
-    "kc_mode_check",
+    "kc_mode_check", "kc_first_mode", "kc_country_byte", "kc_plug_in", "kc_modules", "kc_help", "kc_tidy",
+    "kc_shown", "kc_set_dir", "kc_mounted", "kc_dismounted", "kc_show_char", "kc_keep_regs", "kc_plot_sprite",
     "kc_redirect", "kc_redirect_start", "kc_redirect_handler", "kc_redirect_none", "kc_alias_lines",
     "kc_obey_line", "kc_obey_end", "kc_closed", "kc_out", "kc_plot", "kc_input_end", "kc_escaped",
     "kc_typed", "kc_next_key", "kc_byte", "kc_readline", "kc_copy_end", "kc_scrolled",
@@ -97,6 +98,10 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     L("cs_word_mouse");
     I(A_MOV_REG(0, 1));
     CALL("kc_word21");
+    B("oc_ret");
+    L("by_country");                            /* 20, 25, 70, 71, 114 and 144 */
+    I(A_MOV_REG(0, 13));
+    CALL("kc_country_byte");
     B("oc_ret");
     L("by_pointer");
     I(A_MOV_REG(0, 1));

@@ -291,13 +291,14 @@ const oserror *k_ram_area(swi_frame *f)
         u32 area = f->r0;
         if (area > 5) return &unknown;
         f->r0 = area == 2 ? SCREEN_END - SCREEN_SIZE : start[area];
+        if (area == 3) { f->r0 = (u32)sprite_area(&f->r1); return 0; }
         f->r1 = area == 1 ? heap_first() + HEAP_MORE : area == 2 ? SCREEN_SIZE
               : area == 5 ? had : 0;
         return 0;
     }
     if (!by) return 0;
-    if (f->r0 != 1 && f->r0 != 2 && f->r0 != 5) return &no_move;
-    if (!W && RUNNING && by > 0) {              /* it may agree */
+    if ((f->r0 < 1 || f->r0 > 3) && f->r0 != 5) return &no_move;
+    if (!W && RUNNING && by > 0 && f->r0 != 3) {              /* it may agree */
         u32 r[11] = { 257, f->r1 };
         if (swi(0x33, r) || r[0]) return &in_use;
     }
@@ -305,8 +306,9 @@ const oserror *k_ram_area(swi_frame *f)
     if (bytes > 0x1000000) bytes = 0x1000000;
     pages = (bytes + size - 1) / size;
     if (by < 0) pages = -pages;
-    moved = size * (f->r0 == 1 ? change_heap(pages) : f->r0 == 2 ? change_screen(pages)
-                                                                  : change_disc(pages));
+    if (f->r0 == 3) moved = sprite_change(pages * (int)size);
+    else moved = size * (f->r0 == 1 ? change_heap(pages) : f->r0 == 2 ? change_screen(pages)
+                                               : change_disc(pages));
     f->r1 = moved;
     if (moved) {
         os(OS_ServiceCall, 0, 0x4E, 0, 0);      /* Service_MemoryMoved */

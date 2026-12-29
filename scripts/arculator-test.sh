@@ -29,7 +29,7 @@
 #      start of RAM, 640x256 1bpp) line for line, so nothing overlays the text;
 #   5. types HEAP (Shift held) + Return: the line buffer must hold "HEAP" and
 #      the error number must be 6 (Unknown command); then types help +
-#      Return: *HELP must list its 4 command names.
+#      Return: *HELP must list the 4 things it tells about.
 # Exit status is non-zero if any marker differs, the screen is blank, or a
 # typed command does not behave as above.
 # The pixel check only catches a blank screen; look at the PNGs as well.
