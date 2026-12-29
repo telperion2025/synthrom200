@@ -125,6 +125,7 @@ static void keep_environment(void)
     t->running = RUNNING;
     t->obey = OBEYING;
     t->app_end = APP_END;
+    redirect_keep(t->redirect);
 }
 static void set_environment(void)
 {
@@ -133,6 +134,7 @@ static void set_environment(void)
     RUNNING = t->running;
     OBEYING = t->obey;
     APP_END = t->app_end;
+    redirect_set(t->redirect);
 }
 static int room_for_stack(task *t)
 {
@@ -180,8 +182,7 @@ static void start_wimp(void)
 /* The mode, colours and keys of the desktop, for the first task. */
 static void start_screen(void)
 {
-    os(OS_Byte, 4, 2, 0, 0);                    /* cursor keys: codes */
-    os(OS_Byte, 225, 0xC0, 0, 0);               /* and function keys */
+    desktop_keys(1);
     os(OS_Byte, 229, 1, 0, 0);                  /* no Escape */
     if (BLOCK(36) != config_wimp_mode()) {
         os(0x100 + 22, 0, 0, 0, 0);
@@ -197,14 +198,13 @@ static void stop_wimp(void)
     set_slot(t, ~0u);
     slot_changed();
     if (W->width) {
-        os(OS_Byte, 4, 0, 0, 0);
-        os(OS_Byte, 225, 1, 0, 0);
         os(OS_Byte, 229, 0, 0, 0);
         os(OS_Byte, 106, 0, 0, 0);
         os(0x100 + 22, 0, 0, 0, 0);
         os(OS_WriteC, config_mode(), 0, 0, 0);
     }
     command_window(~0u);
+    if (W->width) desktop_keys(0);
     give_back(W->sprites);
     give_back((void *)W->template);
     give_back(t->stack);
@@ -254,6 +254,7 @@ static void schedule(void);
 static void end_task(void)
 {
     task *t = W->now, *parent = t->parent, **p;
+    k_redirect_none();
     command_window(0);
     if (W->width && (BLOCK(36) & 0x7F) != (u32)W->mode) {
         os(0x100 + 22, 0, 0, 0, 0);
@@ -297,9 +298,9 @@ static void rest_of_commands(err e)
     for (;;) {
         u32 r[11] = { 255, (u32)t->line, 0 };
         if (e) {
-            report_error(e, 1, t->name);
-            r[2] = 1;
+            r[2] = 1;                           /* no more, and nowhere else to */
             swi(OS_Word, r);
+            report_error(e, 1, t->name);
             return;
         }
         e = swi(OS_Word, r);
@@ -325,6 +326,7 @@ static void run_task(void)
 void k_program_end(int why)
 {
     oserror e;
+    redirect_program_end();
     fs_restore();
     if (!W) return;
     if (!W->tasks->next) {                      /* the prompt goes on */
@@ -404,9 +406,14 @@ err desktop_starts(void)
 void desktop_ends(void)
 {
     task *t;
+    u32 mine[3];
     while ((t = W->now == W->tasks ? W->tasks->next : W->tasks)) {
         task **p;
         use_task(t);
+        redirect_keep(mine);
+        redirect_set(t->redirect);
+        k_redirect_none();
+        redirect_set(mine);
         forget_windows(t);
         drop_events(t);
         set_slot(t, 0);
@@ -428,6 +435,7 @@ static err initialise(u32 *r)
     for (n = 0; name[n] >= ' ' && n < sizeof t->name - 1; n++) t->name[n] = name[n];
     t->name[n] = 0;
     command_window(~0u);
+    redirect_off();
     if (!W->width) start_screen();
     t->known = 1;
     r[0] = 200;

@@ -90,7 +90,7 @@ struct task {
     int reason;                                 /* what Wimp_Poll returns */
     u32 sp, usr[2];                             /* see task_switch */
     u32 room, *stack;
-    u32 env[ENV_WORDS], running, obey, app_end;
+    u32 env[ENV_WORDS], running, obey, app_end, redirect[3];
     char line[256];
 };
 

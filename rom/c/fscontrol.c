@@ -114,7 +114,9 @@ fsystem *fs_called(const char *s, u32 n)
 {
     u32 i = place(s, n);
     if (i < MODULES) return systems[i];
-    return is_name(printer_device.name, s, n) ? (fsystem *)&printer_device : 0;
+    for (i = 0; i < DEVICES; i++)
+        if (is_name(devices[i].name, s, n)) return (fsystem *)&devices[i];
+    return 0;
 }
 /* The number of the filing system s, of n characters, or 0 */
 u32 fs_number_of(const char *s, u32 n)
@@ -129,7 +131,8 @@ static const char *name_of(u32 number)
     u32 i;
     if (number == ADFS) return "adfs";
     if (number == RAMFS) return "ram";
-    if (number == (printer_device.info & 0xFF)) return printer_device.name;
+    for (i = 0; i < DEVICES; i++)
+        if (number == (devices[i].info & 0xFF)) return devices[i].name;
     for (i = 0; i < MODULES; i++)
         if (systems[i] && (systems[i]->info & 0xFF) == number) return systems[i]->name;
     return 0;

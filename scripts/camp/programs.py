@@ -19,6 +19,7 @@ DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
     f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'fs', 'drive0', 'drive1', 'drive4', 'drive5'))
 FDISC = f'{camp.OUT}/format.adf'
 ODISC = f'{camp.OUT}/commands.adl'
+RDISC = f'{camp.OUT}/redirect.adl'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELP = ['*Help <subject> tells about a command or a module, or:', '  *Help Commands',
         '  *Help FileCommands', '  *Help Modules', '  *Help Syntax']
@@ -26,7 +27,8 @@ HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
 # <Stop>: do not press Return; <Enter>: press it; <Wait>: for 8 seconds.
 # <Alt-[>, <Alt-S-c>, <Alt-233>: see Session.alt().
-KEYS = re.compile(r'<(Left|Right|BackSpace|Delete|Escape|Ctrl-U|Ctrl-B|Ctrl-C|F1|F12|Hold-h|Enter|Wait|Stop|Caps_Lock|Alt-(?:S-)?(?:\d+|.))>')
+# <Copy>, <Shift-F1>, <Ctrl-Shift-F1>.
+KEYS = re.compile(r'<(Left|Right|Up|Down|Copy|Prior|Next|Insert|BackSpace|Delete|Escape|Ctrl-[UBCD]|(?:Ctrl-)?(?:Shift-)?F\d+|Hold-h|Enter|Wait|Stop|Caps_Lock|Alt-(?:S-)?(?:\d+|.))>')
 def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None, of=None):
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
@@ -167,7 +169,9 @@ CHECKS = [
     # line editing
     ('hzz<BackSpace><Delete>elpx<Delete>', HELP, 'help'),
     ('xyz<Ctrl-U>Hello', HELLO, 'Hello'),
-    ('Hlxo<Left><Delete><Left>ex<BackSpace><Right>l', HELLO, 'Hello'),
+    # copied from the line above; the cursor keys do not move in the line
+    (['|       lo there', 'echo Hel<Up>' + '<Copy>' * 5 + '<Right>' * 2 + '<Copy><Delete>'],
+     ['* echo Hello th', 'Hello th'], '|       lo there'),
     ('a' * 90 + '<BackSpace>' * 85 + '<Ctrl-U>Hello', HELLO, 'Hello'),      # over two rows
     ('hel<Escape><Stop>', ['Escape'], 'hel'),
     # filing system commands that only read
@@ -588,7 +592,7 @@ BASIC_CHECKS = [
      'echo éàüôñåç Éx'),
     ('echo <Alt-S-v>q<Alt-S-b> <Alt-163>5 <Alt-S-c><Alt-a><Alt-S-a><Alt-65><Alt-419>',
      ['“q” £5 ©æÆA£'], 'echo “q” £5 ©æÆA£'),
-    ('echo <Alt-140>b<Left><Left>c<Right>d<Alt-144><BackSpace>', ['c…db'], 'echo c…db'),
+    ('echo <Alt-140>bd<Alt-144><BackSpace>', ['…bd'], 'echo …bd'),
     ('echo <Caps_Lock><Alt-a><Alt-q><Alt-b><Alt-[>e<Alt-s><Caps_Lock>e', ['ÆŒ’Éße'], 'echo ÆŒ’Éße'),
     (['BASIC -quit BAlt', 'a<Alt-[>E<Alt-]>A<Alt-140><Alt-S-v><F1><Alt-;>Ib<Enter><Wait><Stop>', 'show BAlt$Result'],
      ['BAlt$Result : Alt passed'], 'show BAlt$Result'),
@@ -759,6 +763,101 @@ JAM_CHECKS = [
     ('copy MemFS printer: ~c~v', []),                   # to nowhere
 ]
 
+# Redirection.  RdTest calls the SWIs; these are about programs, Obey files,
+# the keyboard and the screen.
+REDIRECT_CHECKS = [
+    ('RdTest', ['Redirection: 274 right, 0 wrong'], None),   # it clears the screen
+    ('Hello { > Out }', []),
+    ('Hello { >> Out }', []),
+    ('type Out', HELLO + HELLO),
+    ('LineTest { < Lines > Out }', []),
+    ('type Out', ['Name? abcdefgh|G|G|G', 'Read [abcdefgh]']),
+    # an error is for the screen, and ends the redirection
+    ('nosuch { > Out }', ['Unknown command']),
+    ('GenErr { > Out }', ['Error from a program']),
+    ('Fault { > Out }', ['Abort on data transfer at &00008004']),
+    ('echo a { > Out }{ < None }', ['File not found']),
+    ('echo a { > adfs::7.Out }', ['Disc not found']),
+    ('type Out', []),
+    # Obey files, one in another
+    ('One { > Out }', []),
+    ('type Out', ['one'] + HELLO + ['two']),
+    ('Two { > Out }', []),
+    ('type Out', ['start', 'one'] + HELLO + ['two', 'end']),
+    ('type Out2', ['one'] + HELLO + ['two']),
+    ('type Out3', HELLO),
+    ('Bad { > Out }', ['Unknown command']),
+    ('type Out', ['one']),
+    ('One', ['one'] + HELLO + ['two']),
+    # all of a line, an alias, a device that is a file
+    ('if 1 = 1 then echo yes { > Out }', []),
+    ('set Alias$Both echo %0|Mecho %1', []),
+    ('Both 1 2 { >> Out }', []),
+    ('type Out', ['yes', '1', '2']),
+    ('Both 3 4', ['3', '4']),
+    ('set Alias$Wrong nosuch|Mecho never', []),
+    ('Wrong', ['Unknown command']),
+    ('set Alias$Self Self { > null: }|Mecho never', []),
+    ('Self', ['Too many aliases']),
+    ('set Alias$Self Self|MSelf', []),
+    ('Self', ['Too many aliases']),
+    ('set Alias$Self echo again|MSelf', []),
+    ('Self { > null: }', ['Too many aliases']),
+]
+# The keyboard and the screen, on the same disc
+KEY_CHECKS = [
+    ('copy Codes vdu: ~c~v<Enter>', ['a|b|Aé|?|M|Jnext|M|J*'], 'copy Codes vdu: ~c~v'),
+    ('echo x { > rawvdu: }', ['x']),
+    ('echo x { > null: }', []),
+    ('type kbd: { > Out }<Enter>typed<Enter>lines<Enter><Ctrl-D>', [], 'type kbd: { > Out }'),    # what is typed is output
+    ('type Out', ['typed', 'typed', 'lines', 'lines', '|D']),
+    (['LineTest { < kbd: }', 'xyz'], ['Name? xyz', 'xyz', 'Read [xyz]'], 'LineTest { < kbd: }'),
+    (['LineTest { < rawkbd: }', 'xyz'], ['Name? xyz', 'Read [xyz]'], 'LineTest { < rawkbd: }'),
+    ('type kbd:<Enter>abc<Escape><Stop>', ['abc', 'Escape'], 'type kbd:'),
+    # function keys
+    ('fx225 1', []),
+    ('key 1 echo one|M', []),
+    ('key 12 echo left|M', []),
+    ('key 15 echo up|M', []),
+    ('<F1><Stop>', ['one'], 'echo one'),
+    ('fx4 2', []),
+    ('<Left><Stop>', ['left'], 'echo left'),
+    ('<Up><Stop>', ['up'], 'echo up'),
+    ('fx4', []),
+    ('fx226 65', []),
+    ('fx227 97', []),
+    ('fx228 48', []),
+    ('echo <Shift-F1><Ctrl-F2><Ctrl-Shift-F3>', ['Bc3'], 'echo Bc3'),
+    ('fx225 81', []),
+    ('echo <F1><F2>', ['RS'], 'echo RS'),
+    ('fx225 1', []),
+    # the disc gets full
+    ('type Lots { > Out }', ['Disc full']),
+    ('delete Out', []),
+    ('Hello', HELLO),
+]
+REDIRECT_FILES = {
+    'One': (0xFEB, b'echo one\nHello\necho two\n'), 'Bad': (0xFEB, b'echo one\nnosuch\necho two\n'),
+    'Two': (0xFEB, b'echo start\nOne { > Out2 }\nOne\nHello { > Out3 }\necho end\n'),
+    'Lines': (0xFFF, b'abcdefghijk\rmore\r'), 'Codes': (0xFFF, b'a|b\x01\xe9\x7f\r\nnext\r\n'),
+    'Lots': (0xFFF, b'all work and no play\n' * 600)}
+
+def redirecting():
+    """Redirection, the devices, and the function keys."""
+    made = progs.build()
+    files = {**{n: made[n] for n in ('LineTest', 'GenErr', 'Fault')},
+             'RdTest': compiled('fs')['RdTest'], **REDIRECT_FILES}
+    mkadfs.build(RDISC, files)
+    room = mkadfs.check_disc(RDISC)['free'] * 256       # 8K of it are left
+    mkadfs.build(RDISC, {**files, 'Fill': (0xFFD, bytes(room - 8192))})
+    res = session('a3000_1m', RDISC, 'redirect', REDIRECT_CHECKS)
+    res += session('a3000_1m', RDISC, 'keys', KEY_CHECKS)
+    d = mkadfs.check_disc(RDISC)
+    ok = sound(d) and {'Out2', 'Out3'} < set(d['names']['$']) and 'Out' not in d['names']['$']
+    res.append(dict(cmd='directories and free space after redirection', ok=ok, out=d))
+    print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
+    return res
+
 def printing(disc):
     """Two sessions with a printer, and what it got."""
     res = session('a3000_1m', disc, 'printing', PRINT_CHECKS, env=dict(ARC_PRINTER=PRINTER))
@@ -812,8 +911,18 @@ def type_line(s, line):
     for i, part in enumerate(KEYS.split(line)):
         if i % 2 == 0:
             s.type(part)
-        elif part.startswith('Ctrl-'):
+        elif re.fullmatch('Ctrl-[A-Z]', part):
             s.combo('Control_L', part[-1].lower())
+        elif re.search('-F\\d', part):
+            *held, key = part.split('-')
+            held = [{'Ctrl': 'Control_L', 'Shift': 'Shift_L'}[h] for h in held]
+            for h in held:
+                s._x('keydown', h); time.sleep(0.1)
+            s.tap(key)
+            for h in held:
+                s._x('keyup', h); time.sleep(0.1)
+        elif part == 'Copy':                            # where Arculator has it
+            s.tap('End')
         elif part.startswith('Alt-'):
             s.alt(part[4:])
         elif part == 'Hold-h':
@@ -1145,7 +1254,7 @@ def commands():
     return (session('a3000_1m', ODISC, 'commands', COMMAND_CHECKS)
             + session('a3000_1m', ODISC, 'configure', CONFIGURE_CHECKS))
 
-PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands)
+PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

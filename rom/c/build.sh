@@ -31,7 +31,7 @@ flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
 objects= jobs=
 for name in basicmod calls crt basic expr tokens assembler fp kernel config path disc hard floppy newmap ramdisc \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
-            printer desktopmod manager filer \
+            printer redirect keys desktopmod manager filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \
@@ -43,7 +43,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config path
         # The functions of the C library keep the condition flags and r10.
         # shellcheck disable=SC2086
         {
-            case $name in clibtext|clibmath) more= ;; *) more=-Os ;; esac
+            case $name in clibmath) more= ;; *) more=-Os ;; esac
             $CC $flags $more -ffixed-r10 -fno-optimize-sibling-calls \
                 -S -o "$tmp/$name.s" "$name.c"
             sed -e 's/^\tmov\(..\)\{0,1\}\tpc, lr/\tmovs\1\tpc, lr/' \
@@ -53,7 +53,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config path
         } &
         jobs="$jobs $!"
     else
-        case $name in fp|real|realfn) more=-ffixed-r10 ;; basic|expr|fontdraw|wimpdraw) more= ;; *) more=-Os ;; esac
+        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 -Os" ;; basic|expr) more= ;; *) more=-Os ;; esac
         # shellcheck disable=SC2086
         $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"

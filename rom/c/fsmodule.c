@@ -35,8 +35,9 @@ static err call(fsystem *s, u32 which, u32 *r)
 {
     u32 raised = RAISED;
     err e;
-    if (s == &printer_device ? which == FUNC : s != &desk_device && !s->entry[which]) return E(not_there);
-    e = s == &printer_device ? printer_call(which, r) : s == &desk_device ? desk_call(which, r) : fs_enter(s->entry[which], s->private, r);
+    if (is_device(s) ? which == FUNC : s != &desk_device && !s->entry[which]) return E(not_there);
+    e = is_device(s) ? device_call(s, which, r) : s == &desk_device ? desk_call(which, r)
+      : fs_enter(s->entry[which], s->private, r);
     RAISED = raised;                            /* those it has dealt with */
     return e;
 }
@@ -533,6 +534,7 @@ static err close_stream(u32 i)
     if (EXEC_FILE == i + 1) EXEC_FILE = 0;
     if (SPOOL_FILE == i + 1) SPOOL_FILE = 0;
     if (PRINTER_FILE == i + 1) PRINTER_FILE = 0;
+    k_closed(i + 1);
     if (o->size) {
         first = keep(ERROR, flush(o));
         if (o->flags & CHANGED && (e = args(o, 3, EXTENT(i), 0, r)) && !first)

@@ -196,8 +196,6 @@ u32 k_print_buffer(u32 why, u32 c)
 
 /* ---- the device printer: ---- */
 
-const fsystem printer_device = { .info = 14 | OPEN_ANY | NULL_NAMES, .name = "printer" };
-
 /* What is after # -> its number */
 static err special(const char *s, u32 *type)
 {
@@ -225,7 +223,7 @@ static err device_put(u32 type, u32 c)
     os(OS_Byte, 126, 0, 0, 0);
     return E(escape);
 }
-/* As a routine of a filing system in a module: see call() of fsmodule.c. */
+/* As a routine of a filing system in a module: from redirect.c */
 err printer_call(u32 which, u32 *r)
 {
     const u8 *p;

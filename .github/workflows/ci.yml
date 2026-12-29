@@ -79,6 +79,35 @@ jobs:
       - name: Look at the modes that need other monitors
         if: success() || failure()
         run: python3 scripts/camp/programs.py modes
+      - name: Upload Arculator screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: arculator-out-discs
+          path: |
+            arculator-out/
+            camp-out/
+
+  # Redirection, the devices and the function keys
+  redirecting:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Arculator build and test dependencies
+        run: |
+          # the runner image's Microsoft package source is not needed and sometimes fails (403)
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y build-essential autoconf automake libtool \
+            libsdl2-dev libwxgtk3.2-dev zlib1g-dev xvfb xdotool imagemagick \
+            python3-pil binutils-arm-none-eabi libmpc3 libmpfr6
+      - name: Build the ROM
+        run: make verify-rom
+      - name: Build Arculator and try it
+        run: sh scripts/arculator-test.sh
+      - name: Redirect commands and use the devices and function keys
+        run: python3 scripts/camp/programs.py redirecting
       - name: Type the commands of the other modules and the settings
         if: success() || failure()
         run: python3 scripts/camp/programs.py commands
@@ -86,7 +115,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: arculator-out-discs
+          name: arculator-out-redirecting
           path: |
             arculator-out/
             camp-out/

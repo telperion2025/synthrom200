@@ -9,7 +9,7 @@
 #include "kernel.h"
 #include "command.h"
 
-#define IN_ROM  ((u32 **)0x03826000)            /* all in the ROM, 0 at the end */
+extern u32 *IN_ROM[];                           /* all in the ROM, 0 at the end */
 #define ROM     0x03800000u
 #define CMOS    ((u8 *)0xD00)
 #define PROGRAM WORD(0x1A1C)                    /* not 0: one is running */

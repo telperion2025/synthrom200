@@ -37,7 +37,7 @@
 #define MH_NAMES   0x24u
 
 /* The modules written in C (c/): their addresses, 0, and their code. */
-#define CI_BASE    0x26000u     /* ROM offset, as in c/link.ld */
+#define CI_BASE    0x25800u     /* ROM offset, as in c/link.ld */
 #define CI_END     0x70000u
 #define CI_LOW     0x100u       /* and the rest of it */
 #define CI_LOW_END 0xD400u
@@ -103,6 +103,7 @@ static const struct { uint32_t at, end; const uint32_t *code; size_t size; } c_p
     { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 } };
 static void md_c_image(uint32_t *rom, uint32_t end)
 {
+    if (getenv("SIZES")) fprintf(stderr, "code ends at %X\n", end - ROM_BASE_ADDR);
     if (end > ROM_BASE_ADDR + CI_BASE) {
         fprintf(stderr, "modules: no room for the C code\n");
         exit(1);

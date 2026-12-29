@@ -312,7 +312,7 @@ void country_reset(void)
     if (usual() != UK) country_byte(0);
 }
 /* What ../bytes.h leaves to C.  r1 and r2 are the results. */
-void k_byte(swi_frame *f)
+void k_country_byte(swi_frame *f)
 {
     u32 a = f->r1 & 0xFF;
     switch (f->r0 & 0xFF) {

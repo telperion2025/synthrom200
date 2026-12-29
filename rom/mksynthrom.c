@@ -552,15 +552,18 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
  * Left Shift &4C, Right Shift &58, Left Ctrl &3B, Right Ctrl &61, Alt &5E,
  * Alt Gr &60, Caps Lock &5D.  All are below &80, so bit 7 can mark release
  * and the shifted table at +&80 never overlaps the unshifted one. */
-/* Cursor keys and Copy.  They edit the line in OS_ReadLine; at other times
- * they are ignored, or are characters &87 to &8B after *FX 4,1. */
+/* From &80 on, but for the pound and currency signs, these are codes that the
+ * keyboard buffer has for keys; c/keys.c changes them if Shift or Ctrl is down,
+ * and says what they stand for. */
 #define KEY_COPY  0x8B
 #define KEY_LEFT  0x8C
 #define KEY_RIGHT 0x8D
 #define KEY_DOWN  0x8E
 #define KEY_UP    0x8F
-/* Function keys: Print, then F1 to F12.  OS_ReadC types out Key$n. */
-#define KEY_F0    0x90
+#define KEY_PAGE_DOWN 0x9E
+#define KEY_PAGE_UP   0x9F
+#define KEY_INSERT    0xCD
+#define KEY_F(n)  ((n) < 10 ? 0x80 + (n) : 0xC0 + (n))      /* 0: Print */
 static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 0x5F,' ',' '},
     { 0x11,'1','!'},
@@ -638,19 +641,22 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 0x63,KEY_DOWN,KEY_DOWN},
     { 0x59,KEY_UP,KEY_UP},
     { 0x35,KEY_COPY,KEY_COPY},
-    { 0x0D,KEY_F0,KEY_F0} /* Print */,
-    { 0x01,KEY_F0+1,KEY_F0+1},
-    { 0x02,KEY_F0+2,KEY_F0+2},
-    { 0x03,KEY_F0+3,KEY_F0+3},
-    { 0x04,KEY_F0+4,KEY_F0+4},
-    { 0x05,KEY_F0+5,KEY_F0+5},
-    { 0x06,KEY_F0+6,KEY_F0+6},
-    { 0x07,KEY_F0+7,KEY_F0+7},
-    { 0x08,KEY_F0+8,KEY_F0+8},
-    { 0x09,KEY_F0+9,KEY_F0+9},
-    { 0x0A,KEY_F0+10,KEY_F0+10},
-    { 0x0B,KEY_F0+11,KEY_F0+11},
-    { 0x0C,KEY_F0+12,KEY_F0+12},
+    { 0x0D,KEY_F(0),KEY_F(0)} /* Print */,
+    { 0x01,KEY_F(1),KEY_F(1)},
+    { 0x02,KEY_F(2),KEY_F(2)},
+    { 0x03,KEY_F(3),KEY_F(3)},
+    { 0x04,KEY_F(4),KEY_F(4)},
+    { 0x05,KEY_F(5),KEY_F(5)},
+    { 0x06,KEY_F(6),KEY_F(6)},
+    { 0x07,KEY_F(7),KEY_F(7)},
+    { 0x08,KEY_F(8),KEY_F(8)},
+    { 0x09,KEY_F(9),KEY_F(9)},
+    { 0x0A,KEY_F(10),KEY_F(10)},
+    { 0x0B,KEY_F(11),KEY_F(11)},
+    { 0x0C,KEY_F(12),KEY_F(12)},
+    { 0x1F,KEY_INSERT,KEY_INSERT},
+    { 0x21,KEY_PAGE_UP,KEY_PAGE_UP},
+    { 0x36,KEY_PAGE_DOWN,KEY_PAGE_DOWN},
 };
 #define R2_KEYMAP_OFF       0x72000u
 #define R2_ACCENTS_OFF      0x74B80u       /* latin1_accents */
@@ -1674,7 +1680,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SUB_REG(5, 5, 9); pc += 4;             /* r5 = usable logical pages */
     ra_add_lit(&ra, "cam_ptr_lit", 6, 15, rom, &c, &pc); /* literal: CAM tables */
     *c++ = A_SUB_IMM(9, 10, 1); pc += 4;
-    *c++ = A_ADD_REG_LSL(6, 6, 9, 10); pc += 4;     /* table for this page size */
+    *c++ = A_ADD_REG_LSL(6, 6, 9, 9); pc += 4;      /* table for this page size */
     *c++ = A_MOV_IMM(7, 0x38); pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20); pc += 4;            /* r7 = ROM/CAM window */
     *c++ = A_CMP_IMM(5, 0); pc += 4;
@@ -1756,12 +1762,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     uint32_t s1_nops_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = R2_MEMC_CTRL_NOPS; pc += 4;
     ra_patch_val(&ra, "s1_memc_nops", s1_nops_pc);
-    /* Three 256-entry CAM tables (1 KiB apart) for page-size codes 1, 2, 3.
-     * Entry p is for physical page p + (32K / page size). */
+    /* CAM tables for the page-size codes: 128 entries for 1 and 2, which are
+     * used up to 1 and 2 MB, and 256 for 3.  Entry p is for physical page p + (32K / page size). */
     uint32_t cam_table_pc = ra_label(&ra, "cam_table_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     for (int code = 1; code <= 3; code++) {
         uint32_t skip = 8u >> code, maxp = (code == 3) ? 256u : 128u;
-        for (uint32_t p = 0; p < 256; p++) {
+        for (uint32_t p = 0; p < maxp; p++) {
             *c++ = (p + skip < maxp) ? r2_cam_word_ps(code,
                 r2_logical_of(code, (p + skip) << (12 + code)) >> (12 + code), p + skip) : 0xffffffffu;
             pc += 4;
@@ -2825,12 +2831,13 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_CMP_R(0, 7);           pc += 4;
     ra_branch(&ra, "sup_noerr", 0x0A000000u, rom, &c, &pc);
     ra_label(&ra, "sup_show_err", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    *c++ = A_MOV_IMM(0, 0xFF);      pc += 4;   /* no more of an *Obey file, nor */
+    *c++ = A_MOV_IMM(2, 1);         pc += 4;   /* of where its output went */
+    *c++ = A_SWI(OS_Word | OS_X);   pc += 4;
+    *c++ = A_MOV_IMM(3, 0x1A00);    pc += 4;
     *c++ = A_LDR(0, 3, 4);          pc += 4;   /* message pointer */
     *c++ = A_SWI(OS_Write0); pc += 4;   /* print message */
     *c++ = A_SWI(OS_NewLine); pc += 4;
-    *c++ = A_MOV_IMM(0, 0xFF);      pc += 4;   /* no more of an *Obey file */
-    *c++ = A_MOV_IMM(2, 1);         pc += 4;
-    *c++ = A_SWI(OS_Word | OS_X);   pc += 4;
     ra_label(&ra, "sup_noerr_pc", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     ra_patch_sym(&ra, "sup_noerr", "sup_noerr_pc");
     /* The next command of an *Obey file, if there is one. */
@@ -3111,6 +3118,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         *c++ = A_LDR(0, 3, 28);            pc += 4;   /* program running? */
         *c++ = A_CMP_IMM(0, 0);            pc += 4;
         oc_to(&ra, 0x1B000000u, "oc_error_handler", rom, &c, &pc);
+        oc_to(&ra, 0xEB000000u, "kc_redirect_none", rom, &c, &pc);
         *c++ = A_MOV_IMM(9, 0x38);         pc += 4;
         *c++ = A_MOV_LSL(9, 9, 20);        pc += 4;
         *c++ = A_ADD_IMM(9, 9, R2_FAULT_MSG_OFF & 0xFF0000u); pc += 4;
@@ -4432,6 +4440,11 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
      * command string, and call the command handler. */
     uint32_t cli_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_REG(4, 0);         pc += 4;   /* command string */
+    /* With "{ > file }" or the like, c/redirect.c does the rest of it as a
+     * command of its own. */
+    oc_to(&ra, 0xEB000000u, "kc_redirect", rom, &c, &pc);
+    *c++ = A_CMN_IMM(0, 1);         pc += 4;
+    oc_to(&ra, 0x1A000000u, "ks_end", rom, &c, &pc);
     oc_to(&ra, 0xEB000000u, "st_begin", rom, &c, &pc);
     uint32_t cli_again_pc = ra_label(&ra, "cli_again", pc);   /* do r4 instead */
     {   /* skip spaces; a blank command (NUL/CR/LF) does nothing */
@@ -6162,63 +6175,16 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_branch(&ra, "i_kf_alt_none", 0x8A000000u, rom, &c, &pc);
     *c++ = A_CMP_IMM(1, 0xFF); pc += 4;
     ra_branch(&ra, "i_kf_done_136", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_LDRB(3, 4, 12); pc += 4;
-    *c++ = A_TST_IMM(3, 4); pc += 4;
-    ra_branch(&ra, "i_kf_noc", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(1, 0x61); pc += 4;
-    ra_branch(&ra, "i_kf_c1", 0xBA000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(1, 0x7A); pc += 4;
-    ra_branch(&ra, "i_kf_c2", 0xCA000000u, rom, &c, &pc);
-    *c++ = A_SUB_IMM(1, 1, 0x20); pc += 4;
-    uint32_t kf_c1_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(1, 0x40); pc += 4;
-    ra_branch(&ra, "i_kf_c3", 0xBA000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(1, 0x5F); pc += 4;
-    ra_branch(&ra, "i_kf_c4", 0xCA000000u, rom, &c, &pc);
-    *c++ = A_AND_IMM(1, 1, 0x1F); pc += 4;
-    uint32_t kf_noc_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(1, 0x80); pc += 4;
-    ra_branch(&ra, "i_kf_plain", 0x3A000000u, rom, &c, &pc);
-    *c++ = A_CMP_IMM(1, KEY_F0); pc += 4;
-    ra_branch(&ra, "i_kf_function", 0x2A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(3, RMA_BASE); pc += 4;
-    *c++ = A_ADD_IMM(3, 3, OC_STATE - RMA_BASE); pc += 4;
-    *c++ = A_LDR(3, 3, 8); pc += 4;           /* in OS_ReadLine? */
-    *c++ = A_CMP_IMM(1, KEY_LEFT); pc += 4;
-    *c++ = COND_NE(A_CMP_IMM(1, KEY_RIGHT)); pc += 4;
-    *c++ = COND_NE(A_MOV_IMM(3, 0)); pc += 4;
-    *c++ = A_CMP_IMM(3, 0); pc += 4;
-    ra_branch(&ra, "i_kf_in_line", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_MOV_IMM(3, RMA_BASE); pc += 4;
-    *c++ = A_ADD_IMM(3, 3, VD_BASE - RMA_BASE); pc += 4;
-    *c++ = A_LDRB(3, 3, BY(237)); pc += 4;
-    *c++ = A_SUB_IMM(1, 1, KEY_LEFT - 0x88); pc += 4;
-    *c++ = A_CMP_IMM(3, 0); pc += 4;          /* or are they characters? */
-    ra_branch(&ra, "i_kf_nocursor", 0x0A000000u, rom, &c, &pc);
-    ra_patch_val(&ra, "i_kf_plain", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
-    ra_patch_val(&ra, "i_kf_in_line", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
-    ra_patch_val(&ra, "i_kf_function", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
-    ra_patch_val(&ra, "i_kf_literal", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
+    /* c/keys.c puts it into the buffer: r1 = character, r2 = key, r6 = 1 if it
+     * was made with Alt */
     uint32_t kf_typed = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDRB(2, 4, 8); pc += 4;
-    *c++ = A_CMP_IMM(2, 32); pc += 4;
-    ra_branch(&ra, "i_kf_done_148", 0xAA000000u, rom, &c, &pc);
-    /* Insert at (read index + count) & 31.  OS_ReadC and the OS_Byte
-     * buffer calls dequeue from +4, so +4 is the read index here too. */
-    *c++ = A_LDRB(3, 4, 4); pc += 4;
-    *c++ = A_ADD_REG(3, 3, 2); pc += 4;
-    *c++ = A_AND_IMM(3, 3, 31); pc += 4;
-    *c++ = A_ADD_IMM(5, 4, 0x10); pc += 4;
-    *c++ = A_STRB_REG(1, 5, 3); pc += 4;
-    *c++ = A_LDR(0, 4, KA_LITERAL); pc += 4;        /* a bit for each place: */
-    *c++ = A_MOV_IMM(5, 1); pc += 4;                /* no key has this code */
-    *c++ = A_MOV_LSL_REG(5, 5, 3); pc += 4;
-    *c++ = A_BIC_REG(0, 0, 5); pc += 4;
-    *c++ = A_CMP_IMM(6, 1); pc += 4;
-    *c++ = COND_EQ(A_ORR_REG(0, 0, 5)); pc += 4;
-    *c++ = A_STR(0, 4, KA_LITERAL); pc += 4;
-    *c++ = A_ADD_IMM(2, 2, 1); pc += 4;
-    *c++ = A_STRB(2, 4, 8); pc += 4;
+    ra_patch_val(&ra, "i_kf_literal", kf_typed);
+    *c++ = A_MOV_REG(0, 1); pc += 4;
+    *c++ = A_MOV_REG(1, 2); pc += 4;
+    *c++ = A_MOV_REG(2, 6); pc += 4;
+    *c++ = A_STMDB(13, 0x1000u); pc += 4;
+    oc_to(&ra, 0xEB000000u, "kc_typed", rom, &c, &pc);
+    *c++ = A_LDMIA(13, 0x1000u); pc += 4;
     ra_branch(&ra, "i_kf_done_184", 0xEA000000u, rom, &c, &pc);
     uint32_t kf_ctrl_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_LDRB(3, 4, 12); pc += 4;
@@ -6405,7 +6371,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_hi_100", kf_hi);
     ra_patch_val(&ra, "i_kf_load_116", kf_load);
     ra_patch_val(&ra, "i_kf_done_136", kf_done);
-    ra_patch_val(&ra, "i_kf_nocursor", kf_done);
     ra_patch_val(&ra, "i_kf_ctrl_44", kf_ctrl_pc);
     ra_patch_val(&ra, "i_kf_ctrl_48", kf_ctrl_pc);
     ra_patch_val(&ra, "i_kf_alt_52", kf_alt_pc);
@@ -6424,12 +6389,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_kf_clalt_done", kf_done);
     ra_patch_val(&ra, "i_kf_alt_none", kf_done);
     ra_patch_val(&ra, "i_kf_typed", kf_typed);
-    ra_patch_val(&ra, "i_kf_noc", kf_noc_pc);
-    ra_patch_val(&ra, "i_kf_c1", kf_c1_pc);
-    ra_patch_val(&ra, "i_kf_c2", kf_c1_pc);
-    ra_patch_val(&ra, "i_kf_c3", kf_noc_pc);
-    ra_patch_val(&ra, "i_kf_c4", kf_noc_pc);
-    ra_patch_val(&ra, "i_kf_done_148", kf_done);
     ra_patch_val(&ra, "i_kf_done_184", kf_done);
     ra_patch_val(&ra, "i_kf_done_200", kf_done);
     ra_patch_val(&ra, "i_kf_done_216", kf_done);
