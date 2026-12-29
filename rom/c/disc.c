@@ -731,7 +731,7 @@ void k_name(const char *s, char *to)
         } else if (ram != fs_group(CSD)) {
             /* A file of a filing system that is not there does not exist: programs
              * ask for some, to see if there are any. */
-            missing = ram == NO_SYSTEM && (u8)*p > ' ' ? 0 : NO_DISC;
+            missing = ram == NO_SYSTEM ? 0 : NO_DISC;
             mem_copy(to, ":?.", 4);
             if (!ram || (ram != NO_SYSTEM && hard_ready(8 - ram))) to[1] = '<' + ram;
             to += 2;
