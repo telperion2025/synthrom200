@@ -864,7 +864,7 @@ def redirecting():
 # &FE that tell the other end what to do.
 SERIAL = f'{camp.OUT}/serial'
 SERIAL_CHECKS = [
-    ('SeTest', [']', 'Serial: 436 right, 0 wrong'], None),
+    ('SeTest', [']', 'Serial: 436 right, 0 wrong']),
     ('copy ReadMe serial: ~c~v', []),
     (['fx3,1', 'echo both', 'fx3'], ['* echo both', 'both', '* fx3'], 'fx3,1'),
     (['fx5,2', '<Ctrl-B>echo typed', '<Ctrl-C><Stop>'], ['* echo typed', 'typed'], 'fx5,2'),
