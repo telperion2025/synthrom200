@@ -20,6 +20,7 @@ DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
 FDISC = f'{camp.OUT}/format.adf'
 ODISC = f'{camp.OUT}/commands.adl'
 RDISC = f'{camp.OUT}/redirect.adl'
+ZDISC = f'{camp.OUT}/serial.adl'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELP = ['*Help <subject> tells about a command or a module, or:', '  *Help Commands',
         '  *Help FileCommands', '  *Help Modules', '  *Help Syntax']
@@ -864,6 +865,49 @@ def redirecting():
     print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {d}')
     return res
 
+# The serial port, which scripts/serial6551.c adds to Arculator with something at
+# its other end: SeTest calls the SWIs, SENT is what comes out, but for the codes
+# &FE that tell the other end what to do.
+SERIAL = f'{camp.OUT}/serial'
+SERIAL_CHECKS = [
+    ('SeTest', [']', 'Serial: 436 right, 0 wrong']),
+    ('copy ReadMe serial: ~c~v', []),
+    (['fx3,1', 'echo both', 'fx3'], ['* echo both', 'both', '* fx3'], 'fx3,1'),
+    (['fx5,2', '<Ctrl-B>echo typed', '<Ctrl-C><Stop>'], ['* echo typed', 'typed'], 'fx5,2'),
+    ('fx5,1', []),
+    # the other end types a command, and gives the prompt back to the keyboard
+    (['fx2,2', 'copy Ask serial: ~c~v'], ['* copy Ask serial: ~c~v'], 'fx2,2'),
+    ('fx2,1<Enter><Wait><Stop>', ['* echo from the other end', 'from the other end', '* fx2'], 'fx2,1'),
+    ('echo back', ['back']),
+    ('type serial:<Enter><Wait><Escape><Stop>', ['Escape'], 'type serial:'),
+    (['configure baud 0', 'status baud'], ['* status baud', 'Baud       7'], 'configure baud 0'),
+    (['configure baud 8', 'status baud'], ['* status baud', 'Baud       8'], 'configure baud 8'),
+    ('configure baud 9', ['The number is too large']),
+    (['configure data 5', 'status data'], ['* status data', 'Data       5'], 'configure data 5'),
+    ('configure data 8', ['The number is too large']),
+]
+SENT = (b'Helloabcctsdsrxoz' + bytes(48 + i % 10 for i in range(192)) + b'[stream]\rdevicesaved'
+        + bytes(97 + i % 26 for i in range(1000)) + b'[end]' + mkadfs.README
+        + b'* echo both\n\rboth\n\r* fx3\n\r' + b'echo typed\rtyped\r* ')
+NO_SERIAL_CHECKS = [
+    ('copy ReadMe serial: ~c~v', ['There is no serial port']),
+    (['fx3,1', 'echo on', 'fx3'], ['* echo on', 'on', '* fx3'], 'fx3,1'),
+    ('copy ReadMe printer#serial: ~c~v', ['There is no serial port']),
+    ('type serial:', ['There is no serial port']),
+    ('fx2,2', []),
+    ('echo on', ['on']),
+]
+
+def serial():
+    """The serial port, and a machine that has none."""
+    mkadfs.build(ZDISC, {'SeTest': compiled('fs')['SeTest'], 'Ask': (0xFFD, b'\xfeL\x64')})
+    res = session('a3000_1m', ZDISC, 'serial', SERIAL_CHECKS, env=dict(ARC_SERIAL=SERIAL))
+    # how often XOFF and XON come depends on how fast SeTest is
+    got = re.sub(rb'(?s)\xfe..|(?:\x13\x11)+', b'', open(SERIAL, 'rb').read())
+    res.append(dict(cmd='what was sent', ok=got == SENT, out=repr(got)))
+    print(f'{"PASS" if got == SENT else "FAIL"}  what was sent: {got}', flush=True)
+    return res + session('a3000_1m', ZDISC, 'noserial', NO_SERIAL_CHECKS)
+
 def printing(disc):
     """Two sessions with a printer, and what it got."""
     res = session('a3000_1m', disc, 'printing', PRINT_CHECKS, env=dict(ARC_PRINTER=PRINTER))
@@ -1260,7 +1304,8 @@ def commands():
     return (session('a3000_1m', ODISC, 'commands', COMMAND_CHECKS)
             + session('a3000_1m', ODISC, 'configure', CONFIGURE_CHECKS))
 
-PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting)
+PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
+             serial=serial)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

@@ -31,7 +31,7 @@ flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
 objects= jobs=
 for name in basicmod calls crt basic expr tokens assembler fp kernel config areas path disc hard floppy newmap ramdisc \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
-            printer redirect keys desktopmod manager filer \
+            printer serial redirect keys desktopmod manager filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \

@@ -9,6 +9,7 @@
  * A character for the parallel port waits in the buffer until the printer has
  * taken the one before: it says so by an interrupt.  If that does not come,
  * the clock looks whether the printer is busy, and goes on if it is not.
+ * Those for the serial port wait there, too, and serial.c takes them.
  */
 #include "fs.h"
 
@@ -32,11 +33,11 @@ enum { SINK, PARALLEL, SERIAL, USER };
 static struct {
     u8 *buffer;
     u32 first, count;
+    u32 port;                                   /* all of them are for that */
     u32 waiting, sent;                          /* for the last one, since then */
     u32 file_type;                              /* the printer that HANDLE is for */
 } P __attribute__((section(".kernel_bss")));
 
-static ERR(no_serial, 0x1C6, "The serial port is not supported");
 static ERR(no_printer, 0x1C7, "There is no such printer");
 static ERR(escape, 0x11, "Escape");
 #define GIVEN_UP ((err)1)                       /* by Escape: not an error yet */
@@ -52,8 +53,11 @@ static void send(void)
     if (P.waiting && !(IRQ_A & TAKEN) && TICKS - P.sent < PATIENCE) return;
     P.waiting = 0;
     IRQ_CLEAR = TAKEN;
-    if (!P.count) IRQ_MASK &= ~TAKEN;
-    if (!P.count || IRQ_A & IS_BUSY) return;
+    if (!P.count || P.port == SERIAL) {
+        IRQ_MASK &= ~TAKEN;
+        return;
+    }
+    if (IRQ_A & IS_BUSY) return;
     DATA = P.buffer[P.first];
     P.first = (P.first + 1) % SIZE;
     P.count--;
@@ -68,31 +72,47 @@ static void send(void)
 /* At each tick, and when the printer interrupts */
 void k_print_go(void)
 {
-    if (P.count || P.waiting) send();
+    if (P.waiting || (P.count && P.port != SERIAL)) send();
+}
+/* The next character for the serial port, or ~0; take: it is sent now */
+u32 k_print_next(u32 take)
+{
+    u32 c;
+    if (!P.count || P.port != SERIAL) return ~0u;
+    c = P.buffer[P.first];
+    if (take) {
+        P.first = (P.first + 1) % SIZE;
+        if (!--P.count) os(0x22, 0, 3, 0, 0);
+    }
+    return c;
+}
+/* Lets things go on for a moment.  Returns 0 after Escape. */
+int k_print_pause(void)
+{
+    u32 r[11];
+    irqs_back(3);                               /* on */
+    irqs_off();
+    fdc_poll(1);
+    fdc_poll(0);
+    k_print_go();
+    swi(OS_ReadEscapeState, r);
+    return !(r[10] & CARRY);
 }
 /* Until there are no more than that.  Returns 0 after Escape. */
 static int wait(u32 most)
 {
-    u32 r[11];
-    while (P.count > most) {
-        swi(OS_ReadEscapeState, r);
-        if (r[10] & CARRY) return 0;
-        irqs_back(3);                           /* on, for a moment */
-        irqs_off();
-        fdc_poll(1);
-        fdc_poll(0);
-        k_print_go();
-    }
+    while (P.count > most) if (!k_print_pause()) return 0;
     return 1;
 }
 void k_print_flush(void) { P.count = 0; }
 
-static err insert(u32 c)
+static err insert(u32 port, u32 c)
 {
     if (!P.buffer && !(P.buffer = get_room(SIZE))) return fs_no_memory;
-    if (!wait(ROOM - 1)) return GIVEN_UP;
+    if (!wait(P.port == port ? ROOM - 1 : 0)) return GIVEN_UP;
+    P.port = port;
     P.buffer[(P.first + P.count++) % SIZE] = c;
-    send();
+    if (port == SERIAL) k_serial_go(); else send();
     return 0;
 }
 
@@ -136,8 +156,8 @@ static err put(u32 type, u32 c)
     u32 r[11];
     err e = 0;
     if (type == SINK) return 0;
-    if (type == PARALLEL) return insert(c);
-    if (type == SERIAL) return E(no_serial);
+    if (type == SERIAL && !serial_there()) return serial_none();
+    if (type == PARALLEL || type == SERIAL) return insert(type, c);
     if ((!HANDLE || P.file_type != type) && (e = open_file(type))) return e;
     r[0] = c;
     r[1] = HANDLE;
@@ -175,13 +195,14 @@ void k_print_type(void)
     if (!wait(0)) k_print_flush();
     close_file();
 }
-/* About buffer 3: how many more it can take, put c there, look at the next one
+/* About buffer n, 1 to 3: how many more it can take, put c there, look at the next one
  * or take it.  Returns ~0 if it is full or empty. */
-u32 k_print_buffer(u32 why, u32 c)
+u32 k_print_buffer(u32 why, u32 c, u32 n)
 {
+    if (n != 3) return k_serial_buffer(n, why, c);
     if (!why) return ROOM - P.count;
     if (why == 1) {
-        if (P.count == ROOM && TYPE == PARALLEL) return ~0u;
+        if (P.count == ROOM && (TYPE == PARALLEL || TYPE == SERIAL)) return ~0u;
         put(TYPE, c & 0xFF);
         return 0;
     }

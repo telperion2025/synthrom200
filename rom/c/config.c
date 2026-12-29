@@ -28,9 +28,11 @@ enum { FLAG, NUMBER, MEMORY, NAMED };
 static const struct option { char name[13]; u8 kind, at, shift, bits, value, most; } options[] = {
     { "ADFSbuffers", NUMBER, 137, 0, 8, 0, 255 },
     { "ADFSDirCache", MEMORY, 196, 0, 8, 1, 255 },
+    { "Baud", NUMBER, 15, 2, 3, 0, 8 },         /* kept without the 1 */
     { "Boot", FLAG, 16, 4, 1, 1, 0 },
     { "Caps", FLAG, 11, 3, 3, 4, 0 },
     { "Country", NAMED, 186, 0, 8, 0, 255 },
+    { "Data", NUMBER, 16, 5, 3, 0, 7 },
     { "Delay", NUMBER, 12, 0, 8, 0, 255 },
     { "Dir", FLAG, 11, 6, 1, 0, 0 },
     { "Drive", NUMBER, 11, 0, 3, 0, 7 },
@@ -71,7 +73,7 @@ static const struct option { char name[13]; u8 kind, at, shift, bits, value, mos
     { "TV", NAMED, 10, 4, 4, 0, 255 },
     { "WimpFlags", NUMBER, 194, 0, 5, 0, 31 },
     { "WimpMode", NAMED, 193, 0, 8, 12, 127 } };
-enum { BUFFERS, DIRCACHE, BOOT, CAPS, COUNTRY, DELAY, DIR, DRIVE, DUMP, FILES, FLOPPIES,
+enum { BUFFERS, DIRCACHE, BAUD, BOOT, CAPS, COUNTRY, DATA, DELAY, DIR, DRIVE, DUMP, FILES, FLOPPIES,
        FONTMAX, FONTMAX1, FONTMAX2, FONTMAX3, FONTMAX4, FONTMAX5, FONTSIZE, HARD, IGNORE,
        LANGUAGE, LOUD, MODE, MONITOR, MOUSE, NOBOOT, NOCAPS, NODIR, NOSCROLL, PRINT, QUIET,
        RAMSIZE, REPEAT, RMASIZE, SCREENSIZE, SCROLL, SHCAPS, SOUND, SPRITES, STEP, SYNC, SYSTEMSIZE, TV, WIMPFLAGS, WIMPMODE,
@@ -136,7 +138,7 @@ u32 k_config(u32 there)
 {
     static const struct { u8 at, value; } first[] = {
         { 1, 0xFE }, { 3, 0xEB }, { 5, 8 },     /* file server, printer, ADFS */
-        { 10, 0x10 }, { 11, 0x10 }, { 12, 32 }, { 13, 8 }, { 14, 10 }, { 15, 0x20 }, { 16, 2 },
+        { 10, 0x10 }, { 11, 0x10 }, { 12, 32 }, { 13, 8 }, { 14, 10 }, { 15, 0x2C }, { 16, 0x82 },
         { 132, 4 }, { 133, 1 }, { 134, 6 }, { 135, 1 },
         { 136, 0xFF }, { 137, 1 }, { 147, 1 }, { 148, 0xF0 }, { 185, 3 }, { 186, 1 } };
     u32 r[11], i, blank = 1;
@@ -159,6 +161,7 @@ u32 k_config(u32 there)
         NO_IGNORE = CMOS[FLAGS] & ALL ? 0x80 : 0;
     }
     areas_reset(!KIND, value(RMASIZE), value(SCREENSIZE), value(RAMSIZE));
+    serial_reset(value(BAUD) + 1, value(DATA));
     sprite_reset(value(SPRITES));
     sound_default(value(SOUND));
     os(OS_Byte, 212, value(LOUD) ? 0x90 : 0xD0, 0, 0);
@@ -207,7 +210,7 @@ static u32 step_time(u32 code) { return "\6\14\2\3"[code]; }  /* ms */
 static void show(u32 n)
 {
     const struct option *o = &options[n];
-    u32 v = value(n), r[11];
+    u32 v = value(n) + (n == BAUD), r[11];
     if (n == IGNORE && CMOS[FLAGS] & ALL) { say_line("NoIgnore"); return; }
     if (o->kind == FLAG) { say_line(o->name); return; }
     say_name(o->name, str_len(o->name) < 10 ? 11 : str_len(o->name) + 1);
@@ -388,6 +391,7 @@ err k_configure(const char *s, u32 status)
             if (*s == 'K' || *s == 'k') s = skip(s + 1);
         }
         if (v > o->most || (n == MOUSE && !v)) return problem(0xDC, "The number is too large");
+        if (n == BAUD) v = v ? v - 1 : 6;       /* 0 is 9600, as 7 is */
     }
 last:
     if (length_of(s)) goto more;

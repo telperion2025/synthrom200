@@ -20,7 +20,8 @@
 #      image writes at once, so a killed emulator loses none of them.  A third
 #      one connects a printer, which Arculator does not have: ARC_PRINTER is the
 #      file that gets what is printed, and after ARC_PRINTER_STOP characters, if
-#      that is set, it is out of paper and stays busy.
+#      that is set, it is out of paper and stays busy.  And serial6551.c is the
+#      serial port, which Arculator does not have either.
 #   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
 #      scripts/arculator-markers.expected.  Marker 0x194 (the address of an
@@ -57,7 +58,7 @@ if [ ! -x "$arc/arculator" ] || [ "$(cat "$arc/.synthrom200-hook" 2>/dev/null)" 
     if [ "$(git -C "$arc" rev-parse HEAD)" != "$ARC_COMMIT" ]; then
         echo "FAIL: $ARC_REPO did not give commit $ARC_COMMIT" >&2; exit 1
     fi
-    python3 - "$arc/src/main.c" <<'EOF'
+    python3 - "$arc/src/main.c" scripts/serial6551.c <<'EOF'
 import sys
 p = sys.argv[1]; s = open(p, newline='').read()
 nl = '\r\n' if '\r\n' in s else '\n'
@@ -131,12 +132,20 @@ void printer_strobe(uint8_t val)
 i = s.index('{', s.index('void printer_data_write(uint8_t val)' + nl)) + 1
 s = s[:i] + nl + '\tprinter_byte = val;' + s[i:]
 s = s.replace('static int printer_irq_pending;', 'static int printer_irq_pending;' + nl + 'static uint8_t printer_byte;', 1)
+s += open(sys.argv[2]).read().replace('\n', nl)
 open(p, 'w', newline='').write(s)
 p = p.replace('printer.c', 'mem.c'); s = open(p, newline='').read()
 n = s.count('wd1770_writelatch_b(v);')
 s = s.replace('wd1770_writelatch_b(v);', 'wd1770_writelatch_b(v); printer_strobe(v);')
 s = s.replace('#include "printer.h"', '#include "printer.h"' + nl + 'void printer_strobe(uint8_t val);', 1)
-if n != 2: sys.exit('mem.c has changed')
+s = s.replace('#include "printer.h"', '#include "printer.h"' + nl + 'int serial_read(uint32_t a);' + nl
+              + 'void serial_write(uint32_t a, uint32_t v);', 1)
+port = 'case 3: /*Serial*/' + nl + '\t\t\t'
+m = s.count(port + 'return')
+for old, new in ('return 0xFF;', 'return serial_read(a);'), ('return 0xFFFF;', 'return serial_read(a);'), \
+                ('return;', 'serial_write(a, v);' + nl + '\t\t\treturn;'):
+    s = s.replace(port + old, port + new)
+if n != 2 or m != 4 or s.count(port + 'return serial_read(a);') != 2: sys.exit('mem.c has changed')
 open(p, 'w', newline='').write(s)
 EOF
     (cd "$arc" && autoreconf -fi >/dev/null 2>&1 &&
