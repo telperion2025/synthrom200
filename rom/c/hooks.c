@@ -274,6 +274,61 @@ const oserror *k_claim_screen(swi_frame *f)
     return 0;
 }
 
+/* ---- OS_ChangedBox ---- */
+
+static void join(int x0, int y0, int x1, int y1)
+{
+    int *b = CHANGED + 1;
+    if (x0 > x1 || y0 > y1) return;
+    if (x0 < b[0]) b[0] = x0;
+    if (y0 < b[1]) b[1] = y0;
+    if (x1 > b[2]) b[2] = x1;
+    if (y1 > b[3]) b[3] = y1;
+}
+/* What a program draws, if the box is on: pixels from to to of a row, counted
+ * from the bottom, or for a row less than 0: -1 the character at the cursor, -2
+ * rows of the text window, -3 a sprite, with from = its scale or 0. */
+void k_changed(int from, int to, int row)
+{
+    int left = from, right = to, bottom = row, top = row;
+    if (row == -1 || row == -2) {
+        int w = 8, h = VD_CELLH;
+        left = row == -1 ? (int)CUR_X : (int)BLOCK(8);
+        right = row == -1 ? (int)CUR_X : (int)BLOCK(16);
+        if (row == -1) from = to = CUR_Y;
+        join(left * w, VD_YMAX + 1 - (to + 1) * h, right * w + w - 1, VD_YMAX - from * h);
+        return;
+    }
+    if (row == -3) {
+        const u32 *s = (const u32 *)from, *sp = (const u32 *)0x01807300;
+        u32 w = sp[0x44 / 4], h = sp[0x48 / 4];
+        if (s && s[2] && s[3]) { w = (w * s[0] + s[2] - 1) / s[2]; h = (h * s[1] + s[3] - 1) / s[3]; }
+        left = sp[0x3C / 4];
+        bottom = sp[0x40 / 4];
+        right = left + w - 1;
+        top = bottom + h - 1;
+    }
+    if (left < (int)VD(0x50)) left = VD(0x50);              /* the graphics window */
+    if (bottom < (int)VD(0x54)) bottom = VD(0x54);
+    if (right > (int)VD(0x58)) right = VD(0x58);
+    if (top > (int)VD(0x5C)) top = VD(0x5C);
+    join(left, bottom, right, top);
+}
+/* r0 = 0: off, 1: on, 2: nothing has changed, -1: read -> r0 = off or on before,
+ * r1 -> all of it */
+void changed_box(swi_frame *f)
+{
+    u32 n = f->r0;
+    int *b = CHANGED;
+    f->r0 = b[0];
+    f->r1 = (u32)b;
+    if (n < 2) b[0] = n;
+    if (n == 2 || (n == 1 && !f->r0)) {
+        b[1] = b[2] = 0x7FFFFFFF;
+        b[3] = b[4] = -0x7FFFFFFF;
+    }
+}
+
 /* ---- OS_Byte ---- */
 
 static u32 vdu_byte(u32 n)

@@ -75,6 +75,11 @@ SYS "Wimp_GetRectangle",,b% TO m%:PROCn("all done",m%,0)
 SYS "Wimp_BlockCopy",w3%,200,-200,300,-100,200,-400
 PROCn("copied",FNcolour(310,360),10)
 SYS "Wimp_ReadSysInfo",0 TO n%:PROCn("tasks",n%,3)
+SYS "Wimp_SlotSize",-1,-1 TO ,,f%
+SYS "Wimp_ClaimFreeMemory",1,1024 TO ,n%,a%:PROCn("claimed",n%,f%):PROCn("place",a%=0,f%<1024)
+SYS "Wimp_ClaimFreeMemory",1,0 TO ,n%,a%:PROCn("claimed again",n%+a%,0)
+SYS "Wimp_ClaimFreeMemory",0:SYS "Wimp_SlotSize",-1,-1 TO ,,n%:PROCn("given back",n%,f%)
+SYS "Wimp_ClaimFreeMemory",1,&7FFFFFFF TO ,n%,a%:PROCn("too much",a%,0)
 !b%=w3%:SYS "Wimp_DeleteWindow",,b%
 PROCtemplates
 PROCfonts

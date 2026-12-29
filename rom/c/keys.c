@@ -54,6 +54,7 @@ void k_copy_end(void)
 /* The text has moved up by a row, or down.  The input cursor goes with it. */
 void k_scrolled(u32 down)
 {
+    if (CHANGED[0]) k_changed(W_TOP, W_BOTTOM, -2);
     if (!down && C.y > W_TOP) C.y--;
     if (down && C.y < W_BOTTOM) C.y++;
 }

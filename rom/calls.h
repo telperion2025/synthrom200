@@ -15,7 +15,7 @@
 #define CS_STAMP   0x080u       /* time stamp: +0 top byte, +4 low word */
 #define CS_SORT    0x088u       /* OS_HeapSort: type or routine, its r12 */
 #define CS_GSEND   0x090u       /* OS_GSInit: end of the text */
-#define CS_CHANGED 0x098u       /* OS_ChangedBox: 5 words */
+#define CS_CHANGED 0x098u       /* OS_ChangedBox: 5 words, c/hooks.c */
 #define CS_GS      0x100u       /* text made by OS_GSInit */
 #define CS_FORMAT  0x200u       /* Sys$DateFormat; OS_ReadArgs: a number */
 #define CS_SIZE    0x300u
@@ -92,7 +92,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0x50, 0x50, "cs_die" },       { 0x51, 0x52, "ks_read_map" }, { 0x53, 0x53, "ks_set_map" },
         { 0x54, 0x54, "iq_add_callback" }, { 0x55, 0x55, "ks_more" },
         { 0x56, 0x56, "ks_ecf" },       { 0x57, 0x57, "ks_serial" },
-        { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "cs_changed" },
+        { 0x59, 0x59, "cs_confirm" },   { 0x5A, 0x5A, "ks_more" },
         { 0x5B, 0x5B, "cs_crc" },
         { 0x5C, 0x5C, "ks_ram_area" },   { 0x5D, 0x5D, "ks_print_char" },
         { 0x4F, 0x4F, "cs_sort" },      { 0xC0, 0xC0, "cs_standard" },
@@ -285,26 +285,6 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     B("cs_crc_byte");
     L("cs_crc_end");
     I(A_STR(0, 13, F_R0));
-    B("oc_ret");
-    /* OS_ChangedBox: r0 = 0: off, 1: on, 2: nothing has changed, -1: read ->
-     * r0 = off or on before, r1 -> {off or on, box in pixels}.  The box is the
-     * whole screen. */
-    L("cs_changed");
-    CS(4, CS_CHANGED);
-    I(A_LDR(5, 4, 0));
-    I(A_STR(5, 13, F_R0));
-    I(A_STR(4, 13, F_R1));
-    I(A_CMP_IMM(0, 2));
-    I(COND_LO(A_STR(0, 4, 0)));
-    I(A_MOV_IMM(5, 0));
-    I(A_STR(5, 4, 4));
-    I(A_STR(5, 4, 8));
-    for (unsigned i = 0; i < 2; i++) {          /* its size - 1 */
-        I(A_SUB_IMM(0, 5, 1));                  /* -1: this mode */
-        I(A_MOV_IMM(1, 11 + i));
-        SWI_(0x35);                              /* OS_ReadModeVariable */
-        I(A_STR(2, 4, 12 + 4 * i));
-    }
     B("oc_ret");
     /* ---- screen modes ---- */
 
@@ -1570,9 +1550,11 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * a line, 31 is a space inside a word, 27 and a number is an entry of the
      * dictionary: {length, text, 0} from 1. */
     L("cs_pretty");
-    I(A_MOV_REG(5, 1));
     I(A_MOV_REG(6, 2));
     I(A_MOV_REG(4, 0));
+    I(A_MOV_REG(0, 1));
+    CALL("kc_dictionary");
+    I(A_MOV_REG(5, 0));
     CALL("cs_print");
     B("oc_ret");
     L("cs_print");

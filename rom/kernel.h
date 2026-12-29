@@ -40,7 +40,8 @@ static const char *const kernel_calls[] = {
     "kc_more", "kc_env_start", "kc_env_clear", "kc_exception",
     "kc_set_var", "kc_read_var", "kc_make_vars",
     "kc_buffer", "kc_unhooked", "kc_unknown_vdu", "kc_unknown_plot", "kc_error", "kc_new_mode", "kc_mode_set",
-    "kc_flash_colour", "kc_paged", "kc_claim_screen", "kc_more_byte", "kc_more_word" };
+    "kc_flash_colour", "kc_paged", "kc_claim_screen", "kc_more_byte", "kc_more_word",
+    "kc_sprite_op", "kc_changed", "kc_dictionary" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {

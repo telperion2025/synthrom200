@@ -92,8 +92,13 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   IrqV, EventV and TickerV and of devices (`OS_ClaimDeviceVector`) get
   interrupts. ErrorV, InsV, RemV, CnpV, UKVDU23V, UKPLOTV and DrawV are
   called too (`rom/c/hooks.c`), but KeyV is not.
-- **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
-  `OS_ChangedBox` gives the whole screen.
+- **Other kernel calls:** the RISC OS 2 calls up to &5D exist.
+  `OS_ReadVduVariables` 166 and 171, addresses inside the VDU driver, answer 0.
+- **Calls that are left out:** `C_Control`, `WaveSynth_Load`, `Shell_Create` and
+  `Shell_Destroy` are named in the index of the manuals, but have no public
+  description. `Font_MakeBitmap` gives an error. `Sound_QRemove`,
+  `Sound_QSDispatch` and `Sound_QInterface` are for the scheduler itself and
+  do nothing. `OS_Module` 17 is for expansion cards.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. Files are looked for along
   `File$Path`, a path or a variable given to `OS_File` 12 to 15 or
@@ -164,7 +169,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   called; its name table is. Checked with a module made for the purpose
   (`TestMod` in `progs.py`), not yet with a real one.
 - **Other calls** (`rom/calls.h`): `OS_Heap` 0-6, `OS_HeapSort`,
-  `OS_ReadArgs`, `OS_PrettyPrint` (no built-in dictionary),
+  `OS_ReadArgs`, `OS_PrettyPrint`,
   `OS_ConvertDateAndTime` and the number and file size conversions,
   `OS_BinaryToDecimal`, `OS_CheckModeValid`, which
   knows the kind of monitor and the memory, `OS_ReadModeVariable` for modes 0-28
@@ -286,7 +291,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   commands `*SChoose`, `*SCopy`, `*SDelete`, `*SFlipX`, `*SFlipY`, `*SGet`, `*SInfo`,
   `*SList`, `*SLoad`, `*SMerge`, `*SNew`, `*SRename` and `*SSave`
   (`rom/c/sprite.c`), and `VDU 23,27` and `PLOT` 232-239 use it. Reasons 31, 32,
-  35-37, 45, 46, 51 and 54 are missing.
+  35, 36, 45, 46, 51 and 54 are in `rom/c/sprops.c`. Not said in the public
+  descriptions, so a guess: a new row or column of a sprite with a mask is
+  transparent, and only sprites of the same height, or width, can be joined.
 - **OS_Byte** (`rom/bytes.h`): among others the variables 166-255, waiting for
   a vertical sync (19), flashing colours (9, 10, 193-195), paged mode (217), screen banks (112, 113), keys that are held down (121,
   122, 129), the character at the cursor (135), the keyboard buffer (138, 145,

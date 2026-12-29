@@ -161,6 +161,9 @@ static const struct vdu_times vdu_times[6] = {
 #define V(rd, off)  I(A_LDR(rd, 11, off))
 #define SV(rs, off) I(A_STR(rs, 11, off))
 /* The block at &780 */
+/* Calls that if OS_ChangedBox is on: CS_CHANGED of calls.h, below VD_BASE */
+#define CHANGED(rt, to) do { I(A_LDR(rt, 11, 0x268) & ~(1u << 23)); I(A_CMP_IMM(rt, 0)); \
+                             TO(0x1B000000u, to); } while (0)
 #define SCREEN(rd) do { I(A_MOV_IMM(rd, 0x780)); I(A_LDR(rd, rd, B_SCREEN)); } while (0)
 #define B_COLS   0u
 #define B_ROWS   4u
@@ -687,6 +690,26 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_RSB_IMM(1, 1, 0));
     B("vd_step_ret");
 
+    /* For OS_ChangedBox: r0-r2 for k_changed of c/hooks.c.  Keep r0-r3 and r12.
+     * _row is for gp_blit. */
+    L("vd_changed_row");
+    PUSH(0x500Fu);
+    I(A_MOV_REG(0, 2));
+    I(A_ADD_REG(1, 2, 6));
+    I(A_SUB_IMM(1, 1, 1));
+    I(A_MOV_REG(2, 3));
+    B("vd_changed_call");
+    L("vd_changed_cell");
+    PUSH(0x500Fu);
+    I(A_MOV_IMM(2, 0));
+    I(A_SUB_IMM(2, 2, 1));
+    B("vd_changed_call");
+    L("vd_changed");
+    PUSH(0x500Fu);
+    L("vd_changed_call");
+    CALL("kc_changed");
+    POP(0x900Fu);
+
     /* ---- text ---- */
 
     /* Column r0, row r1 -> r0 = address of the top left byte.  Uses r1-r3. */
@@ -705,6 +728,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("vd_draw");
     PUSH(0x4FF0u);
     I(A_MOV_IMM(4, 0x7400));
+    CHANGED(3, "vd_changed_cell");
     I(A_SUB_IMM(0, 0, 32));
     I(A_ADD_REG_LSL(4, 4, 0, 3));
     I(A_LDR(0, 10, B_X));
@@ -790,6 +814,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* Blanks the text rows r0 to r1 of the window. */
     L("vd_blank_rows");
     PUSH(0x43F0u);
+    I(A_MOV_IMM(2, 0));
+    I(A_SUB_IMM(2, 2, 2));
+    CHANGED(3, "vd_changed");
     I(A_SUB_REG(4, 1, 0));
     I(A_ADD_IMM(4, 4, 1));
     V(5, VD_CELLH);
@@ -1565,6 +1592,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_R(0, 1));
     I(COND_GT(A_MOV_REG(15, 14)));
     PUSH(0x47F0u);
+    CHANGED(3, "vd_changed");
     I(A_AND_IMM(8, 2, 7));
     V(3, VD_YMAX);
     I(A_SUB_REG(2, 3, 2));
@@ -2596,6 +2624,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_GT(A_MOV_REG(6, 4)));
     I(A_CMP_IMM(6, 0));
     BLE("gp_blit_end");
+    CHANGED(4, "vd_changed_row");
     I(A_LSL_BY(6, 6, 5));                       /* bits to go */
     I(A_MOV_REG(4, 0));                         /* r4 = words, r9 = next bit */
     I(A_MOV_REG(9, 1));

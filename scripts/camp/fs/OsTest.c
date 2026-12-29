@@ -511,6 +511,122 @@ static void bytes(void)
 }
 
 /* What the keys do: "OsTest keys", then a, Escape and b are pressed. */
+/* ---- sprites, and the box round what has changed ---- */
+
+typedef struct { u32 next; char name[12]; u32 words, rows, left, right, image, mask, mode; } sprite;
+static u32 sprites[1000], before[1000];
+static u32 op(u32 n, u32 name, u32 r3, u32 r4, u32 r5) { return call(OS_SpriteOp, 256 + n, S(sprites), name, r3, r4, r5); }
+static sprite *find(const char *name) { CHECK(!op(24, S(name), 0, 0, 0)); return (sprite *)r[2]; }
+static u8 *at(sprite *s, u32 plane, u32 x, u32 y) { return (u8 *)s + plane + y * (s->words + 1) * 4 + s->left / 8 + x; }
+static sprite *make(const char *name, u32 w, u32 h)     /* 256 colours */
+{
+    sprite *s;
+    u32 q[11] = { 256 + 15, S(sprites), S(name), 0, w, h, 15 };
+    CHECK(!swi(OS_SpriteOp, q));
+    s = find(name);
+    for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) *at(s, s->image, x, y) = 1 + x + 16 * y;
+    return s;
+}
+static void operations(void)
+{
+    static const u32 scale[4] = { 2, 2, 1, 1 };
+    static const u8 full[] = { 23, 224, 255, 255, 255, 255, 255, 255, 255, 255 };
+    sprite *s, *t;
+    u32 i, planes;
+    const int *box;
+    sprites[0] = sizeof sprites; sprites[2] = 16;
+    CHECK(!op(9, 0, 0, 0, 0));
+    s = make("one", 10, 4);
+    make("other", 3, 2);
+    for (planes = 0; planes < 2; planes++) {
+        if (planes) { CHECK(!op(29, S("one"), 0, 0, 0)); *at(s, s->mask, 9, 3) = 0; }
+        mem_copy(before, sprites, sizeof before);
+        CHECK(!op(31, S("one"), 1, 0, 0));
+        CHECK(s->rows == 4 && *at(s, s->image, 2, 2) == 35 && !*at(s, s->image, 2, 3) && *at(s, s->image, 2, 4) == 51);
+        CHECK(!planes || (*at(s, s->mask, 2, 2) == 255 && !*at(s, s->mask, 2, 3) && !*at(s, s->mask, 9, 4)));
+        CHECK(!op(32, S("one"), 1, 0, 0) && !mem_cmp(before, sprites, sprites[3]));
+        CHECK(!op(45, S("one"), 10, 0, 0) && !op(45, S("one"), 0, 0, 0) && !op(45, S("one"), 4, 0, 0));
+        CHECK(s->words == 3 && s->right == 7 && !*at(s, s->image, 0, 3) && *at(s, s->image, 3, 3) == 51);
+        CHECK(!*at(s, s->image, 4, 3) && *at(s, s->image, 5, 3) == 52 && *at(s, s->image, 11, 3) == 58 && !*at(s, s->image, 12, 3));
+        CHECK(!planes || (*at(s, s->mask, 1, 0) == 255 && !*at(s, s->mask, 4, 0) && !*at(s, s->mask, 11, 3)));
+        CHECK(!op(46, S("one"), 4, 0, 0) && !op(46, S("one"), 0, 0, 0) && !op(46, S("one"), 10, 0, 0));
+        CHECK(planes || !mem_cmp(before, sprites, sprites[3]));      /* the end of a mask row may differ */
+    }
+    CHECK(op(31, S("one"), 5, 0, 0) && op(32, S("one"), 4, 0, 0) && op(45, S("one"), 11, 0, 0) && op(46, S("one"), 10, 0, 0));
+    s->left = 8;
+    CHECK(!op(54, S("one"), 0, 0, 0));
+    CHECK(!s->left && s->words == 2 && s->right == 7 && *at(s, s->image, 0, 1) == 18 && *at(s, s->image, 8, 3) == 58);
+    CHECK(op(35, S("other"), S("one"), 0, 0) == 0x8B);
+    make("wide", 4, 2);
+    CHECK(!op(35, S("other"), S("wide"), 0, 0) && sprites[1] == 2);
+    t = find("other");
+    CHECK(t->words == 1 && t->right == 23 && *at(t, t->image, 2, 1) == 19 && *at(t, t->image, 3, 1) == 17 && *at(t, t->image, 6, 0) == 4);
+    s = make("under", 7, 3);
+    CHECK(!op(29, S("under"), 0, 0, 0) && !op(35, S("other"), S("under"), 1, 0) && sprites[1] == 2);
+    t = find("other");
+    CHECK(t->rows == 4 && t->mask != t->image && *at(t, t->image, 6, 1) == 20 && *at(t, t->image, 6, 2) == 7 && *at(t, t->image, 0, 4) == 33);
+    for (i = 0; i < 5 && *at(t, t->mask, 6, i) == 255; i++) ;
+    CHECK(i == 5);
+    CHECK(op(25, S("gone"), 0, 0, 0) == 0x86 && op(35, S("one"), S("gone"), 0, 0) == 0x86);
+    /* the pointer: of 4 colours, with a palette */
+    {
+        u32 q[11] = { 256 + 15, S(sprites), S("arrow"), 1, 8, 8, 1 };
+        CHECK(!swi(OS_SpriteOp, q));
+        t = find("arrow");
+        ((u32 *)t)[11 + 2] = ((u32 *)t)[11 + 3] = 0x4080C000;
+        CHECK(!op(36, S("arrow"), 2, 1, 1));
+        OK(OS_Byte, 106, 127, 0, 0, 0, 0);
+        CHECK((r[1] & 0x7F) == 2);
+        OK(0x2F, 1, 25, 0, 0, 0, 0);                /* OS_ReadPalette */
+        CHECK((r[2] & 0xF0F0F000) == 0x4080C000);
+        os(OS_Byte, 106, 0, 0, 0);
+    }
+    for (i = 0; i < sizeof full; i++) os(OS_WriteC, full[i], 0, 0, 0);
+    os(0x5A, 1, 0, 0, 0);                       /* OS_ChangedBox */
+    OK(0x5A, 2, 0, 0, 0, 0, 0);
+    CHECK(r[0] == 1);
+    {
+        u32 q[11] = { 256 + 51, 224, 0, 400, 400, 0, S(scale) };
+        CHECK(!swi(OS_SpriteOp, q));
+    }
+    OK(0x5A, ~0u, 0, 0, 0, 0, 0);
+    box = (const int *)r[1];
+    CHECK(box[0] == 1 && box[1] == 200 && box[2] == 100 && box[3] == 215 && box[4] == 115);
+    OK(OS_ReadPoint, 430, 460, 0, 0, 0, 0);
+    CHECK(r[2]);
+    OK(OS_ReadPoint, 432, 460, 0, 0, 0, 0);
+    CHECK(!r[2]);
+    os(0x5A, 2, 0, 0, 0);
+    CHECK(box[1] > box[3]);
+    os(OS_Plot, 4, 200, 200, 0);
+    os(OS_Plot, 101, 299, 299, 0);
+    CHECK(box[1] == 100 && box[2] == 50 && box[3] == 149 && box[4] == 74);
+    os(0x100 + 31, 0, 0, 0, 0);
+    os(0x100 + 3, 0, 0, 0, 0);
+    os(0x100 + 1, 0, 0, 0, 0);
+    os(OS_WriteC, 'X', 0, 0, 0);
+    CHECK(box[1] == 24 && box[2] == 50 && box[3] == 149 && box[4] == 247);
+    os(0x5A, 2, 0, 0, 0);
+    call(OS_SpriteOp, 256 + 34, S(sprites), S("arrow"), 640, 512, 0);
+    CHECK(box[1] == 320 && box[2] == 128 && box[3] >= 327 && box[3] <= 335 && box[4] >= 135);
+    os(0x5A, 0, 0, 0, 0);
+    os(0x5A, 2, 0, 0, 0);
+    os(OS_WriteC, 'Y', 0, 0, 0);
+    CHECK(box[1] > box[3]);
+    /* OS_PrettyPrint with the words of the ROM */
+    os(0x100 + 31, 0, 0, 0, 0);
+    os(0x100 + 0, 0, 0, 0, 0);
+    os(0x100 + 1, 0, 0, 0, 0);
+    OK(0x44, S("a\033\001\033\047"), 0, S("Me"), 0, 0, 0);       /* aSyntax: *Medisc */
+    for (i = 0; i < 16; i++) {
+        os(0x100 + 31, 0, 0, 0, 0);
+        os(0x100 + i, 0, 0, 0, 0);
+        os(0x100 + 1, 0, 0, 0, 0);
+        OK(OS_Byte, 135, 0, 0, 0, 0, 0);
+        CHECK((char)r[1] == "aSyntax: *Medisc"[i]);
+    }
+}
+
 static int key_test(void)
 {
     static u32 c;
@@ -547,6 +663,7 @@ int main(void)
     vectors();
     services();
     bytes();
+    operations();
 done:
     os(OS_WriteC, 12, 0, 0, 0);                  /* what it drew */
     for (u32 i = 0; i < bad && i < 20; i++) {

@@ -38,7 +38,7 @@ SECTIONS
     .gap3 : { */hourglass.o(.text .text.* .rodata .rodata.*) }
     ASSERT(. <= 0x03879000, "the C code in gap 3 is too large")
     . = 0x03872100;
-    .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.* .rodata .rodata.*) }
+    .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.*) }
     ASSERT(. <= 0x03874400, "the C code in gap 4 is too large")
     . = 0x0387A900;
     .gap5 : { */sprite.o(.text .text.* .rodata .rodata.*) */path.o(.text .text.* .rodata .rodata.*) }

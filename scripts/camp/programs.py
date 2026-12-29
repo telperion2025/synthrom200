@@ -901,7 +901,7 @@ NO_SERIAL_CHECKS = [
 
 # OsTest clears the screen, says which of its lines were wrong, and how many.
 SYSTEM_CHECKS = [
-    ('OsTest', ['System: 358 right, 0 wrong'], None),
+    ('OsTest', ['System: 454 right, 0 wrong'], None),
     # a key, and Escape, while it watches the events
     ('OsTest keys<Enter><Wait>a<Wait><Escape><Stop>', ['System: 16 right, 0 wrong'], None),
 ]

@@ -31,6 +31,7 @@
         .word   k_set_var, k_read_var, k_make_vars
         .word   k_buffer, k_unhooked, k_unknown_vdu, k_unknown_plot, k_error, k_new_mode, k_mode_set
         .word   k_flash_colour, k_paged, k_claim_screen, k_more_byte, k_more_word
+        .word   k_sprite_op, k_changed, k_dictionary
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
 @ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags

@@ -310,6 +310,7 @@ const oserror *k_more(swi_frame *f)
         environment(r);
         mem_copy(&f->r0, r, 16);
         break;
+    case 0x5A: changed_box(f); break;
     case 0x55:                                  /* OS_ReadDefaultHandler */
         f->r1 = f->r2 = f->r3 = 0;
         if (r[0] == REGISTERS) f->r1 = (u32)debug_registers();
@@ -318,4 +319,54 @@ const oserror *k_more(swi_frame *f)
         break;
     }
     return 0;
+}
+
+/* The dictionary of OS_PrettyPrint for r1 = 0: a byte with the length of the
+ * entry, that byte included, and the text.  ESC 0 is the string at r2.  The public
+ * list has no entry 22. */
+u32 k_dictionary(u32 given)
+{
+    static const char words[] =
+        "\015" "Syntax: *\033\0\0"
+        "\007" " the \0"
+        "\012" "director\0"
+        "\017" "filing system\0"
+        "\011" "current\0"
+        "\076" " to a variable. Other types of values can be assigned with *\0"
+        "\006" "file\0"
+        "\012" "default \0"
+        "\006" "tion\0"
+        "\015" "*Configure \0"
+        "\006" "name\0"
+        "\011" " server\0"
+        "\010" "number\0"
+        "\017" "Syntax: *\033\0 <\0"
+        "\062" " one or more files that match the given wildcard\0"
+        "\007" " and \0"
+        "\024" "relocatable module\0"
+        "\055" "\rC(onfirm)\tprompt for confirmation of each \0"
+        "\013" "sets the \0"
+        "\034" "Syntax: *\033\0 [<disc spec.>]\0"
+        "\055" ")\rV(erbose)\tprint information on each file \0"
+        "\002" "\0"
+        "\100" "spriteLandscape [<XScale> [<YScale> [<Margin> [<Threshold>]]]]\0"
+        "\067" " is used to print a hard copy of the screen on EPSON-\0"
+        "\047" ".\rOptions: (use ~ to force off, eg. ~\0"
+        "\010" "printe\0"
+        "\030" "Syntax: *\033\0 <filename>\0"
+        "\010" "select\0"
+        "\013" "xpression\0"
+        "\017" "Syntax: *\033\0 [\0"
+        "\010" "sprite\0"
+        "\013" " displays\0"
+        "\014" "free space\0"
+        "\010" " (off)\0"
+        "\011" "library\0"
+        "\013" "parameter\0"
+        "\010" "object\0"
+        "\007" " all \0"
+        "\006" "disc\0"
+        "\006" " to \0"
+        "\006" " is \0";
+    return given ? given : (u32)words;
 }

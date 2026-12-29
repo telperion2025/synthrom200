@@ -30,6 +30,11 @@ u32  vector(u32 v, u32 *r);                     /* calls.S */
 void k_flash_default(void);
 u32  hook(u32 v, u32 *r);
 int  service(u32 n, u32 *r);
+/* OS_ChangedBox: is it on, and the box in pixels, empty at first: left, bottom, right, top */
+#define CHANGED ((int *)0x01800198)
+void k_changed(int from, int to, int row);
+void changed_box(swi_frame *f);
+
 void tell(u32 n, u32 r0, u32 r2, u32 r3);
 void os_event(u32 n, u32 a, u32 b);
 u32  k_escape_char(u32 c);                      /* serial.c */
