@@ -8,8 +8,9 @@
  *
  * *Obey keeps the file in the module area and the prompt takes its commands
  * from there, one by one, until it ends or one of them gives an error.  An
- * Obey file inside another one is done at once, before the rest.  When a
- * program runs *Obey, the file is done after the program ends.
+ * Obey file inside another one is done at once, before the rest.  *Obey itself
+ * does the same, so that a program finds everything done.  What is left when
+ * one of the commands starts a program is for the prompt, or the desktop.
  */
 #ifndef ROM_START_H
 #define ROM_START_H
@@ -476,7 +477,16 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         B("st_action_do");
         L(start[i].label);
     }
+    I(A_CMP_IMM(7, 0xFC));                      /* it is not a command's work */
     I(A_MOV_IMM(0, 3));
+    I(COND_NE(A_LDMIA(13, 0x8FF0u)));
+    OW(0, OW_ARENA);
+    CALL("kc_transient");
+    I(A_CMP_IMM(0, 0));
+    BEQ("st_action_end");
+    CALL("md_raise");
+    I(A_MOV_IMM(0, 1));
+    L("st_action_end");
     POP(0x8FF0u);
     L("st_action_do");
     OW(11, OW_ARENA);
@@ -659,7 +669,52 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(0, 1, OW_OBEY));
     I(A_STR(0, 6, OB_NEXT));
     I(A_STR(6, 1, OW_OBEY));
+    I(A_MOV_IMM(0, SVC_BASE));                  /* too deep: do it later */
+    I(A_SUB_REG(0, 13, 0));
+    I(A_CMP_IMM(0, 0xC00));
+    BLO("cm_exit");
+    I(A_SUB_IMM(13, 13, 256));
+    L("cm_obey_next");
+    OW(7, 0);
+    I(A_LDR(7, 7, OW_OBEY));
+    I(A_CMP_IMM(7, 0));
+    BEQ("cm_obey_done");
+    I(A_LDR(0, 7, OB_POS));
+    I(A_LDR(1, 7, OB_END));
+    I(A_CMP_R(0, 1));
+    BLO("cm_obey_line");
+    CALL("ob_drop");
+    I(A_CMP_R(7, 6));
+    BNE("cm_obey_next");
+    L("cm_obey_done");
+    I(A_ADD_IMM(13, 13, 256));
+    CALL("st_leave");                           /* it was for other commands */
     B("cm_exit");
+    L("cm_obey_line");
+    I(A_MOV_IMM(0, 0xFF));
+    I(A_MOV_REG(1, 13));
+    I(A_MOV_IMM(2, 0));
+    I(A_MOV_IMM(3, 0xEB));
+    SWI_(OS_Word);
+    BVS("cm_obey_error");
+    I(A_CMP_IMM(2, 1));
+    BLO("cm_obey_done");
+    BHI("cm_obey_escape");
+    I(A_MOV_REG(0, 13));
+    SWI_(OS_CLI);
+    TO(0x7A000000u, "cm_obey_next");            /* BVC */
+    L("cm_obey_error");
+    I(A_MOV_IMM(0, 0xFF));
+    I(A_MOV_IMM(2, 1));                         /* no more commands */
+    I(A_MOV_IMM(3, 0xEB));
+    SWI_(OS_Word);
+    B("cm_obey_done");
+    L("cm_obey_escape");
+    I(A_MOV_IMM(0, 126));
+    SWI_(OS_Byte);
+    I(A_ADD_IMM(13, 13, 256));
+    CALL("st_leave");
+    STOP(E_ESCAPE);
     L("cm_obey_free");
     I(A_MOV_REG(2, 6));
     I(A_MOV_IMM(0, 7));
@@ -668,7 +723,8 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 
     /* The prompt asks for the next command (OS_Word 255; there is no such
      * call for programs).  r1 = buffer of 256, r2 = 0 -> r2 = 1 if there is
-     * one, 0 if not, 2 if the user pressed Escape.  r2 = 1: no more of them. */
+     * one, 0 if not, 2 if the user pressed Escape.  r2 = 1: no more of them.
+     * r3 = &EB while a program runs. */
     L("ob_word");
     I(A_CMP_IMM(2, 0));
     BNE("ob_forget");

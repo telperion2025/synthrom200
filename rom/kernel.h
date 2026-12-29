@@ -35,7 +35,8 @@ static const char *const kernel_calls[] = {
     "kc_redirect", "kc_redirect_start", "kc_redirect_handler", "kc_redirect_none", "kc_alias_lines",
     "kc_obey_line", "kc_obey_end", "kc_closed", "kc_out", "kc_plot", "kc_input_end", "kc_escaped",
     "kc_typed", "kc_next_key", "kc_byte", "kc_readline", "kc_copy_end", "kc_scrolled",
-    "kc_serial_go", "kc_serial_op", "kc_serial_byte", "kc_serial_out", "kc_escape_char" };
+    "kc_serial_go", "kc_serial_op", "kc_serial_byte", "kc_serial_out", "kc_escape_char",
+    "kc_heap_back", "kc_heap_grow", "kc_transient" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -98,7 +99,7 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
     L("cs_word_mouse");
     I(A_MOV_REG(0, 1));
     CALL("kc_word21");
-    B("x_done");
+    B("oc_ret");
     L("by_country");                            /* 20, 25, 70, 71, 114 and 144 */
     I(A_MOV_REG(0, 13));
     CALL("kc_country_byte");

@@ -56,14 +56,14 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BNE("cs_word_old");
     I(A_LDRB(0, 1, 0));
     I(A_SUBS_IMM(0, 0, 32));
-    BLO("x_done");
+    BLO("oc_ret");
     I(A_MOV_IMM(2, 0x7400));
     I(A_ADD_REG_LSL(2, 2, 0, 3));
     for (unsigned i = 0; i < 8; i++) {
         I(A_LDRB_POST(0, 2, 1));
         I(A_STRB(0, 1, 1 + i));
     }
-    B("x_done");
+    B("oc_ret");
     L("cs_word_read");
     I(A_MOV_REG(4, 1));
     I(A_LDRB(0, 4, 0));
@@ -75,11 +75,11 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         I(A_LSR_IMM(0, 2, 8 * i));
         I(A_STRB(0, 4, 1 + i));
     }
-    B("x_done");
+    B("oc_ret");
     L("cs_word_set");
     VD(11);
     CALL("vd_19");
-    B("x_done");
+    B("oc_ret");
     /* r0 = code, r1, r2 = its arguments.  r11 = VD_BASE. */
     L("by_byte");
     VD(11);
@@ -224,8 +224,10 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STRB(1, 4, BY(250)));
     I(A_CMP_IMM(0, 113));
     BEQ("by_bank_show");
+    I(A_SUB_REG(12, 8, 12));
+    I(A_ADD_IMM(12, 12, 0x2000000));
+    I(A_STR(12, 10, 0x780 - 0x164) & ~(1u << 23));
     I(A_ADD_IMM(8, 8, 0x2000000));
-    I(A_ADD_IMM(8, 8, R2_SCREEN_OFF));
     I(A_STR(8, 10, B_SCREEN));
     B("by_bank_end");
     L("by_bank_show");

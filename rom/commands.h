@@ -777,17 +777,24 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     BNE("cm_dirpath_entry");
     B("cm_dirpath_up");
     L("cm_dirpath_name");
-    I(A_MOV_IMM(6, 9));                         /* backwards, past the end */
-    L("cm_dirpath_char");
+    I(A_MOV_IMM(6, 0));                         /* anything can be past the end */
+    L("cm_dirpath_length");
     I(A_LDRB_REG(0, 8, 6));
     I(A_AND_IMM(0, 0, 0x7F));
     I(A_CMP_IMM(0, 0x20));
-    BLS("cm_dirpath_skip");
+    BLS("cm_dirpath_back");
+    I(A_ADD_IMM(6, 6, 1));
+    I(A_CMP_IMM(6, 10));
+    BNE("cm_dirpath_length");
+    L("cm_dirpath_back");
+    I(A_SUBS_IMM(6, 6, 1));
+    BLO("cm_dirpath_dot");
+    I(A_LDRB_REG(0, 8, 6));
+    I(A_AND_IMM(0, 0, 0x7F));
     I(A_SUB_IMM(10, 10, 1));
     I(A_STRB(0, 10, 0));
-    L("cm_dirpath_skip");
-    I(A_SUBS_IMM(6, 6, 1));
-    TO(0x5A000000u, "cm_dirpath_char");         /* BPL */
+    B("cm_dirpath_back");
+    L("cm_dirpath_dot");
     I(A_SUB_IMM(10, 10, 1));
     I(A_MOV_IMM(0, '.'));
     I(A_STRB(0, 10, 0));

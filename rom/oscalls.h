@@ -101,6 +101,7 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
     X(E_DIVZERO,   0x012, "Division by zero") \
     X(E_RMA,       0x101, "No room in module area") \
     X(E_CLOCK,     0x1A5, "Bad date or time") \
+    X(E_ESCAPE,    0x011, "Escape") \
     X(E_DEPTH,     0x1A6, "Too many aliases") \
     X(E_NOMODULE,  0x102, "Module not found") \
     X(E_BADMODULE, 0x104, "Not a relocatable module") \
@@ -255,12 +256,7 @@ static void oc_error_table(uint32_t *rom)
         I(A_SUB_IMM(rd, rd, SYSTEM_RAM)); } while (0)
 
 /* rd = the size of the screen memory. */
-#define VIDEO_LIMIT(rd) do { \
-        I(A_MOV_IMM(rd, 0x20)); \
-        I(A_LDR(rd, rd, 0)); \
-        I(A_CMP_IMM(rd, 0x100000)); \
-        I(A_MOV_IMM(rd, VIDEO_SIZE)); \
-        I(COND_HI(A_ADD_IMM(rd, rd, VIDEO_MORE))); } while (0)
+#define VIDEO_LIMIT(rd) do { RS(rd); I(A_LDR(rd, rd, RS_SCREEN)); } while (0)
 
 /* Of the screen driver, vdu.h, and OS_Byte, bytes.h */
 #define VD_BASE    (RMA_BASE + 0x400u)

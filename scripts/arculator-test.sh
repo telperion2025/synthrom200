@@ -15,7 +15,8 @@
 #      and builds it;
 #      The hook also dumps the prompt's line buffer (logical 0x4000), the
 #      error block (logical 0x1A00) and the *HELP name count (logical 0x3A8);
-#      logical L is physical L + 0x8000.  A second patch flushes floppy
+#      logical L is physical L + 0x8000, all moved up once the kernel has put
+#      the screen at the start of RAM.  A second patch flushes floppy
 #      image writes at once, so a killed emulator loses none of them.  A third
 #      one connects a printer, which Arculator does not have: ARC_PRINTER is the
 #      file that gets what is printed, and after ARC_PRINTER_STOP characters, if
@@ -25,8 +26,8 @@
 #      emulator window, and diffs the markers against
 #      scripts/arculator-markers.expected.  Marker 0x194 (the address of an
 #      installed handler, which moves as code changes) must only be non-zero.
-#   4. checks that the displayed picture matches screen memory (physical
-#      0x30000, 640x256 1bpp) line for line, so nothing overlays the text;
+#   4. checks that the displayed picture matches screen memory (the
+#      start of RAM, 640x256 1bpp) line for line, so nothing overlays the text;
 #   5. types HEAP (Shift held) + Return: the line buffer must hold "HEAP" and
 #      the error number must be 6 (Unknown command); then types help +
 #      Return: *HELP must list the 4 things it tells about.
@@ -65,15 +66,18 @@ hook = '''	frameco++;
 	{ /* synthrom200 test hook */
 		static int tr_n = 0; extern uint32_t *ram;
 		if (getenv("ARC_TRACE") && ++tr_n % 100 == 0) {
-			int o;
+			/* where the start of RAM is now: with the page of logical 0 */
+			extern uint8_t *mempoint[0x4000]; int o;
+			uint32_t *low = (uint32_t *)(mempoint[0] - 0x8000);
+			if (low < ram || low > ram + 0x20000) low = ram;
 			fprintf(stderr, "trace t=%ds pc=%08x mode=%d\\n", tr_n / 100, armregs[15] & 0x3fffffc, armregs[15] & 3);
-			for (o = 0x100; o < 0x200; o += 4) fprintf(stderr, "marker[%02x]=%08x\\n", o, ram[o >> 2]);
-			for (o = 0x540; o < 0x680; o += 4) fprintf(stderr, "marker[%03x]=%08x\\n", o, ram[o >> 2]);
-			fprintf(stderr, "state: help=%x errno=%x\\n", ram[0x83A8 >> 2], ram[0x9A00 >> 2]);
+			for (o = 0x100; o < 0x200; o += 4) fprintf(stderr, "marker[%02x]=%08x\\n", o, low[o >> 2]);
+			for (o = 0x540; o < 0x680; o += 4) fprintf(stderr, "marker[%03x]=%08x\\n", o, low[o >> 2]);
+			fprintf(stderr, "state: help=%x errno=%x\\n", low[0x83A8 >> 2], low[0x9A00 >> 2]);
 			if (getenv("ARC_SCRDUMP")) { FILE *sf = fopen(getenv("ARC_SCRDUMP"), "wb");
-				if (sf) { fwrite((const uint8_t *)ram + 0x30000, 1, 0x5000, sf); fclose(sf); } }
+				if (sf) { fwrite((const uint8_t *)ram + (low == ram ? 0x30000 : 0), 1, 0x5000, sf); fclose(sf); } }
 			fprintf(stderr, "linebuf:");
-			for (o = 0; o < 16; o++) fprintf(stderr, " %02x", ((const uint8_t *)ram)[0xC000 + o]);
+			for (o = 0; o < 16; o++) fprintf(stderr, " %02x", ((const uint8_t *)low)[0xC000 + o]);
 			fprintf(stderr, "\\n");
 			fflush(stderr);
 		}

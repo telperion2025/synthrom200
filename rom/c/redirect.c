@@ -30,6 +30,7 @@ enum { INPUT = 1, OUTPUT = 2 };
 typedef struct level {
     struct level *next;
     u32 kind, id;                               /* of the program, or the Obey file */
+    u32 before;                                 /* the Obey file that the command was in */
     u8 what, in, out;                           /* INPUT, OUTPUT; the handles before it */
     /* Output to a file on a disc is written ROOM bytes at a time: ADFS has one
      * sector in memory, so that reading another file between two characters
@@ -101,14 +102,20 @@ static void push(level *l, u32 in, u32 out)
     if (l->what & INPUT) IN = in;
     if (l->what & OUTPUT) OUT = out;
 }
-/* A program begins: what was opened for the command is for all of it. */
+/* A program begins: what was opened for the command is for all of it.  If it
+ * was for an Obey file and this is one of its commands, the others come later. */
 void k_redirect_start(void)
 {
     level *l;
     R.program++;
     for (l = R.top; l && l->kind == COMMAND; l = l->next) {
+        u32 file = OBEYING;
         l->kind = PROGRAM;
         l->id = R.program;
+        if (!file || file == l->before) continue;
+        while (WORD(file) && WORD(file) != l->before) file = WORD(file);
+        l->kind = OBEY;
+        l->id = file;
     }
 }
 /* Its handler for errors or for the exit is called.  That may be the one of
@@ -319,7 +326,7 @@ err k_redirect(const char *s)
     }
     while (n && line[n - 1] == ' ') n--;
     line[n] = 0;
-    before = OBEYING;
+    l->before = before = OBEYING;
     u8 in = l->in, out = l->out;
     if (out) {
         u32 a[11] = { 254, out };               /* on which filing system? */

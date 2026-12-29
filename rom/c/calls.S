@@ -26,6 +26,7 @@
         .word   k_obey_line, k_obey_end, k_closed, k_out, k_plot, k_input_end, k_escaped
         .word   k_typed, k_next_key, k_byte, k_readline, k_copy_end, k_scrolled
         .word   k_serial_go, k_serial_op, k_serial_byte, k_serial_out, k_escape_char
+        .word   k_heap_back, k_heap_grow, k_transient
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
 @ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags
@@ -46,6 +47,54 @@ fs_enter:
         str     r1, [r12]
         movvc   r0, #0
         ldmfd   sp!, {r4-r11, pc}
+
+@ const oserror *enter_user(u32 code, const char *line, const char *tail,
+@ char *work): calls code in user mode with r0 = line, r1 = tail, r12 = work
+@ and r13 = its end, 1K later -> 0, or its error
+        .text
+        .global enter_user
+enter_user:
+        stmfd   sp!, {r4-r11, lr}
+        sub     sp, sp, #8
+        stmia   sp, {r13, r14}^         @ those of the program that asked
+        mov     r0, r0
+        mov     r4, r0
+        mov     r0, r1
+        mov     r1, r2
+        mov     r12, r3
+        add     r5, r3, #1024
+        adr     r6, 1f
+        stmfd   sp!, {r5, r6}
+        ldmia   sp, {r13, r14}^
+        mov     r0, r0
+        add     sp, sp, #8
+        movs    pc, r4                  @ interrupts on
+1:      movvc   r0, #0
+        swi     0x20016                 @ XOS_EnterOS
+        ldmia   sp, {r13, r14}^
+        mov     r0, r0
+        add     sp, sp, #8
+        ldmfd   sp!, {r4-r11, pc}
+
+@ void swap_pages(void *a, void *b, u32 size, u32 first, u32 second): what is
+@ in two physical pages changes places, then these words go to the MEMC.  The
+@ stack can be in one of them.
+        .text
+        .global swap_pages
+swap_pages:
+        stmfd   sp!, {r4-r11, lr}
+        ldr     r12, [sp, #36]
+        teqp    pc, #0x0C000003         @ no interrupts
+        mov     r0, r0
+1:      ldmia   r0, {r4-r7}
+        ldmia   r1, {r8-r11}
+        stmia   r0!, {r8-r11}
+        stmia   r1!, {r4-r7}
+        subs    r2, r2, #16
+        bne     1b
+        str     r3, [r3]
+        str     r12, [r12]
+        ldmfd   sp!, {r4-r11, pc}^
 
 @ void fdc_start(u32 write, u32 command, u8 *p, u32 n): gives the floppy disc
 @ controller a command, and its bytes come or go by FIQ (fq_fiq of ../irq.h).

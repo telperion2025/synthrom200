@@ -22,7 +22,8 @@ SECTIONS
         */newmap.o(.text .text.* .rodata .rodata.*)
         */floppy.o(.text .text.* .rodata .rodata.*)
         */country.o(.text .text.*)
-        */fscontrol.o(.text .text.* .rodata .rodata.*)
+        */voices.o(.text .text.* .rodata .rodata.*)
+        */fscontrol.o(.text .text.*)
         */fsmodule.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);
     }

@@ -13,7 +13,7 @@ SYS "OS_ReadMemMapInfo" TO p%
 SYS "OS_ChangeDynamicArea",5,1 TO ,m%:PROCn("one page",m%,p%):PROCsize("its size",p%)
 SYS "OS_ChangeDynamicArea",5,96*1024-p% TO ,m%:PROCn("more",m%,96*1024-p%):PROCsize("all",96*1024)
 SYS "OS_ReadDynamicArea",5 TO a%,s%:PROCn("address",a%,1<<24):PROCn("area",s%,96*1024)
-SYS "XOS_ChangeDynamicArea",3,8192 TO ;F%:PROCn("other areas",F% AND 1,1)
+SYS "XOS_ChangeDynamicArea",4,8192 TO ;F%:PROCn("other areas",F% AND 1,1)
 REM files
 SYS "OS_Args",0,0 TO n%:PROCn("on a disc",n%,8)
 F%=OPENOUT("RAM::RamDisc0.$.Test"):FOR I%=1 TO 5000:BPUT#F%,I%:NEXT:CLOSE#F%

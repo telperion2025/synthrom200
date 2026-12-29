@@ -529,7 +529,7 @@ def kerneltest():
     # C: memory: pages, areas, the size of the screen
     a.swi(X | ReadMemMapInfo); a.check('C', VS); a.eq('C', 1, 128); a.movr(5, 0)
     a.mov(0, 1); a.swi(X | ReadDynamicArea); a.check('C', VS)
-    a.w(0xE1A05205); a.cmpr(1, 5); a.check('C', NE)     # 1/8 of the memory
+    a.w(0xE1A05205); a.w(0xE2855901); a.cmpr(1, 5); a.check('C', NE)    # 1/8 of the memory, and RMASize
     a.mov(0, 2); a.swi(X | ReadDynamicArea); a.eq('C', 1, 163840)
     a.mov(0, 9); a.swi(X | ReadDynamicArea); a.check('C', VC)
     a.mov(0, 0); a.swi(X | ReadSysInfo); a.eq('C', 0, 163840)
@@ -1331,6 +1331,10 @@ def spritetest():
     vdu(plot(4, 218, 112), plot(4, 202, 100)); user('G', 14, b'got', 0)
     info('G', b'got', 9, 4, 0, 12); user('G', 41, b'got', 0, 3); a.eq('G', 5, 3)
     user('G', 16, b'got', 0, 202, 100, 220, 104); info('G', b'got', 10, 2, 0, 12)
+    # half outside the screen: the size is that of the box
+    vdu(18, 0, 5, plot(69, 0, 0), plot(69, 8, 4)); user('G', 16, b'edge', 0, -10, -8, 8, 4)
+    info('G', b'edge', 10, 4, 0, 12); user('G', 34, b'edge', 500, 500, 0)
+    points('G', (510, 508, 5), (518, 512, 5)); user('G', 25, b'edge')
     user('G', 41, b'got', 9, 0); a.eq('G', 5, 2); counts('G', 2, 92 + 44 + 16)
     # other sizes and colours, and another depth
     vdu(24, words(0, 0, 1000, 1000), 18, 0, 128)
@@ -1544,7 +1548,7 @@ def fsctest():
     def ok(letter, why, *r):
         fs(why, *r); a.check(letter, VS); a.eq(letter, 0, why)
     # A: reasons that do not exist
-    fs(3, bad=('A', 2)); fs(99, bad=('A', 2))
+    fs(3, bad=('A', 0x401)); fs(99, bad=('A', 0x401))
     # B: is there such a filing system?
     ok('B', 13, 'adfs', 0); a.eq('B', 1, 8); a.cmp(2, 0); a.check('B', EQ)
     ok('B', 13, 'ram', 1); a.eq('B', 1, 23)

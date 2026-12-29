@@ -288,8 +288,7 @@ static void instruction(const char *t)
             return;
         }
         case K_BRANCH: {
-            int d = expr_int() - (PP + 8);
-            if (d & 3) complain(1, "Bad branch address");
+            int d = expr_int() - (PP + 8);      /* a label can follow odd bytes */
             emit(cond | (o->code ? 0xB000000u : 0xA000000u) | ((u32)d >> 2 & 0xFFFFFF), 4);
             return;
         }
@@ -426,6 +425,10 @@ void assemble(void)
             while (*pc != 13 && *pc != ':') pc++;
         } else if (c != ':' && c != 13 && c != ']') {
             if (c == '=') { pc++; instruction("EQUB"); }
+            else if (c == T_FN) {       /* a macro: only what it assembles counts */
+                val v;
+                expr(&v);
+            }
             else {
                 const u8 *s = word(t, sizeof t);
                 if (s == pc) syntax();
