@@ -5,7 +5,7 @@
  * the C code's image, in the order of kernel_calls here.  They are entered in
  * SVC mode with their arguments in r0-r3 and use r0-r3 and r12.  C code
  * calls iq_poll, iq_poll_b, gp_set, gp_span, ks_file_command, ks_command,
- * oc_env_start and iq_vector through their addresses at C_CALLS.
+ * oc_env_start, iq_vector and vd_scroll through their addresses at C_CALLS.
  */
 #ifndef ROM_KERNEL_H
 #define ROM_KERNEL_H
@@ -41,7 +41,9 @@ static const char *const kernel_calls[] = {
     "kc_set_var", "kc_read_var", "kc_make_vars",
     "kc_buffer", "kc_unhooked", "kc_unknown_vdu", "kc_unknown_plot", "kc_error", "kc_new_mode", "kc_mode_set",
     "kc_flash_colour", "kc_paged", "kc_claim_screen", "kc_more_byte", "kc_more_word",
-    "kc_sprite_op", "kc_changed", "kc_dictionary" };
+    "kc_sprite_op", "kc_changed", "kc_dictionary",
+    "kc_cursor", "kc_draw_graphic", "kc_teletext", "kc_teletext_blank",
+    "kc_font_plot", "kc_font_text" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {

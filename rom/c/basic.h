@@ -25,8 +25,12 @@ typedef struct {
 
 typedef struct { char *p; u8 len, room, x, y; } strvar;     /* room * 4 bytes */
 
-typedef struct array { int dims, total, size[1]; } array;
-#define ARRAY_DATA(a) ((u8 *)((a)->size + (a)->dims))
+/* The pointer is to the sizes, with a 0 and the total after them, as machine
+ * code called by CALL expects. */
+typedef struct array { int size[1]; } array;
+#define DIMS(a)  ((a)->size[-2])
+#define TOTAL(a) ((a)->size[-1])
+#define ARRAY_DATA(a) ((u8 *)((a)->size + DIMS(a) + 2))
 
 enum { L_NONE, L_INT, L_FP, L_STR, L_BYTE, L_TEXT, L_REAL,     /* the last 3: ? $ | */
        L_INTS, L_FPS, L_STRS };                 /* whole arrays */
@@ -71,6 +75,7 @@ void *claim(u32 n);                             /* from the heap, word aligned *
 int  name_char(int c);
 int  sound_call(int number, int r0, int r1, int r2, int r3);   /* a SWI -> r0 */
 
+extern u8 *sink;                                /* not 0: text goes there, up to limit */
 void put(int c);
 void put_text(const char *s);
 void put_int(int n);

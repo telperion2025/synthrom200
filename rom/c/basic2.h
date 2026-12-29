@@ -24,9 +24,12 @@ void array_get(const array *a, int et, int i, val *v);
 int  array_name(lval *l);
 int  any_variable(lval *l);
 void factor_only(val *v);
+u32  library_list(void);
+int  call(u32 address, int with);               /* call.c */
 
 /* start.S */
-int  call_code(u32 address, int *regs);
+struct param;
+int  call_code(u32 address, int *regs, struct param *list, int n);
 void set_handlers(void);
 void leave_basic(void) __attribute__((noreturn));
 void leave_with(const u32 *error) __attribute__((noreturn));

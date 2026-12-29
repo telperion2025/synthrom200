@@ -93,15 +93,53 @@ escape_handler:                         @ r11 bit 6: Escape begins, or ends
         strb    r11, [r12]
         mov     pc, lr
 
-@ int call_code(u32 address, int *regs): CALL and USR
+@ int call_code(u32 address, int *regs, struct param *list, int n): CALL and
+@ USR.  r8 = ARGP, &8000; r9, r10 = the list; r11 = STRACC; r12 = LINE; r14 =
+@ the table, which begins with the way back.
         .global call_code
 call_code:
         stmfd   sp!, {r4-r12, lr}
-        mov     r12, r0
+        stmfd   sp!, {r0}
+        mov     r12, r9
+        mov     r10, r3
+        mov     r9, r2
+        mov     r8, #BSS
+        ldr     r11, =text
         ldmia   r1, {r0-r7}
-        mov     lr, pc
-        mov     pc, r12
-        ldmfd   sp!, {r4-r12, pc}
+        adr     lr, table
+        ldr     pc, [sp], #4
+table:  b       back
+        .word   text - BSS, page - BSS, top - BSS, lomem - BSS, himem - BSS, himem - BSS
+        .word   heap - BSS, count - BSS, lists - BSS, escape - BSS, width - BSS
+        b       call0
+        b       call1
+        b       call2
+        b       call3
+        b       call4
+        b       call5
+        b       call6
+        b       call7
+        .word   0
+        .word   0                       @ &54
+        b       call9
+        b       call10
+        b       call11
+        b       call12
+        b       call13
+        b       call14
+        b       call15
+        b       call16
+        b       call17
+back:   ldmfd   sp!, {r4-r12, pc}
+        .irp    n, 0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17
+call\n: stmfd   sp!, {r0-r12, lr}
+        mov     r0, #\n
+        b       inside
+        .endr
+inside: mov     r1, sp
+        bl      call_back
+        teqp    r0, #0                  @ r0 = N, Z, C and V
+        ldmfd   sp!, {r0-r12, pc}
 
         .global leave_basic, leave_with, on_stack
 leave_basic:

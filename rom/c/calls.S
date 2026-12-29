@@ -31,7 +31,8 @@
         .word   k_set_var, k_read_var, k_make_vars
         .word   k_buffer, k_unhooked, k_unknown_vdu, k_unknown_plot, k_error, k_new_mode, k_mode_set
         .word   k_flash_colour, k_paged, k_claim_screen, k_more_byte, k_more_word
-        .word   k_sprite_op, k_changed, k_dictionary
+        .word   k_sprite_op, k_changed, k_dictionary, k_cursor, k_draw_graphic, k_teletext, k_teletext_blank
+        .word   k_font_plot, k_font_text
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
 @ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags
@@ -194,6 +195,17 @@ hdc_out:
         subs    r2, r2, #1
         bne     3b
         ldmfd   sp!, {r4, r5, pc}
+
+@ screen.h: void vdu_scroll(u32 down): vd_scroll of ../vdu.h, at C_CALLS + 32
+        .global vdu_scroll
+vdu_scroll:
+        stmfd   sp!, {r4-r11, lr}
+        ldr     r11, =0x01800400
+        mov     r10, #0x780
+        ldr     r3, =0x03875A14
+        mov     lr, pc
+        ldr     pc, [r3]
+        ldmfd   sp!, {r4-r11, pc}
 
 @ hooks.h: u32 vector(u32 v, u32 *r): iq_vector, which is at C_CALLS + 28
         .global vector

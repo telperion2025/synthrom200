@@ -7,7 +7,7 @@
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
 LOW  = 0x03800100;
-CODE = 0x03825C00;
+CODE = 0x03824C00;
 IN_ROM = CODE;
 HIGH = 0x0387BE00;
 ENTRY(basic_module)
