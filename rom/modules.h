@@ -38,10 +38,10 @@
 #define MH_NAMES   0x24u
 
 /* The modules written in C (c/): their addresses, 0, and their code. */
-#define CI_BASE    0x25C00u     /* ROM offset, as in c/link.ld */
+#define CI_BASE    0x22000u     /* ROM offset, as in c/link.ld */
 #define CI_END     0x70000u
 #define CI_LOW     0x100u       /* and the rest of it */
-#define CI_LOW_END 0xD400u
+#define CI_LOW_END 0xDA00u
 #define CI_HIGH    0x7BE00u
 #include "c/image.inc"
 

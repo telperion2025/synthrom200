@@ -15,7 +15,7 @@ int      opt;
 u32      count, width;
 char     line[256], text[256];
 static u8 typed[264];                   /* the line at the prompt, as tokens */
-volatile u8 escape;
+volatile u8 escape __attribute__((aligned(4)));
 var     *names[NHASH];
 char    *freed[64];
 u8      *ttop;                          /* end of the temporary texts */
@@ -27,6 +27,7 @@ static u8 *memory_end;
 static const u8 *data;                  /* for READ, or 0 */
 static int listo, quit_after, trace;
 static u8 *libraries;                   /* {next, program} */
+u32 library_list(void) { return (u32)libraries; }
 
 /* Things to be undone or gone back to, from LIMIT up; the last is ftop. */
 enum { FR_PROC, FR_GOSUB, FR_FOR, FR_REPEAT, FR_WHILE, FR_LOCAL, FR_ERROR, FR_DATA };
@@ -49,8 +50,14 @@ static proc *procs;
 
 /* ---- output ---- */
 
+u8 *sink;
 void put(int c)
 {
+    if (sink) {
+        if (sink == limit) error(0, "No room");
+        if (c != 13) *sink++ = (u8)c;
+        return;
+    }
     os(OS_WriteC, (u32)c, 0, 0, 0);
 }
 
@@ -939,8 +946,9 @@ static COLD void do_dim(void)
             need(')');
             bytes = total * (l.k == L_INTS ? 4 : l.k == L_FPS ? 5 : 8);
             if (bytes > limit - heap - 64) error(11, "No room for this DIM");
-            a = claim((u32)(8 + 4 * n + bytes));
-            a->dims = n; a->total = total;
+            a = claim((u32)(16 + 4 * n + bytes));
+            a = (array *)((int *)a + 2);
+            DIMS(a) = n; TOTAL(a) = a->size[n + 1] = total; a->size[n] = 0;
             for (i = 0; i < n; i++) a->size[i] = size[i];
             mem_set(ARRAY_DATA(a), 0, (u32)bytes);
             *(array **)l.a = a;
@@ -994,9 +1002,9 @@ static COLD void same_shape(const array *a, const val *v, int k)
 {
     int i;
     const array *b = v->u.a;
-    if ((v->et == L_STRS) != (k == L_STRS) || a->dims != b->dims)
+    if ((v->et == L_STRS) != (k == L_STRS) || DIMS(a) != DIMS(b))
         error(6, "Type mismatch between arrays");
-    for (i = 0; i < a->dims; i++)
+    for (i = 0; i < DIMS(a); i++)
         if (a->size[i] != b->size[i]) error(6, "Type mismatch between arrays");
 }
 
@@ -1011,9 +1019,9 @@ static void put_element(array *a, int k, int i, const val *v)
 static void matrix(array *a, int k, const val *p, const val *q)
 {
     array *b = p->u.a, *c = q->u.a;
-    int rows = b->dims == 2 ? b->size[0] : 1, inner = b->size[b->dims - 1];
-    int columns = c->dims == 2 ? c->size[1] : 1, i, j, n;
-    if (c->size[0] != inner || a->total != rows * columns || k == L_STRS)
+    int rows = DIMS(b) == 2 ? b->size[0] : 1, inner = b->size[DIMS(b) - 1];
+    int columns = DIMS(c) == 2 ? c->size[1] : 1, i, j, n;
+    if (c->size[0] != inner || TOTAL(a) != rows * columns || k == L_STRS)
         error(6, "Type mismatch between arrays");
     for (i = 0; i < rows; i++)
         for (j = 0; j < columns; j++) {
@@ -1034,7 +1042,7 @@ static void assign_array(const lval *l, int op)
 {
     array *a = *(array **)l->a;
     val v, w, x, y;
-    int k = l->k, n = a->total, i, second = 0, sign = 0, o = 0;
+    int k = l->k, n = TOTAL(a), i, second = 0, sign = 0, o = 0;
     u8 *mark;
     if (has_array()) {
         if (spaces() == '-') {
@@ -1598,6 +1606,44 @@ static void load_at(const char *name, u8 *to, u32 room)
 
 static COLD void insert(int n, const u8 *t, int len);
 
+/* A line of text goes into the program -> its number; n = the one before */
+static int add_line(int n)
+{
+    const char *s = line;
+    int k = 0;
+    while (*s == ' ') s++;
+    while (*s >= '0' && *s <= '9') k = k * 10 + *s++ - '0';
+    if (s == line || k == 0) { s = line; k = n + 10; }
+    insert(k, typed, tokenise(s, typed));
+    return k;
+}
+/* @start,end: a program in memory, tokenised or text */
+static COLD void load_memory(const char *s)
+{
+    u32 at[2] = { 0, 0 }, i, n = 0;
+    const u8 *p, *end;
+    int k = 0;
+    for (i = 0, s++; i < 17; i++, s++)
+        if (i != 8) at[i > 8] = at[i > 8] << 4 | ((*s & 15) + (*s > '9' ? 9 : 0));
+    n = at[1] - at[0];
+    if (at[1] < at[0] || n > (u32)(limit - page)) error(0, "No room");
+    if (*(u8 *)at[0] == 13) {
+        mem_copy(page, (void *)at[0], n);
+        find_top();
+        clear();
+        return;
+    }
+    p = end = limit;                    /* out of the way */
+    p -= n;
+    mem_copy((void *)p, (void *)at[0], n);
+    for (n = 0; p <= end; p++) {
+        if (p < end && *p != 10 && *p != 13) { if (n < 250) line[n++] = (char)*p; continue; }
+        line[n] = 0;
+        if (n) k = add_line(k);
+        n = 0;
+    }
+    clear();
+}
 static COLD void load_text(const char *name)
 {
     u32 r[11];
@@ -1617,15 +1663,7 @@ static COLD void load_text(const char *name)
         if (end && n == 0) break;
         line[n] = 0;
         n = 0;
-        {
-            const char *s = line;
-            int k = 0;
-            while (*s == ' ') s++;
-            while (*s >= '0' && *s <= '9') k = k * 10 + *s++ - '0';
-            if (s == line || k == 0) { s = line; k = number_ + 10; }
-            number_ = k;
-            insert(k, typed, tokenise(s, typed));
-        }
+        number_ = add_line(number_);
     }
     r[0] = 0; r[1] = (u32)h;
     swi(OS_Find, r);
@@ -1809,7 +1847,7 @@ static COLD void list_variables(void)
             } else {
                 const array *a = *(array **)var_data(v);
                 put('(');
-                for (k = 0; a && k < a->dims; k++) {
+                for (k = 0; a && k < DIMS(a); k++) {
                     if (k) put(',');
                     put_int(a->size[k] - 1);
                 }
@@ -1836,6 +1874,43 @@ static COLD void do_auto(void)
     }
 }
 
+/* The program as text */
+static void list_all(int options)
+{
+    const u8 *l;
+    for (l = page; l[1] != 0xFF; l += l[3]) {
+        if (!(options & 8)) { put_int(l[1] << 8 | l[2]); put(' '); }
+        list_line(l + 4, l[3] - 4, options);
+        newline();
+    }
+}
+/* TWIN, TWINO and EDIT start an editor with the command of that name.  It gets
+ * where the program is in memory, as *BASIC does when the editor is done:
+ * @start,end.  For EDIT it is not text, and what follows it is passed on. */
+static void edit(int c, int options)
+{
+    char *t = temp(300);
+    u32 at[2] = { 0, (u32)top }, i, n;
+    u8 *from = page;
+    int k;
+    mem_copy(t, c == C_EDIT ? "EDIT @" : "TWIN @", 6);
+    if (c != C_EDIT) {
+        from = sink = heap;
+        list_all(options);
+        at[1] = (u32)sink;
+        sink = 0;
+    }
+    n = at[1] - (u32)from;                      /* out of the way */
+    if (c == C_EDIT && n > (u32)(limit - heap)) error(0, "No room");
+    at[1] = (u32)limit;
+    at[0] = at[1] - n;
+    mem_copy((void *)at[0], from, n);
+    for (n = 6, i = 0; i < 2; i++, t[n++] = i == 1 ? ',' : ' ')
+        for (k = 28; k >= 0; k -= 4) t[n++] = "0123456789ABCDEF"[at[i] >> k & 15];
+    if (c == C_EDIT) for (; *pc != 13; pc++) t[n++] = (char)*pc;
+    t[n - (c != C_EDIT)] = 0;
+    command(t);
+}
 static COLD void prompt_command(int c)
 {
     int from, to;
@@ -1851,7 +1926,6 @@ static COLD void prompt_command(int c)
     case C_TEXTSAVE: {
         char *name = expr_name();
         u32 r[11];
-        const u8 *l;
         r[0] = 0x80; r[1] = (u32)name; r[2] = 0;
         fail(swi(OS_Find, r));
         /* the output goes to the file as *Spool sends it */
@@ -1863,11 +1937,7 @@ static COLD void prompt_command(int c)
             mem_copy(t + 6, name, str_len(name) + 1);
             command(t);
         }
-        for (l = page; l[1] != 0xFF; l += l[3]) {
-            put_int(l[1] << 8 | l[2]); put(' ');
-            list_line(l + 4, l[3] - 4, listo);
-            newline();
-        }
+        list_all(listo);
         command("Spool");
         r[0] = 18; r[1] = (u32)name; r[2] = 0xFFF;
         swi(OS_File, r);
@@ -1881,6 +1951,8 @@ static COLD void prompt_command(int c)
         clear();
         jump_to(base, 2);
     case C_AUTO: do_auto(); return;
+    case C_EDIT: case C_TWIN: edit(c, listo & ~8); return;
+    case C_TWINO: edit(c, expr_int()); return;
     case C_LVAR: list_variables(); return;
     case C_INSTALL: library(1); return;
     case C_CRUNCH: if (!at_end()) expr_int(); return;
@@ -2339,12 +2411,7 @@ static void statement(void)
         break;
     case T_LEFTS: case T_RIGHTS: case T_MIDS: replace(c); break;
     case T_WIDTH: width = (u32)expr_int(); break;
-    case T_CALL: {
-        u32 a = (u32)expr_int();
-        while (comma()) { lval l; if (!lvalue(&l, 1)) syntax(); }
-        call_code(a, &vint[1]);
-        break;
-    }
+    case T_CALL: call((u32)expr_int(), 1); break;
     case T_SOUND: case T_ENVELOPE:
         if (c == T_SOUND && (spaces() == T_ON || *pc == T_OFF)) {
             sound_call(Sound_Enable, *pc++ == T_ON ? 2 : 1, 0, 0, 0);
@@ -2431,6 +2498,7 @@ static COLD void session(int how)
     int again;
     error_stack = himem;
     again = jump_set(base);
+    sink = 0;
     guess = 0;
     context = base;
     returning = 0;
@@ -2447,6 +2515,7 @@ static COLD void session(int how)
             if (word_is(&s, "-quit")) quit_after = 1;
             else if (word_is(&s, "-load")) go_on = 0;
             else if (word_is(&s, "-chain")) ;
+            else if (*s == '@' && s[9] == ',') { load_memory(s); s = ""; }
             else if (*s == '-') s = "";
             if (*s) {
                 file_name(&s);

@@ -32,6 +32,7 @@ u32  hook(u32 v, u32 *r);
 int  service(u32 n, u32 *r);
 /* OS_ChangedBox: is it on, and the box in pixels, empty at first: left, bottom, right, top */
 #define CHANGED ((int *)0x01800198)
+void k_unknown_vdu(const u8 *b);
 void k_changed(int from, int to, int row);
 void changed_box(swi_frame *f);
 

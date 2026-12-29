@@ -10,8 +10,9 @@
 # What it does:
 #   1. builds roms/synthrom200 (make rom);
 #   2. clones Arculator (pinned commit) into .arculator/, adds a small test hook
-#      (ARC_TRACE=1: log PC/mode every emulated second and dump the ROM's
-#      self-test marker words at physical 0x100-0x1FF and 0x540-0x67F),
+#      (ARC_TRACE=1: log PC/mode every emulated second and dump the
+#      words at physical 0x100-0x1FF and 0x540-0x67F, where the boot leaves a
+#      few results),
 #      and builds it;
 #      The hook also dumps the prompt's line buffer (logical 0x4000), the
 #      error block (logical 0x1A00) and the *HELP name count (logical 0x3A8);
@@ -24,8 +25,10 @@
 #      serial port, which Arculator does not have either.
 #   3. boots the ROM as a 1 MB, 2 MB and 4 MB A3000 under Xvfb, captures the
 #      emulator window, and diffs the markers against
-#      scripts/arculator-markers.expected.  Marker 0x194 (the address of an
-#      installed handler, which moves as code changes) must only be non-zero.
+#      scripts/arculator-markers.expected: that the workspace was set up, and
+#      ADFS added and selected.  (Until December 2026 the ROM tested its SWIs
+#      at every start and left what it found there; programs.py in camp/ does
+#      that now.)
 #   4. checks that the displayed picture matches screen memory (the
 #      start of RAM, 640x256 1bpp) line for line, so nothing overlays the text;
 #   5. types HEAP (Shift held) + Return: the line buffer must hold "HEAP" and
@@ -209,9 +212,8 @@ for m in 1024 2048 4096; do
     typed=$(grep '^linebuf:' "$log" | sed -n "${n_heap}p" | cut -d' ' -f2-6)
     heap_err=$(grep '^state:' "$log" | sed -n "${n_heap}p" | sed 's/.*errno=//')
     help_n=$(grep '^state:' "$log" | tail -1 | sed 's/.*help=\([0-9a-f]*\).*/\1/')
-    awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" | grep -Ev '^marker\[194\]' > "$out/$cfg.markers"
+    awk -v n="$last" '/^trace/{c++} c==n && /^marker/' "$log" > "$out/$cfg.markers"
     ndiff=$(diff scripts/arculator-markers.expected "$out/$cfg.markers" | grep -c '^<' || true)
-    awk -v n="$last" '/^trace/{c++} c==n && /^marker\[194\]=/' "$log" | grep -q '=00000000' && ndiff=$((ndiff+1))
     mean=$(convert "$out/$cfg.png" -format '%[fx:mean]' info:)
     nonblack=$(convert "$out/$cfg.png" -threshold 1% -format '%[fx:mean*w*h]' info:)
 
