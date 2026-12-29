@@ -48,7 +48,7 @@ MODULE_NAMES = ('UtilityModule', 'FileSwitch', 'Desktop', 'BASIC', 'WindowManage
                 'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS',
                 'WaveSynth', 'StringLib', 'Percussion', 'FileCore', 'RamFS')
 ROM_MODULES = ['No. Position Workspace Name'] + [
-    re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
+    re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} {"018[0-9A-F]{5}" if name == "SoundDMA" else "00000000"}  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
