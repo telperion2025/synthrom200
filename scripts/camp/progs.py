@@ -529,7 +529,7 @@ def kerneltest():
     # C: memory: pages, areas, the size of the screen
     a.swi(X | ReadMemMapInfo); a.check('C', VS); a.eq('C', 1, 128); a.movr(5, 0)
     a.mov(0, 1); a.swi(X | ReadDynamicArea); a.check('C', VS)
-    a.w(0xE1A05205); a.cmpr(1, 5); a.check('C', NE)     # 1/8 of the memory
+    a.w(0xE1A05205); a.w(0xE2855901); a.cmpr(1, 5); a.check('C', NE)    # 1/8 of the memory, and RMASize
     a.mov(0, 2); a.swi(X | ReadDynamicArea); a.eq('C', 1, 163840)
     a.mov(0, 9); a.swi(X | ReadDynamicArea); a.check('C', VC)
     a.mov(0, 0); a.swi(X | ReadSysInfo); a.eq('C', 0, 163840)
@@ -1544,7 +1544,7 @@ def fsctest():
     def ok(letter, why, *r):
         fs(why, *r); a.check(letter, VS); a.eq(letter, 0, why)
     # A: reasons that do not exist
-    fs(3, bad=('A', 2)); fs(99, bad=('A', 2))
+    fs(3, bad=('A', 0x401)); fs(99, bad=('A', 0x401))
     # B: is there such a filing system?
     ok('B', 13, 'adfs', 0); a.eq('B', 1, 8); a.cmp(2, 0); a.check('B', EQ)
     ok('B', 13, 'ram', 1); a.eq('B', 1, 23)

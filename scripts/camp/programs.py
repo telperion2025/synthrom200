@@ -47,11 +47,16 @@ CHECKS = [
     ('BadSwi', ['Unknown SWI']),
     ('status', ['Delay      32', 'Drive      0', 'Floppies   1',
                 re.compile(r'FontSize   \d+K'), 'Ignore     10', 'Language   0', 'MonitorType 0', 'NoBoot', 'NoCaps',
-                'Print      1', 'RamFsSize  0K', 'Repeat     8']),
+                'Print      1', 'RamFsSize  0K', 'Repeat     8', 'RMASize    16K', 'ScreenSize 0K',
+                'SystemSize 0K']),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
     (['configure fontsize 62k', 'status fontsize'], ['* status fontsize', 'FontSize   64K']),
     (['configure ramfssize 9k', 'status ramfssize', 'configure ramfssize 0'],
      ['* status ramfssize', re.compile('RamFsSize  (16|32)K'), '* configure ramfssize 0'], 'configure ramfssize 9k'),
+    (['configure rmasize 40k', 'status rmasize', 'configure rmasize 2'],
+     ['* status rmasize', 'RMASize    40K', '* configure rmasize 2'], 'configure rmasize 40k'),
+    (['configure screensize 20', 'status screensize', 'configure screensize 0'],
+     ['* status screensize', 'ScreenSize 160K', '* configure screensize 0'], 'configure screensize 20'),
     (['configure ignore', 'status ignore', 'configure ignore 10', 'status ignore'],
      ['* status ignore', 'NoIgnore', '* configure ignore 10', '* status ignore', 'Ignore     10'], 'configure ignore'),
     ('configure print 8', ['The number is too large']),
@@ -480,6 +485,8 @@ BASIC_CHECKS = [
      'show BFont$Result'),
     (['BASIC -quit BRam', 'show BRam$Result'], ['BRam$Result : RAM disc passed 36'],
      'show BRam$Result'),
+    (['BASIC -quit BReal', 'show BReal$Result'], ['BReal$Result : Real programs passed 44'],
+     'show BReal$Result'),
     (['BASIC -quit BColour', 'show BColour$Result'], ['BColour$Result : Colours passed 52'],
      'show BColour$Result'),
     (['BASIC -quit BDraw', 'show BDraw$Result'], ['BDraw$Result : Drawing passed 92'],
@@ -921,9 +928,9 @@ def heard(cfg, disc):
         27 <= t <= 32 and clear >= 18 for _, t, clear in got)
     return ok, got
 
-def monitor(kind):
-    """CMOS RAM with *Configure MonitorType kind."""
-    return {**camp.PROMPT, 133: 1 | kind << 2}
+def monitor(kind, screen=0):
+    """CMOS RAM with *Configure MonitorType kind, and ScreenSize in pages."""
+    return {**camp.PROMPT, 133: 1 | kind << 2, 143: screen}
 
 def size_of(mode):
     """The size of the picture, where rows are doubled if the pixels are high."""
@@ -937,13 +944,13 @@ def modes():
         mkadfs.build(disc, {**{f'Mode{m}': progs.modetest(m, screen) for m in numbers},
                             'Screens': progs.screens(progs.NEW_SCREENS)})
         return session(cfg, disc, tag, [(f'Mode{m}', [f'Mode {m} passed']) for m in numbers] + list(more),
-                       cmos=monitor(kind))
+                       cmos=monitor(kind, 10 if screen > 163840 else 0))
     res = run('a3000_4m_multisync', 'multisync', 1, [m for m in progs.MODES if m != 23],
               ('status monitortype', ['MonitorType 1']), ('configure monitortype 4', ['The number is too large']),
               (['configure monitortype', 'status monitortype'],
                ['This option needs a number', '* status monitortype', 'MonitorType 1'],
                'configure monitortype'))
-    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adf', progs.NEW_SCREENS, monitor(1), size_of)
+    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adf', progs.NEW_SCREENS, monitor(1, 10), size_of)
     res += run('a440_4m_mono', 'mono', 2, [23], ('status monitortype', ['MonitorType 2']))
     res += run('a3000_1m_vga', 'vga', 3, [25, 26, 27], ('status monitortype', ['MonitorType 3']), screen=163840)
     return res
