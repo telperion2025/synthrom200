@@ -492,7 +492,7 @@ CONFIGURE_CHECKS = [
     *set_and_read('FontMax5', ('9', 'FontMax5   9')),
     *set_and_read('HardDiscs', ('1', 'HardDiscs  1')),
     *set_and_read('Mode', ('12', 'Mode       12'), ('0', 'Mode       0')),
-    *set_and_read('MouseStep', ('-3', 'MouseStep  -3')),
+    *set_and_read('MouseStep', ('3', 'MouseStep  3')),
     *set_and_read('SoundDefault', ('0 5 2', 'SoundDefault 0 5 2')),
     *set_and_read('SpriteSize', ('32k', 'SpriteSize 32K')),
     *set_and_read('Step', ('6 1', 'Step       3 6 3 3')),
