@@ -39,6 +39,10 @@ typedef struct {
     u32 mapped;                                 /* the disc is in E format */
 } dir_info;
 
+/* The directory & stands for, or 0: $; and the one before the current, for
+ * *Back.  no_dir: *NoDir, until another one is selected; CSD is then $. */
+static struct { u32 urd, previous, no_dir; } H __attribute__((section(".kernel_bss")));
+
 typedef struct { u32 checked; char name[12]; } known;
 static known discs[8] __attribute__((section(".kernel_bss")));
 
@@ -53,7 +57,58 @@ void disc_reset(void)
 {
     mem_set(INFO, 0, 0x60);
     mem_set(discs, 0, sizeof discs);
+    mem_set(&H, 0, sizeof H);
     new_map_reset();
+}
+
+/* ---- the current directory, 0, the library, 1, and the user's root, 2 ---- */
+
+void k_set_dir(u32 sector, u32 which)
+{
+    if (which == 2) H.urd = sector;
+    else if (which) LIBRARY = sector;
+    else {
+        H.previous = CSD;
+        H.no_dir = 0;
+        CSD = sector;
+    }
+}
+u32 k_get_dir(u32 which) { return which == 2 ? H.urd : which ? LIBRARY : H.no_dir ? 0 : CSD; }
+/* For *Cat -> its sector, or "Unset" is printed */
+u32 k_shown(u32 which)
+{
+    if (!which && !CSD) return 2;
+    which = k_get_dir(which);
+    if (!which) os(OS_Write0, (u32)"\"Unset\"", 0, 0, 0);
+    return which;
+}
+/* The root of the same disc is current, but not selected. */
+void no_directory(void)
+{
+    u32 root = DRIVE(CSD) | 2;
+    if (!H.no_dir) k_set_dir(root, 0);
+    H.no_dir = 1;
+}
+/* *Back -> 0 if there is nothing to go back to */
+int directory_back(void)
+{
+    if (!H.previous) return 0;
+    k_set_dir(H.previous, 0);
+    return 1;
+}
+void k_mounted(u32 drive)
+{
+    u32 r[3];
+    k_set_dir(drive | 2, 0);
+    H.urd = 0;
+    /* It is $ after a reset, which counts as none. */
+    if ((!LIBRARY || (LIBRARY & 0x1FFFFFFF) == 2) && k_resolve("$.Library", r) && r[2] && ((u8 *)r[2])[DIRECTORY] & 0x80)
+        LIBRARY = r[0];
+}
+void k_dismounted(u32 drive)
+{
+    if (H.urd && H.urd >> 29 == drive) H.urd = 0;
+    if (H.previous >> 29 == drive) H.previous = 0;
 }
 
 /* ---- directories ---- */
@@ -398,6 +453,7 @@ void disc_changed(u32 d)
     discs[d].checked = 0;
     if (CSD >> 29 == d) CSD = ON(d, 2);
     if (LIBRARY && LIBRARY >> 29 == d) LIBRARY = ON(d, 2);
+    k_dismounted(d);
 }
 /* Is a file on it open?  The slots are OC_SLOTS and OC_STARTS of ../oscalls.h. */
 int disc_in_use(u32 d)
@@ -406,6 +462,67 @@ int disc_in_use(u32 d)
     for (i = 0; i < 16; i++)
         if (WORD(0x5100 + 16 * i) && WORD(0x5104 + 16 * i) == 0x3700
             && WORD(0x5200 + 8 * i) >> 29 == d) return 1;
+    return 0;
+}
+/* *NameDisc */
+int rename_disc(u32 drive, const char *name)
+{
+    char to[10];
+    u32 i;
+    mem_set(to, 0, sizeof to);
+    mem_copy(to, name, str_len(name));
+    if (!read_map(ON(drive, 0)) || !map_good()) return 0;
+    discs[drive].checked = 0;
+    if (new_map(drive)) return new_name(to);
+    for (i = 0; i < 10; i++) MAP[(i & 1 ? 0x1F6 : 0xF7) + i / 2] = to[i];
+    return write_map(ON(drive, 0));
+}
+/* *Title: that of the directory at DIR, which is in use then */
+int set_title(u32 dir, const char *title, u32 n)
+{
+    u8 *to;
+    if (!read_dir(dir)) return 0;
+    to = DIR + FIRST + INFO->limit * ENTRY + (INFO->is_new ? 6 : 14);
+    mem_set(to, 0, 19);
+    mem_copy(to, title, n);
+    if (n < 19) to[n] = 13;
+    return write_dir(dir);
+}
+
+/* ---- *CheckMap and *Defect ---- */
+
+/* Goes through everything in directory dir, which is called path up to end, and
+ * calls f with the sector, the length and the path of each -> 0 if a directory
+ * cannot be read, or once f gives 0. */
+int disc_walk(u32 dir, char *path, char *end, int (*f)(u32, u32, const char *, int, void *), void *data)
+{
+    u32 i, k, s, length;
+    int is_dir;
+    char *to;
+    for (i = 0; ; i++) {
+        u8 *e = DIR + FIRST + i * ENTRY;
+        if (!read_dir(dir)) return 0;
+        if (i == INFO->limit || !(*e & 0x7F)) return 1;
+        s = start(e);
+        length = get4(e + 18);
+        is_dir = e[DIRECTORY] >> 7;
+        to = end;
+        *to++ = '.';
+        for (k = 0; k < NAME && (e[k] & 0x7F) > ' '; k++) *to++ = e[k] & 0x7F;
+        *to = 0;
+        if (!f(s, sectors(length), path, is_dir, data)) return 0;
+        if (is_dir && to - path < 230 && !disc_walk(s, path, to, f, data)) return 0;
+    }
+}
+/* n sectors of an old map from s on: are some of them free? */
+int old_overlap(u32 s, u32 n)
+{
+    u32 i;
+    if (!read_map(DRIVE(s)) || !map_good()) return 1;
+    s = NUMBER(s);
+    if (s + n > get3(MAP + 0xFC)) return 1;
+    for (i = 0; i < MAP[0x1FE]; i += 3)
+        if (get3(START(i)) < s + n && s < get3(START(i)) + get3(LENGTH(i))) return 1;
     return 0;
 }
 /* Sectors, or 0 if there is no disc */
@@ -634,7 +751,7 @@ u32 k_resolve(const char *s, u32 *r)
         }
         e = 0;
         if (p == s + 1 && *s == '$') at = DRIVE(at) | 2;
-        else if (p == s + 1 && *s == '&') at = DRIVE(at) | 2;
+        else if (p == s + 1 && *s == '&') at = H.urd ? H.urd : DRIVE(at) | 2;
         else if (*s == '@') at = CSD ? CSD : 2;
         else if (*s == '%') at = LIBRARY ? LIBRARY : 2;
         else {

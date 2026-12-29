@@ -1,4 +1,4 @@
-# Project status (verified 2026-12-24)
+# Project status (verified 2026-12-29)
 
 This file records what is **actually verified in this repository**.
 Arculator is the reference emulator; nothing here is claimed from any other
@@ -29,7 +29,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   address, must only be non-zero);
 - typing `HEAP` with Shift held + Return leaves `HEAP` in the line buffer
   and raises error 6 (`Unknown command`);
-- typing `help` + Return makes `*HELP` list its 4 command names.
+- typing `help` + Return makes `*HELP` say what it can be asked.
 
 ## What the ROM does on Arculator
 
@@ -50,12 +50,18 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   chip is read after a reset, and `*Configure` and `OS_Byte` 162 change it. With
   `*Configure Boot`, or with `NoBoot` and Shift held down, `$.!Boot` on the
   configured drive is loaded, run or executed as `*Opt 4` of the disc says.
-  Then the configured language starts: 0 is the prompt, 1 BASIC, and any other
-  number the desktop, which is the default (3). `*` of the keypad held down
+  Then the configured language starts: 0 is the prompt, 4 the module BASIC, and
+  any other number the desktop, which is the default (3). `*` of the keypad held down
   during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
-  menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `FontSize`,
-  `Caps`, `NoCaps`, `Delay`, `Drive`, `Floppies`, `Language`, `MonitorType`, `RamFsSize` and `Repeat`;
-  other options are missing. If the memory is blank it gets the defaults.
+  menu leads to the prompt too. If the memory is blank it gets the defaults.
+- **`*Configure` and `*Status`** know all options of RISC OS 2 but `Baud`,
+  `Data`, `ScreenSize`, `SystemSize`, `RMASize` and those of the network, and
+  they have an effect: `Country`, `Mode`, `TV`, `Sync`, `Scroll`, `Caps`, `ShCaps`,
+  `Loud`, `SoundDefault`, `MouseStep`, `FileSystem`, `Drive`, `Dir`, `Step`,
+  `HardDiscs`, `DumpFormat`, `SpriteSize`, `FontMax` to `FontMax5`, `WimpMode`,
+  `WimpFlags` (which drags show the whole window, and the beep) and others. Only
+  `ADFSbuffers` and `ADFSDirCache` are just kept. As in RISC OS 2 most work from the
+  next reset on.
 - **Break:** Break is the same as Escape; with Shift or Ctrl it starts the ROM
   again. `OS_Byte` 247 changes that.
 - **Resets** (`rom/reset.h`): Shift-Break and the reset switch give a soft
@@ -82,7 +88,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
 - **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
   `OS_SerialOp` finds no device, `OS_ChangedBox` gives the
-  whole screen, and `OS_BreakPt` is missing.
+  whole screen.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. Files are looked for along
   `File$Path`, a path or a variable given to `OS_File` 12 to 15 or
@@ -145,8 +151,10 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   and 18, extra instances (`Name%Other`), module commands with their parameter
   counts and syntax messages, module SWIs, `OS_SWINumberToString`,
   `OS_SWINumberFromString` and service calls. Typing the name of a module file
-  runs it. `*RMTidy` is accepted but moves nothing. The parts built into this
-  ROM are not listed by `*Modules`. A module's own SWI decoding code is not
+  runs it. `*RMTidy` moves the modules together. `*Modules` and
+  `*ROMModules` list the parts of this ROM too; `*Unplug` turns one off, also after a
+  reset, until `*RMReInit` or `*RMInsert`. `*RMFaster` is accepted but copies
+  nothing. A module's own SWI decoding code is not
   called; its name table is. Checked with a module made for the purpose
   (`TestMod` in `progs.py`), not yet with a real one.
 - **Other calls** (`rom/calls.h`): `OS_Heap` 0-6, `OS_HeapSort`,
@@ -252,9 +260,11 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Sprites** (`rom/sprites.h`): `OS_SpriteOp` makes, reads, copies, turns
   and plots sprites with masks, scaled or not and also from another number of
   colours, draws into sprites, and loads and saves sprite files and the
-  screen (`*ScreenLoad`, `*ScreenSave`). There is no system sprite area
-  ("No sprite memory"), and reasons 31, 32, 35-37, 45, 46, 51 and 54 and
-  sprites plotted with `PLOT` 232-239 are missing.
+  screen (`*ScreenLoad`, `*ScreenSave`). The system sprite area (`*Configure SpriteSize`) has the
+  commands `*SChoose`, `*SCopy`, `*SDelete`, `*SFlipX`, `*SFlipY`, `*SGet`, `*SInfo`,
+  `*SList`, `*SLoad`, `*SMerge`, `*SNew`, `*SRename` and `*SSave`
+  (`rom/c/sprite.c`), and `VDU 23,27` and `PLOT` 232-239 use it. Reasons 31, 32,
+  35-37, 45, 46, 51 and 54 are missing.
 - **OS_Byte** (`rom/bytes.h`): among others the variables 166-255, waiting for
   a vertical sync (19), screen banks (112, 113), keys that are held down (121,
   122, 129), the character at the cursor (135), the keyboard buffer (138, 145,
@@ -286,14 +296,31 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*Count`, `*Create`, `*Delete`, `*Dir`, `*Dismount`, `*Drive`, `*Dump`, `*EnumDir`, `*Ex`,
   `*FileInfo`, `*Format`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Mount`, `*Print`,
   `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*ShutDown`, `*Stamp`, `*Type`,
-  `*Up`, `*Verify`, `*Wipe`, and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
+  `*Up`, `*Verify`, `*Wipe`, `*Back`, `*URD`, `*NoURD`, `*NoLib`, `*NoDir`, `*LCat`, `*LEx`,
+  `*Title`, `*NameDisc`, `*Bye`, `*CheckMap`, `*Defect` (discs in E format; a file
+  that is there has to be deleted first), and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
   2 does, wildcards in the last name; mistakes print the syntax. New files
   get the time of the clock.
 - **Kernel commands** (`rom/oscommands.h`): `*Echo`, `*Error`, `*Eval`,
   `*Configure`, `*Status`, `*FX`, `*Ignore`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
   `*SetEval`, `*SetMacro`, `*Show`, `*Time`, `*Unset`.
   Lines that start with `|` are comments.
-- **Other commands:** `*Help`, `*Mounts`, `*Resources`, `*Run`; several are partial, see the backlog.
+- **Utility commands** (`rom/c/utility.c`): `*Help` for commands, modules and
+  lists (`*Help Modules`, `Commands`, `FileCommands`, `Syntax`), without a pause at
+  the end of a page; `*Go`, `*GOS`, `*Quit`, `*ShellCLI`, `*Shadow`, `*TV`,
+  and `*Mounts`, `*Resources`, `*Run`.
+- **Countries** (`rom/c/country.c`): `*Country`, `*Countries`, `*Alphabet`,
+  `*Alphabets` and `*Keyboard`, and `OS_Byte` 70 and 71. The characters
+  of Latin1 to Latin4, Greek and BFont are this project's own. Every
+  country has the keys of the UK keyboard.
+- **Debugger** (`rom/c/debug.c`, `disasm.c`): `*Memory`, `*MemoryA`, `*MemoryI`,
+  `*BreakSet`, `*BreakClr`, `*BreakList`, `*Continue`, `*ShowRegs`, `*InitStore`,
+  `*Debug`, and the SWI `Debugger_Disassemble`.
+- **DeskFS** (`rom/c/deskfs.c`): `*DeskFS` and the files
+  `DeskFS:Templates.Filer`, `Palette`, `Switcher` and `Wimp`, to be copied and
+  changed. `Wimp$Path` is `DeskFS:` after a reset. Their windows are those of this
+  ROM, not Acorn's. The desktop itself does not read them, so a changed copy
+  in `Wimp$Path` does not change its own windows.
 
 ## Real software tried
 
@@ -382,7 +409,7 @@ project's own.
   types, icons to type into with the caret; menus with submenus, windows as
   submenus and items to type into; drag boxes; messages; templates; error
   boxes; a window for the text of programs that do not know the desktop.
-  Commands `*WimpSlot`, `*WimpTask`, `*IconSprites`, `*Pointer`.
+  Commands `*WimpSlot`, `*WimpTask`, `*WimpPalette`, `*IconSprites`, `*Pointer`.
 - **Task manager** (`manager.c`): tasks with their memory, starting and ending
   them, changing the mode, and a command line with F12. The bars of the memory
   for the next task and of the RAM disc can be dragged.
@@ -421,9 +448,8 @@ calls and of the files. There are no fonts in the ROM, as in RISC OS 2:
 Not done, or a guess: the hints of outlines (the scaffold) and paths that are
 only stroked are not used; the files `f9999x9999` and `b9999x9999` are not
 read, `Font_MakeBitmap` gives an error and `Font_SetFontMax` only keeps its
-numbers; there are no `VDU 23,25`, `VDU 23,26` and `VDU 25,208`; the numbers of
-the errors, and what `Font_SetFontMax` starts with, are not known to be those of
-RISC OS 2. The break of lines in icons counts letters. It has not been tried
+numbers, which start as `*Configure FontMax` to `FontMax5` say; there are no `VDU 23,25`, `VDU 23,26` and `VDU 25,208`; the numbers of
+the errors are not known to be those of RISC OS 2. The break of lines in icons counts letters. It has not been tried
 with Acorn's fonts, which are not free: the fonts on the test disc are drawn by
 `scripts/camp/mkfont.py`.
 
@@ -454,9 +480,9 @@ graphics origin twice until `BDraw` found it.
 
 The code of these three is in the space before the older code of the ROM, at
 &3800100, because the other C code did not leave room for them. More of the C
-code is at the end of the ROM, from &387BE00 on, and most of it is compiled to be
-small (`rom/c/build.sh`), but not BASIC, floating point, drawing and sound, which
-have to be fast.
+code is at the end of the ROM, from &387BE00 on, and in three gaps between older
+tables (`rom/c/link.ld`). It is compiled to be small (`rom/c/build.sh`), but not
+BASIC and the drawing of fonts and windows, which have to be fast.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
@@ -491,8 +517,8 @@ behaviour no real Archimedes has:
 - Most of RISC OS 2.00 is missing or stubbed: see the backlog.
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
-- There is only the Latin1 alphabet and one layout of the keyboard: no
-  `*Alphabet`, `*Country` or `*Keyboard`.
+- There is only one layout of the keyboard.
+- `*Backup`, the podule commands and the commands of the network are missing.
 - The boot path still runs the self-test probes that write the marker
   words at physical 0x100-0x1FF and 0x540-0x67F.
 - 512 KB machines are not supported.

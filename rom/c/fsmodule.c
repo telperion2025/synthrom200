@@ -35,8 +35,8 @@ static err call(fsystem *s, u32 which, u32 *r)
 {
     u32 raised = RAISED;
     err e;
-    if (s == &printer_device ? which == FUNC : !s->entry[which]) return E(not_there);
-    e = s == &printer_device ? printer_call(which, r) : fs_enter(s->entry[which], s->private, r);
+    if (s == &printer_device ? which == FUNC : s != &desk_device && !s->entry[which]) return E(not_there);
+    e = s == &printer_device ? printer_call(which, r) : s == &desk_device ? desk_call(which, r) : fs_enter(s->entry[which], s->private, r);
     RAISED = raised;                            /* those it has dealt with */
     return e;
 }
@@ -619,7 +619,7 @@ none:
 /* ---- directories ---- */
 
 /* Is the name s like the pattern?  Both end with a control character. */
-static int like(const char *pattern, const char *s)
+int fs_like(const char *pattern, const char *s)
 {
     const char *again = 0, *from = s;
     for (;;) {
@@ -665,7 +665,7 @@ static err names(swi_frame *f, fsystem *s, path *p)
             got++;
         } else {
             if (skip) n = (n + 3) & ~3u;
-            if (!pattern || (u8)*pattern <= ' ' || like(pattern, name)) {
+            if (!pattern || (u8)*pattern <= ' ' || fs_like(pattern, name)) {
                 mem_copy(to, from, n);
                 to += n;
                 got++;

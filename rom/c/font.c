@@ -723,7 +723,8 @@ static int start(void)
         u32 v = 255 - 17 * i;
         F->pseudo[i] = nearest(v << 8 | v << 16 | v << 24);
     }
-    F->most[0] = F->most[1] = F->most[2] = F->most[3] = 72 * 16;
+    F->most[0] = BYTE(0xD00 + 197) * 4096;      /* FontMax, FontMax1 to 5 */
+    for (int i = 1; i < 6; i++) F->most[i] = BYTE(0xD00 + 197 + i) * 72 * 16;
     return 1;
 }
 err font_swi(u32 *r, u32 number)

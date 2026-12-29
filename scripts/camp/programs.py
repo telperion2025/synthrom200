@@ -18,7 +18,10 @@ from PIL import Image
 DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
     f'{camp.OUT}/{n}.adl' for n in ('programs', 'writing', 'starts', 'basic', 'clib', 'fs', 'drive0', 'drive1', 'drive4', 'drive5'))
 FDISC = f'{camp.OUT}/format.adf'
+ODISC = f'{camp.OUT}/commands.adl'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
+HELP = ['*Help <subject> tells about a command or a module, or:', '  *Help Commands',
+        '  *Help FileCommands', '  *Help Modules', '  *Help Syntax']
 HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
 # <Stop>: do not press Return; <Enter>: press it; <Wait>: for 8 seconds.
@@ -28,15 +31,16 @@ def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None,
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
     return [f'Dir. {of or d}{path}  Option {option}', f'CSD  {d}{csd}',
-            f'Lib. ADFS::{lib or disc}' + '.$' * ('$' not in (lib or disc)), f'URD  ADFS::{urd or disc}.$']
+            f'Lib. ADFS::{lib or disc}' + '.$' * ('$' not in (lib or disc)), f'URD  ADFS::{urd}' if urd else 'URD  "Unset"']
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
+MODULE_NAMES = ('UtilityModule', 'FileSwitch', 'Desktop', 'BASIC', 'WindowManager', 'Filer', 'TaskManager',
+                'SoundDMA', 'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary',
+                'FontManager', 'ColourTrans', 'Draw', 'Hourglass', 'ADFS', 'International',
+                'ShellCLI', 'Debugger', 'SpriteUtils', 'DeskFS')
 ROM_MODULES = ['No. Position Workspace Name'] + [
-    re.compile(rf' {n:2} 038[02-6][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(
-        ('BASIC', 'WindowManager', 'Desktop', 'Filer', 'TaskManager', 'SoundDMA',
-         'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary', 'FontManager',
-         'ColourTrans', 'Draw', 'Hourglass', 'ADFS'), 1)]
+    re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
 CHECKS = [
     ('Hello', HELLO),
@@ -45,9 +49,13 @@ CHECKS = [
     ('SwiTest one two', ['==', '== SWI tests passed SwiTest one two']),
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
-    ('status', ['Delay      32', 'Drive      0', 'Floppies   1',
-                re.compile(r'FontSize   \d+K'), 'Ignore     10', 'Language   0', 'MonitorType 0', 'NoBoot', 'NoCaps',
-                'Print      1', 'RamFsSize  0K', 'Repeat     8']),
+    # all but the first options, which have left the screen
+    ('status', [re.compile('Drive +0'), 'DumpFormat 4', 'FileSystem adfs', 'Floppies   1',
+                re.compile(r'FontMax    \d+K')] + [re.compile(rf'FontMax{n}   \d+') for n in range(1, 6)] + [
+                re.compile(r'FontSize   \d+K'), 'HardDiscs  0', 'Ignore     10', 'Language   0', 'Mode       0',
+                'MonitorType 0', 'MouseStep  2', 'NoBoot', 'NoCaps', 'Print      1', 'Quiet', 'RamFsSize  0K',
+                'Repeat     8', 'Scroll', 'SoundDefault 1 7 1', 'SpriteSize 8K', 'Step       3 3 3 3',
+                'Sync       1', 'TV         0,1', 'WimpFlags  0', 'WimpMode   12'], None),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
     (['configure fontsize 62k', 'status fontsize'], ['* status fontsize', 'FontSize   64K']),
     (['configure ramfssize 9k', 'status ramfssize', 'configure ramfssize 0'],
@@ -78,7 +86,7 @@ CHECKS = [
     ('MemTest', ['Memory passed']),
     ('set Who SwiTest', []),
     ('<Who> with <Who>', ['==', '== SWI tests passed SwiTest with SwiTest']),
-    ('help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP']),   # the prompt still works
+    ('help', HELP),   # the prompt still works
     ('ConvTest', ['word ' * 14 + 'word', 'long word two   the letters', 'Conversions passed']),
     ('HeapTest', ['Heap passed']),
     ('VduTest', ['VDU passed']),
@@ -89,7 +97,7 @@ CHECKS = [
     ('modules', ROM_MODULES),
     ('rmload TestMod', []),
     ('modules', ROM_MODULES + [
-                 re.compile(r' 16 018[4-9A-F][0-9A-F]{4} 018[4-9A-F][0-9A-F]{4}  TestMod')]),
+                 re.compile(rf' {len(MODULE_NAMES) + 1} 018[4-9A-F][0-9A-F]{{4}} 018[4-9A-F][0-9A-F]{{4}}  TestMod')]),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -124,7 +132,8 @@ CHECKS = [
     ('seteval Size 6 * 7', []),
     ('show', ['Size(Number) : 42', re.compile(r'Sys\$Date : \w{3},\d\d \w{3}'),
               re.compile(r'Sys\$Time : \d\d:\d\d:\d\d'), re.compile(r'Sys\$Year : \d{4}'),
-              'Test$Num(Number) : -1230', 'Twice(Macro) : <Who><Who>', 'Who : SwiTest']),
+              'Test$Num(Number) : -1230', 'Twice(Macro) : <Who><Who>', 'Who : SwiTest',
+              'Wimp$Path : DeskFS:']),
     ('unset W*', []),
     ('echo [<Twice>]', ['[]']),
     ('show Who', ['System variable not found']),
@@ -139,7 +148,7 @@ CHECKS = [
     ('fx15', []),
     ('key 1 echo Size is <Size>|M', []),
     ('<F1><Stop>', ['Size is 42'], 'echo Size is 42'),
-    ('<F12>help', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP'], 'help'),      # it has no text
+    ('<F12>help', HELP, 'help'),      # it has no text
     ('time', ANY_TIME),
     ('set Sys$Date 29 Feb 2028', []),
     ('set Sys$Time 23:59', []),
@@ -155,7 +164,7 @@ CHECKS = [
     ('set Alias$Loop loop', []),
     ('loop', ['Too many aliases']),
     # line editing
-    ('hzz<BackSpace><Delete>elpx<Delete>', ['RESOURCES', 'MOUNTS', 'CAT', 'HELP'], 'help'),
+    ('hzz<BackSpace><Delete>elpx<Delete>', HELP, 'help'),
     ('xyz<Ctrl-U>Hello', HELLO, 'Hello'),
     ('Hlxo<Left><Delete><Left>ex<BackSpace><Right>l', HELLO, 'Hello'),
     ('a' * 90 + '<BackSpace>' * 85 + '<Ctrl-U>Hello', HELLO, 'Hello'),      # over two rows
@@ -384,6 +393,112 @@ E_CHECKS = [
     ('verify', ['The disc is good']),
     ('dir :0', []),
     ('SwiTest one two', ['==', '== SWI tests passed SwiTest one two']),
+]
+
+# The commands of the modules UtilityModule, International, Debugger, SpriteUtils,
+# DeskFS, and the options of *Configure; the disc is written to.
+TEMPLATES = [f'{n:<12}LR/r   Template   12:00:00 29-Dec-2026       {size} bytes'
+             for n, size in (('Filer', 136), ('Palette', 252), ('Switcher', 136), ('Wimp', 264))]
+def set_and_read(option, *values):
+    """*Configure with each value, and what *Status says then."""
+    return [([f'configure {option} {v}', f'status {option}'], [f'* status {option}', w],
+             f'configure {option} {v}') for v, w in values]
+ON_IT = ['Data       WR/      Docs       DL/      Fault      WR/      Hello      WR/',
+         'Mine       WR/      Pics       WR/      ReadMe     WR/      SpriteFile WR/', 'Untyped    WR/']
+COMMAND_CHECKS = [
+    ('rommodules', ['No. Position      Module Name      Status'] + [
+        re.compile(rf' *{n} System ROM +{name} +Active') for n, name in enumerate(MODULE_NAMES, 1)]),
+    ('unplug', ['No modules are unplugged']),
+    ('unplug Debugger', []),
+    ('breaklist', ['Unknown command']),
+    ('rmreinit Debugger', []),
+    ('breaklist', ['No breakpoints are set']),
+    ('rmtidy', []),
+    ('rmfaster Debugger', []),
+    ('help dir', ['==> Help on keyword Dir', 'Syntax: *Dir [<directory>]']),
+    # countries: the alphabet and the keyboard
+    ('country Greece', []),
+    (['country', 'alphabet'], ['Greece', '* alphabet', 'Greek']),
+    ('alphabet Latin2', []),
+    ('alphabet', ['Latin2']),
+    ('alphabet Nowhere', ['Unknown alphabet']),
+    ('country UK', []),
+    ('alphabets', ['Alphabets:', 'BFont      Latin1     Latin2     Latin3     Latin4     Greek']),
+    # the debugger
+    ('memoryi 0 +4', [re.compile(r'00000000 : .{4} : [0-9A-F]{8} : \S+ +\S+')]),
+    ('breakset 8000', []),
+    ('breaklist', ['Address     Old Data', re.compile('00008000    [0-9A-F]{8}')]),
+    ('breakclr 8000', []),
+    ('breaklist', ['No breakpoints are set']),
+    ('breakset 3800000', ['Bad breakpoint address']),
+    ('Fault', ['Abort on data transfer at &00008004']),
+    ('showregs', [re.compile('Register dump .stored at &[0-9A-F]{8}. is:')]
+     + [re.compile(' '.join([r'R\d+ += [0-9A-F]{8}'] * 4))] * 3
+     + [re.compile(r'R12 = [0-9A-F]{8} R13 = [0-9A-F]{8} R14 = [0-9A-F]{8} R15 = 00008004'),
+        re.compile('Mode USR flags set : .*')]),
+    # the system sprites
+    ('snew', []),
+    ('sload SpriteFile', ['Not a sprite file']),        # a program
+    ('sload Pics', []),
+    ('slist', ['one', 'two']),
+    ('sinfo', ['Sprite status', '8 Kbytes sprite workspace', '7848 byte(s) free', '2 sprite(s) defined']),
+    ('scopy one three', []),
+    ('srename two four', []),
+    ('sflipx four', []),
+    ('sflipy four', []),
+    ('schoose four', []),
+    ('sdelete one', []),
+    ('ssave Mine', []),
+    ('smerge Pics', []),
+    ('slist', ['four', 'three', 'one', 'two']),
+    ('sdelete one two', []),
+    ('scopy nothing other', ["Sprite doesn't exist"]),
+    ('snew', []),
+    ('slist', []),
+    ('sload Mine', []),
+    ('slist', ['four', 'three']),
+    # where one is in the filing system
+    ('urd Docs', []),
+    ('cat &', where('$.Docs', urd='BootCamp.$.Docs') + ['Note       WR/']),
+    ('nourd', []),
+    ('dir Docs', []),
+    ('back', []),
+    ('lcat', where('$') + ON_IT),
+    ('nodir', []),
+    ('cat', ['Dir. ADFS::BootCamp.$  Option 00 (Off)', 'CSD  "Unset"', 'Lib. ADFS::BootCamp.$', 'URD  "Unset"'] + ON_IT),
+    ('dir', []),
+    ('title Programs', []),
+    ('namedisc 0 Renamed', []),
+    ('cat Docs', where('$.Docs', disc='Renamed') + ['Note       WR/']),
+    ('checkmap', ['The map is good']),
+    ('defect 0 32000', ['Only discs in E format can have a defect marked']),
+    # DeskFS
+    ('cat DeskFS:', ['Dir. DeskFS:$', 'Templates   DLR/r']),
+    ('ex DeskFS:Templates', ['Dir. DeskFS:$.Templates'] + TEMPLATES),
+    ('deskfs', []),
+    ('info Templates.P*', TEMPLATES[1:2]),
+    ('delete Templates.Wimp', ['Locked']),
+    ('adfs', []),
+    ('copy DeskFS:Templates.Wimp Errors ~c~v', []),
+    ('info Errors', ['Errors      LR/r    Templat  12:00:00 29-Dec-2026    264 bytes']),
+    ('type Wimp:Templates.None', ['File not found']),
+]
+CONFIGURE_CHECKS = [
+    *set_and_read('Country', ('Greece', 'Country    Greece'), ('UK', 'Country    UK')),
+    *set_and_read('DumpFormat', ('0', 'DumpFormat 0')),
+    *set_and_read('FileSystem', ('RAM', 'FileSystem ram'), ('ADFS', 'FileSystem adfs')),
+    *set_and_read('FontMax', ('64k', 'FontMax    64K')),
+    *set_and_read('FontMax5', ('9', 'FontMax5   9')),
+    *set_and_read('HardDiscs', ('1', 'HardDiscs  1')),
+    *set_and_read('Mode', ('12', 'Mode       12'), ('0', 'Mode       0')),
+    *set_and_read('MouseStep', ('-3', 'MouseStep  -3')),
+    *set_and_read('SoundDefault', ('0 5 2', 'SoundDefault 0 5 2')),
+    *set_and_read('SpriteSize', ('32k', 'SpriteSize 32K')),
+    *set_and_read('Step', ('6 1', 'Step       3 6 3 3')),
+    *set_and_read('TV', ('255,1', 'TV         255,1')),
+    *set_and_read('WimpFlags', ('15', 'WimpFlags  15')),
+    *set_and_read('WimpMode', ('15', 'WimpMode   15')),
+    *set_and_read('ADFSbuffers', ('4', 'ADFSbuffers 4')),
 ]
 
 def spare_discs(names):
@@ -1022,7 +1137,14 @@ def discs():
 
     return res
 
-PARTS = dict(reading=reading, discs=discs, modes=modes)
+def commands():
+    """The commands of the other modules and the options of *Configure."""
+    all_ = progs.build()
+    mkadfs.build(ODISC, {**{n: all_[n] for n in ('Docs', 'Fault', 'SpriteFile') if n in all_}, 'Pics': (0xFF9, progs.sprite_file())})
+    return (session('a3000_1m', ODISC, 'commands', COMMAND_CHECKS)
+            + session('a3000_1m', ODISC, 'configure', CONFIGURE_CHECKS))
+
+PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

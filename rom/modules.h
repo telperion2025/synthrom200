@@ -96,29 +96,30 @@ static void md_name_table(uint32_t *rom)
     }
 }
 
+/* The parts of the C code: where in the ROM, up to where */
+static const struct { uint32_t at, end; const uint32_t *code; size_t size; } c_parts[] = {
+    { CI_BASE, CI_END, c_image, sizeof c_image }, { CI_LOW, CI_LOW_END, c_low, sizeof c_low },
+    { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { 0x71800u, 0x72000u, c_gap1, sizeof c_gap1 },
+    { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 } };
 static void md_c_image(uint32_t *rom, uint32_t end)
 {
-    if (end > ROM_BASE_ADDR + CI_BASE || CI_BASE + sizeof c_image > CI_END) {
+    if (end > ROM_BASE_ADDR + CI_BASE) {
         fprintf(stderr, "modules: no room for the C code\n");
         exit(1);
     }
-    for (unsigned i = CI_LOW / 4; i < CI_LOW_END / 4; i++) {
-        if (rom[i]) {
-            fprintf(stderr, "modules: the ROM is in use at %X\n", i * 4);
+    for (unsigned n = 0; n < sizeof c_parts / sizeof c_parts[0]; n++) {
+        for (unsigned i = c_parts[n].at / 4; i < c_parts[n].end / 4; i++) {
+            if (rom[i] && n) {
+                fprintf(stderr, "modules: the ROM is in use at %X\n", i * 4);
+                exit(1);
+            }
+        }
+        if (c_parts[n].size > c_parts[n].end - c_parts[n].at) {
+            fprintf(stderr, "modules: the C code at %X is too large\n", c_parts[n].at);
             exit(1);
         }
+        memcpy(rom + c_parts[n].at / 4, c_parts[n].code, c_parts[n].size);
     }
-    _Static_assert(CI_LOW + sizeof c_low <= CI_LOW_END, "the C code at CI_LOW");
-    memcpy(rom + CI_LOW / 4, c_low, sizeof c_low);
-    memcpy(rom + CI_BASE / 4, c_image, sizeof c_image);
-    for (unsigned i = CI_HIGH / 4; i < 0x80000u / 4; i++) {
-        if (rom[i]) {
-            fprintf(stderr, "modules: the ROM is in use at %X\n", i * 4);
-            exit(1);
-        }
-    }
-    _Static_assert(CI_HIGH + sizeof c_high <= 0x80000u, "the C code at CI_HIGH");
-    memcpy(rom + CI_HIGH / 4, c_high, sizeof c_high);
 }
 
 static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
@@ -556,7 +557,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     RET();                                      /* skipped by the pipeline */
     static const char *const reason[19] = {
         "md_run", "md_load", "md_start_named", "md_reinit", "md_delete",
-        "md_describe", "md_claim_block_for", "md_free_block", "oc_ret",
+        "md_describe", "md_claim_block_for", "md_free_block", "md_tidy",
         "md_clear", "md_add", "md_add_copy", "md_list", "md_extend",
         "md_instance", "md_rename", "md_prefer", "md_no_reason", "md_lookup" };
     for (unsigned i = 0; i < 19; i++)
@@ -749,8 +750,22 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_MOV_REG(15, 9));
     I(A_SWI(OS_Exit));
 
+    L("md_tidy");
+    CALL("kc_tidy");
+    B("ks_end");
+    L("md_plug_in");                            /* one in the ROM comes back */
+    I(A_MOV_REG(5, 0));
+    I(A_MOV_IMM(8, 0x1000000));
+    I(A_MOV_IMM(9, 0));
+    CALL("md_insert");
+    B("oc_ret");
     L("md_reinit");
     I(A_MOV_REG(11, 2));
+    I(A_MOV_REG(0, 1));
+    CALL("kc_plug_in");
+    I(A_CMP_IMM(0, 0));
+    BNE("md_plug_in");
+    I(A_LDR(1, 13, F_R1));
     CALL("md_need");
     CALL("md_final");
     BNE("oc_ret");
@@ -1368,232 +1383,24 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_ADD_IMM(2, 2, 1));
     B("md_version_scale");
 
+    /* *Modules and *Help [<subject>]: c/utility.c */
     L("cm_modules");
     CALL("cm_last");
-    OW(7, OW_MODULES);
-    I(A_LDR(7, 7, MN_NEXT));
-    I(A_CMP_IMM(7, 0));
-    BNE("cm_modules_some");
-    PRINT("No modules loaded");
-    SWI_(OS_NewLine);
+    CALL("kc_modules");
     B("cm_exit");
-    L("cm_modules_some");
-    PRINT("No. Position Workspace Name");
-    SWI_(OS_NewLine);
-    I(A_MOV_IMM(6, 0));
-    I(A_MOV_IMM(8, 0));
-    L("cm_modules_next");
-    I(A_LDR(0, 7, MN_BASE));
-    I(A_CMP_R(0, 8));
-    I(A_MOV_REG(8, 0));
-    BEQ("cm_modules_again");
-    I(A_ADD_IMM(6, 6, 1));
-    I(A_MOV_REG(0, 6));
-    I(A_MOV_IMM(1, 3));
-    I(A_MOV_IMM(2, ' '));
-    CALL("cm_decout");
-    B("cm_modules_where");
-    L("cm_modules_again");
-    PRINT("   ");
-    L("cm_modules_where");
-    CHAR(' ');
-    I(A_MOV_REG(0, 8));
-    CALL("md_hex");
-    CHAR(' ');
-    I(A_LDR(0, 7, MN_PRIVATE));
-    CALL("md_hex");
-    CHAR(' ');
-    CHAR(' ');
-    CALL("md_title");
-    CALL("md_print");
-    I(A_LDR(0, 7, MN_NAME));                    /* not for "Base" alone */
-    I(A_LDRB(1, 7, MN_NAME + 4));
-    I(A_SUB_IMM(0, 0, 0x65000000));
-    I(A_SUB_IMM(0, 0, 0x00730000));
-    I(A_SUB_IMM(0, 0, 0x00006100));
-    I(A_CMP_IMM(0, 'B'));
-    I(COND_EQ(A_CMP_IMM(1, 0)));
-    BEQ("cm_modules_line");
-    CHAR('%');
-    I(A_ADD_IMM(2, 7, MN_NAME));
-    CALL("md_print");
-    L("cm_modules_line");
-    SWI_(OS_NewLine);
-    I(A_LDR(7, 7, MN_NEXT));
-    I(A_CMP_IMM(7, 0));
-    BNE("cm_modules_next");
-    B("cm_exit");
-    /* Prints r0 as 8 hexadecimal digits.  Uses r0-r2. */
-    L("md_hex");
-    PUSH(0x4000u);
-    I(A_MOV_REG(1, 0));
-    I(A_MOV_IMM(2, 8));
-    L("md_hex_digit");
-    I(A_LSR_IMM(0, 1, 28));
-    I(A_CMP_IMM(0, 10));
-    I(COND_CS(A_ADD_IMM(0, 0, 7)));
-    I(A_ADD_IMM(0, 0, '0'));
-    SWI_(OS_WriteC);
-    I(A_MOV_LSL(1, 1, 4));
-    I(A_SUBS_IMM(2, 2, 1));
-    BNE("md_hex_digit");
-    POP(0x8000u);
-    /* Prints the text at r2 up to a control character; md_text goes on over
-     * line ends and tabs to a 0.  Uses r0, r2. */
-    L("md_print");
-    PUSH(0x4000u);
-    L("md_print_letter");
-    I(A_LDRB_POST(0, 2, 1));
-    I(A_CMP_IMM(0, ' '));
-    I(COND_LO(A_LDMIA(13, 0x8000u)));
-    SWI_(OS_WriteC);
-    B("md_print_letter");
-    L("md_text");
-    PUSH(0x4000u);
-    L("md_text_letter");
-    I(A_LDRB_POST(0, 2, 1));
-    I(A_CMP_IMM(0, 0));
-    BEQ("md_text_end");
-    I(A_CMP_IMM(0, 13));
-    I(COND_EQ(A_SWI(OS_NewLine | OS_X)));
-    BEQ("md_text_letter");
-    I(A_CMP_IMM(0, ' '));
-    I(COND_LO(A_MOV_IMM(0, ' ')));              /* tab, hard space */
-    SWI_(OS_WriteC);
-    B("md_text_letter");
-    L("md_text_end");
-    SWI_(OS_NewLine);
-    POP(0x8000u);
-
-    /* *Help [<subject>] */
     L("cm_help");
-    CALL("om_space");
-    BLO("cm_help_list");
-    CALL("cm_first");
-    I(A_MOV_IMM(10, 0));                        /* found any? */
-    ROMADDR(5, CM_TABLE);
-    I(A_MOV_IMM(6, CM_COUNT));
-    L("cm_help_rom");
-    WORK(1, W_A);
-    I(A_MOV_REG(2, 5));
-    CALL("md_match");
-    BNE("cm_help_rom_no");
-    I(A_MOV_REG(2, 5));
-    CALL("cm_help_head");
-    I(A_ADD_IMM(2, 5, 12));
-    CALL("md_text");
-    L("cm_help_rom_no");
-    I(A_ADD_IMM(5, 5, 64));
-    I(A_SUBS_IMM(6, 6, 1));
-    BNE("cm_help_rom");
-    OW(7, OW_MODULES);
-    L("cm_help_module");
-    I(A_LDR(7, 7, MN_NEXT));
-    I(A_CMP_IMM(7, 0));
-    BEQ("cm_help_end");
-    CALL("md_title");
-    WORK(1, W_A);
-    I(A_MOV_REG(9, 2));
-    CALL("md_match");
-    I(A_MOV_IMM(5, 0));                         /* 1: list its commands */
-    BNE("cm_help_commands");
-    I(A_MOV_IMM(5, 1));
-    I(A_MOV_REG(2, 9));
-    CALL("cm_help_head");
-    PRINT("Module is: ");
-    I(A_LDR(1, 7, MN_BASE));
-    I(A_LDR(0, 1, MH_HELP));
-    I(A_CMP_IMM(0, 0));
-    I(COND_NE(A_ADD_REG(2, 1, 0)));
-    I(COND_EQ(A_MOV_REG(2, 9)));
-    CALL("md_text");
-    L("cm_help_commands");
-    I(A_LDR(6, 7, MN_COMMANDS));
-    I(A_CMP_IMM(6, 0));
-    BEQ("cm_help_module");
-    L("cm_help_name");
-    I(A_LDRB(0, 6, 0));
-    I(A_CMP_IMM(0, 0));
-    BNE("cm_help_one");
-    I(A_CMP_IMM(5, 0));
-    BEQ("cm_help_module");
-    I(A_MOV_IMM(5, 0));                         /* one may have its name */
-    B("cm_help_commands");
-    L("cm_help_one");
-    I(A_MOV_REG(9, 6));
-    CALL("md_entry");
-    I(A_CMP_IMM(5, 0));
-    BEQ("cm_help_match");
-    CHAR(' ');
-    CHAR(' ');
-    I(A_MOV_REG(2, 9));
-    CALL("md_text");
-    B("cm_help_name");
-    L("cm_help_match");
-    WORK(1, W_A);
-    I(A_MOV_REG(2, 9));
-    CALL("md_match");
-    BNE("cm_help_name");
-    I(A_MOV_REG(2, 9));
-    CALL("cm_help_head");
-    I(A_LDR(1, 7, MN_BASE));
-    I(A_LDR(2, 8, 12));
-    I(A_CMP_IMM(2, 0));
-    BEQ("cm_help_syntax");
-    I(A_ADD_REG(2, 2, 1));
-    I(A_LDR(0, 8, 4));
-    I(A_TST_IMM(0, 0x20000000u));
-    BEQ("cm_help_text");
-    I(A_MOV_REG(3, 2));                         /* code makes the text */
-    WORK(0, W_LIST);
-    I(A_MOV_IMM(1, 0x200));
-    I(A_ADD_IMM(12, 7, MN_PRIVATE));
-    CALL("md_enter");
-    I(A_MOV_REG(2, 0));
-    CALL("st_leave");
-    BEQ("cm_help_code");
-    I(A_MOV_REG(0, 2));
-    CALL("md_raise");
-    B("cm_exit");
-    L("cm_help_code");
-    I(A_CMP_IMM(2, 0));
-    BEQ("cm_help_syntax");
-    L("cm_help_text");                          /* the text has the syntax */
-    CALL("md_text");
-    B("cm_help_name");
-    L("cm_help_syntax");
-    I(A_LDR(1, 7, MN_BASE));
-    I(A_LDR(2, 8, 8));
-    I(A_CMP_IMM(2, 0));
-    BEQ("cm_help_name");
-    I(A_ADD_REG(2, 2, 1));
-    CALL("md_text");
-    B("cm_help_name");
-    L("cm_help_end");
-    I(A_CMP_IMM(10, 0));
-    BNE("cm_exit");
-    WORK(0, W_A);                               /* Service_Help */
-    I(A_MOV_IMM(1, 9));
-    CALL("md_services");
-    I(A_MOV_REG(5, 1));
-    CALL("st_leave");
+    I(A_MOV_REG(0, 4));
+    ROMADDR(1, CM_TABLE);
+    I(A_MOV_IMM(2, CM_COUNT));
+    I(A_MOV_IMM(3, CM_FIRST_OS));
+    CALL("kc_help");
+    I(A_MOV_REG(5, 0));
+    CALL("st_leave");                           /* it may have done commands */
     I(A_CMP_IMM(5, 0));
     BEQ("cm_exit");
-    PRINT("No help found.");
-    SWI_(OS_NewLine);
+    I(A_MOV_REG(0, 5));
+    CALL("md_raise");
     B("cm_exit");
-    L("cm_help_list");                          /* the older one does it */
-    I(A_MOV_IMM(0, 0));
-    POP(0x4FF0u);
-    RET();
-    L("cm_help_head");
-    PUSH(0x4004u);
-    PRINT("==> Help on keyword ");
-    POP(0x0004u);
-    CALL("md_print");
-    SWI_(OS_NewLine);
-    I(A_MOV_IMM(10, 1));
-    POP(0x8000u);
 
     /* ---- names of SWIs ---- */
 

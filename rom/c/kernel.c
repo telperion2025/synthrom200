@@ -299,7 +299,9 @@ static void show_pointer(void)
  * each: 50 Hz, multi-sync, high resolution mono, VGA. */
 static const u32 shown[4] = { 0x0103FFFF, 0x1F3FFFFF, 1u << 23, 0x1E000000 };
 #define MONITOR (BYTE(0xD85) >> 2 & 3)
-#define MODES   ((const u32 (*)[12])0x03879220) /* VD_MODES of ../vdu.h */
+#define SHADOW  VD(0x110)                       /* VD_SHADOW: 128 + a mode was asked for */
+#define HOLD    VD(0x114)                       /* VD_HOLD: 1 = NoScroll */
+#define TIMES   ((const unsigned short (*)[12])0x038798C0)  /* VD_TIMES */
 
 /* Can VDU 22 select this mode?  Returns r0 and r1 of OS_CheckModeValid: 0 and
  * the mode if it can; ~0 and the mode it takes instead if this monitor does not
@@ -436,6 +438,14 @@ const oserror *k_ecf_origin(swi_frame *f)
 /* VDU 23, 0-5, 11-15 or 17, 4 on: b = the bytes after 23. */
 void k_vdu23(const u8 *b)
 {
+    if (b[0] == 16) {                           /* bit 0: no new line at the end of one */
+        HOLD = ((HOLD & b[2]) ^ b[1]) & 1;
+        return;
+    }
+    if (b[0] == 27) {                           /* choose a sprite, or get it */
+        name_sprite(b[1], b[2]);
+        return;
+    }
     if (b[0] >= 2) {
         u32 n = b[0] - 2, i;
         if (n < 4)
@@ -472,10 +482,69 @@ const oserror *k_cursors(swi_frame *f)
 
 /* ---- starting ---- */
 
+/* What *TV, *Shadow and *Configure say about the next modes */
+static struct {
+    s8 up;                                      /* lines */
+    u8 interlace, vertical_sync, shadow;        /* 0 as usual */
+} screen __attribute__((section(".kernel_bss")));
+
+void screen_reset(int up, u32 interlace_off, u32 sync)
+{
+    screen.up = up;
+    screen.interlace = !interlace_off;
+    screen.vertical_sync = !sync;
+    screen.shadow = 0;
+}
+void mouse_step(u32 n) { k.step_x = k.step_y = n; }
+void no_scroll(u32 on) { HOLD = on; }
+
+/* OS_Byte 114 and 144 */
+void screen_byte(swi_frame *f)
+{
+    u32 was;
+    if ((f->r0 & 0xFF) == 114) {
+        was = !screen.shadow;
+        screen.shadow = !(f->r1 & 0xFF);
+        f->r1 = was;
+        return;
+    }
+    was = (u8)screen.up;
+    screen.up = f->r1;
+    f->r1 = was;
+    was = !screen.interlace;
+    screen.interlace = !(f->r2 & 1);
+    f->r2 = was;
+}
+
+/* The VIDC has been set for a mode at its usual place: moves it up or down, and
+ * selects interlace and the kind of sync. */
+static void adjust(void)
+{
+    const unsigned short *t = TIMES[MODES[BLOCK(36) & 0x7F][11]];
+    int start = t[9] - screen.up, i;
+    static const u8 at[4] = { 0xA8, 0xAC, 0xB0, 0xB4 };
+    int v[4];
+    if (start <= t[7]) start = t[7] + 1;        /* not in the sync pulse */
+    if (screen.up && start + VD_YMAX + 1 <= t[6]) {
+        v[0] = t[8] - (t[9] - start);
+        if (v[0] <= t[7]) v[0] = t[7] + 1;
+        v[1] = start;
+        v[2] = start + VD_YMAX + 1;
+        v[3] = t[10] < v[2] ? v[2] : t[10];
+        for (i = 0; i < 4; i++) WORD(VIDC) = (u32)at[i] << 24 | (u32)v[i] << 14;
+        VD_POINTY = start;
+    }
+    if (screen.interlace || screen.vertical_sync)
+        WORD(VIDC) = 0xE0000030 | t[11] | (VD_MONO ? 2 : VD_BPP) << 2
+                   | screen.interlace << 6 | !screen.vertical_sync << 7;
+}
+
 /* A new mode: the mouse can go everywhere. */
 void k_mode(void)
 {
     if (VD_SPRITE) return;
+    HOLD &= 1;
+    adjust();
     k.left = k.bottom = 0;
     k.right = ((VD_XMAX + 1) << VD_XEIG) - 1;
     k.top = ((VD_YMAX + 1) << VD_YEIG) - 1;
@@ -487,11 +556,17 @@ void k_mode(void)
     k.cursor_time = 0;
     new_mode_patterns();
     stay_inside();
+    if (SHADOW || screen.shadow) {         /* if there is room for it */
+        os(OS_Byte, 112, 2, 0, 0);
+        os(OS_Byte, 113, 2, 0, 0);
+        SHADOW = 0;
+    }
 }
 void k_start(void)
 {
     u32 i;
     k.step_x = k.step_y = 2;
+    screen_reset(0, 1, 1);
     k.hidden = 0;
     wimp_reset();
     path_reset();

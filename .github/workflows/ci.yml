@@ -79,6 +79,9 @@ jobs:
       - name: Look at the modes that need other monitors
         if: success() || failure()
         run: python3 scripts/camp/programs.py modes
+      - name: Type the commands of the other modules and the settings
+        if: success() || failure()
+        run: python3 scripts/camp/programs.py commands
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

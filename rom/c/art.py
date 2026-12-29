@@ -70,7 +70,7 @@ def page(label, colour, ink=0):
 
 
 def small_page(colour):
-    p = Picture(17, 9).box(3, 0, 13, 8, 0, 7)
+    p = Picture(16, 9).box(3, 0, 13, 8, 0, 7)
     return p.box(5, 4, 11, 6, colour)
 
 
@@ -79,14 +79,14 @@ def folder(open_):
     if open_:
         p.box(5, 6, 28, 12, 0, 7)
         for y in range(7, 16):
-            s = (15 - y) // 2
-            for x in range(1 + 0, 30):
-                p.set(x + s - 1, y, 7 if y in (7, 15) or x in (1, 29) else 12)
+            s = (15 - y) * 3 // 8
+            for x in range(1, 30):
+                p.set(x + s, y, 7 if y in (7, 15) or x in (1, 29) else 12)
     return p
 
 
 def small_folder():
-    return Picture(17, 9).box(2, 0, 7, 2, 12, 7).box(1, 1, 15, 8, 12, 7)
+    return Picture(16, 9).box(2, 0, 7, 2, 12, 7).box(1, 1, 15, 8, 12, 7)
 
 
 def application():
@@ -175,6 +175,10 @@ for number, label, colour in TYPES:
 
 
 def sprite(name, pic):
+    if pic.w == 34:                             # 32 pixels are a word less
+        assert all(row[0] == row[33] == CLEAR for row in pic.p), name
+        pic.p = [row[1:33] for row in pic.p]
+        pic.w = 32
     words = (pic.w * 4 + 31) // 32
     image = mask = b''
     for row in pic.p:
