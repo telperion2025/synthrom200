@@ -12,7 +12,7 @@ and then checks that disc's directories and free space.
 Exit status 1 if any check fails.  Needs Arculator built by
 scripts/arculator-test.sh.
 """
-import array, math, os, re, sys, time, camp, mkadfs, mkfont, progs
+import array, math, os, re, sys, time, camp, cards, mkadfs, mkfont, progs
 from PIL import Image
 
 DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
@@ -21,6 +21,8 @@ FDISC = f'{camp.OUT}/format.adf'
 ODISC = f'{camp.OUT}/commands.adl'
 RDISC = f'{camp.OUT}/redirect.adl'
 ZDISC = f'{camp.OUT}/serial.adl'
+YDISC = f'{camp.OUT}/system.adl'
+PDISC = f'{camp.OUT}/cards.adl'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELP = ['*Help <subject> tells about a command or a module, or:', '  *Help Commands',
         '  *Help FileCommands', '  *Help Modules', '  *Help Syntax']
@@ -28,8 +30,9 @@ HELLO = ['Hello from a program', '*']
 # Keys in a line to type, such as <Left>; <Hold-h>: hold h down for a second;
 # <Stop>: do not press Return; <Enter>: press it; <Wait>: for 8 seconds.
 # <Alt-[>, <Alt-S-c>, <Alt-233>: see Session.alt().
-# <Copy>, <Shift-F1>, <Ctrl-Shift-F1>.
-KEYS = re.compile(r'<(Left|Right|Up|Down|Copy|Prior|Next|Insert|BackSpace|Delete|Escape|Ctrl-[UBCD]|(?:Ctrl-)?(?:Shift-)?F\d+|Hold-h|Enter|Wait|Stop|Caps_Lock|Alt-(?:S-)?(?:\d+|.))>')
+# <Copy>, <Shift-F1>, <Ctrl-Shift-F1>.  <Soft-reset>, <Hard-reset>: Break with
+# Shift or Ctrl, and wait for the prompt.
+KEYS = re.compile(r'<(Left|Right|Up|Down|Copy|Prior|Next|Insert|BackSpace|Delete|Escape|Ctrl-[UBCD]|(?:Ctrl-)?(?:Shift-)?F\d+|Hold-h|Enter|Wait|Stop|Caps_Lock|Soft-reset|Hard-reset|Alt-(?:S-)?(?:\d+|.))>')
 def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None, of=None):
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
@@ -42,7 +45,7 @@ ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20
 MODULE_NAMES = ('UtilityModule', 'FileSwitch', 'Desktop', 'BASIC', 'WindowManager', 'Filer', 'TaskManager',
                 'SoundDMA', 'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary',
                 'FontManager', 'ColourTrans', 'Draw', 'Hourglass', 'ADFS', 'International',
-                'ShellCLI', 'Debugger', 'SpriteUtils', 'DeskFS')
+                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS', 'FileCore', 'RamFS')
 ROM_MODULES = ['No. Position Workspace Name'] + [
     re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
@@ -307,7 +310,7 @@ WRITE_CHECKS = [
 # "HardDisc4", and MANY files on :5, "Second".
 MANY = {f'F{i:02d}': bytes([i + 1]) * (i * 97) for i in range(70)}
 HARD_CHECKS = [
-    ('free :4', ['Bytes free &004AE800 =    4909056', 'Bytes used &00019800 =     104448']),
+    ('free :4', ['Bytes free &004AEA00 =    4909568', 'Bytes used &00019600 =     103936']),
     ('mount :4', []),
     ('cat Docs', where('$.Docs', csd='$', disc='HardDisc4', lib='BootCamp') + ['Note       WR/']),
     ('Hello', HELLO),
@@ -335,7 +338,7 @@ HARD_CHECKS = [
     ('cat In', where('$.In', csd='$', disc='Second', lib='BootCamp') + ['Fifty      WR/']),
     ('dismount :4', []),
     ('dir :6', ['Disc not found']),
-    ('dir ::Nowhere', ['Disc not found']),
+    ('dir ::Nowhere', ['Disc not known']),
     ('mount :1', []),
     ('cat', where('$', disc='Other', lib='BootCamp') + ['Copied     WR/      Data       WR/      Docs       DL/      Hello      WR/',
                                        'ReadMe     WR/      Untyped    WR/']),
@@ -554,7 +557,7 @@ def format_result(others):
           and all(mkadfs.read_file(two, 'Many.' + n) == SOME[n] for n in kept)
           and mkadfs.read_file(two, 'Last') == SOME['F15']
           and mkadfs.read_file(one, 'F09') == SOME['F09']
-          and mkadfs.find_file(open(two, 'rb').read(), 'Many.Memory')['len'] == 0x5432
+          and mkadfs.find_file(mkadfs.read_image(two), 'Many.Memory')['len'] == 0x5432
           and all(mkadfs.read_file(f, n) == made for f, n in ((one, 'Sprites'), (two, 'In.Sprites'))))
     return ok, [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
 
@@ -578,7 +581,7 @@ def hard_result(floppy, others):
           and mkadfs.read_file(five, 'In.Fifty') == MANY['F50']
           and all(mkadfs.read_file(f, n) == MANY['F69']
                   for f, n in ((floppy, 'F69'), (one, 'Copied'), (five, 'Copied')))
-          and mkadfs.find_file(open(five, 'rb').read(), 'Memory')['len'] == 0x25432)
+          and mkadfs.find_file(mkadfs.read_image(five), 'Memory')['len'] == 0x25432)
     return ok, [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
 
 # On a disc with the programs in basic/, as text files.
@@ -619,9 +622,15 @@ BASIC_CHECKS = [
             (1, 'Plain.Medium', 45, 24), (2, 'Plain.Medium', 90, 20), (3, 'Plain.Medium', 90, 40),
             (4, 'Plain.Medium', 90, 9), (5, 'Plain.Slanted', 90, 16), (6, 'Pixel.Medium', 90, 12),
             (7, 'Pixel.Medium', 90, 17))] + [re.compile(r'Font cache: \d+ Kbytes used of 32 Kbytes')]),
+    (['BASIC -quit BScreen', 'show BScreen$Result'], ['BScreen$Result : Screen passed 22'],
+     'show BScreen$Result'),
+    ('BASIC -quit BCall', ['Calls passed 18']),
     # The desktop ends when its program tells all tasks to quit.
     (['desktop BASIC -quit BWimp', 'show BWimp$Result'], ['BWimp$Result : Windows passed'],
      'show BWimp$Result'),
+    # Its commands are in a file: *Desktop -File.  A program moves the mouse.
+    (['desktop -file StartDesk', 'show BDesk$Result'], ['BDesk$Result : Desktop passed 17'],
+     'show BDesk$Result'),
     # typed: a program is entered, listed, run, changed, saved and run again
     (['BASIC', '10FOR I%=1TO3', '20P."Line ";I%', '30N.', 'LIST', 'RUN', '20', '25PRINT I%*I%',
       'RENUMBER', 'LISTO 1', 'LIST', 'SAVE "Prog"', 'PRINT 1/0', '*echo Hi', 'QUIT'],
@@ -702,6 +711,13 @@ FS_CHECKS = [
     ('count *', [re.compile(r'6 files counted, total \d+ bytes')]),
     ('wipe Twin r~c~v', []),
     ('cat Twin', ['Not found in memory']),
+    # a command for another filing system, by its name, or for a module
+    ('adfs:cat Docs', where('$.Docs') + ['Note       WR/']),
+    ('-adfs-cat Docs', where('$.Docs') + ['Note       WR/']),
+    ('adfs:cat Nope', ['File not found']),
+    ('cat %', ['Dir. Mem:Dir', 'LongNameHere SwiTest']),
+    ('adfs:checkmap :0', ['The map is good']),
+    ('-Module#UtilityModule-echo Hello', ['Hello']),
     # programs, by their name, from the library and from another filing system
     ('SwiTest one', ['==', '== SWI tests passed SwiTest one']),
     ('copy adfs:!App !App r~c~v', []),
@@ -899,6 +915,77 @@ NO_SERIAL_CHECKS = [
     ('echo on', ['on']),
 ]
 
+# OsTest clears the screen, says which of its lines were wrong, and how many.
+SYSTEM_CHECKS = [
+    ('OsTest', ['System: 457 right, 0 wrong'], None),
+    # a key, and Escape, while it watches the events
+    ('OsTest keys<Enter><Wait>a<Wait><Escape><Stop>', ['System: 16 right, 0 wrong'], None),
+]
+
+# Expansion cards.  The first session ends with a soft and a hard reset.
+CARD_TEXT = b'This text was put into the memory of an expansion card and back.\n'
+CARD_RAM = 0x1F800      # where it starts in the code space of scripts/testcard.c
+def rom_list(*of_cards):
+    """*ROMModules"""
+    return ['No. Position      Module Name      Status'] + [
+        f'{n:3} System ROM    {name:17}Active' for n, name in enumerate(MODULE_NAMES, 1)] + list(of_cards)
+CARD_MODULES = '  1 Podule 0      CardMod          ', '  1 Podule 2      CardTwo          '
+CARDS = ['Podule 0: Test card with a loader', 'Podule 1: Simple podule &8', 'Podule 2: Test card without one']
+CARD_RIGHT = re.compile(r'Cards: \d+ right, 0 wrong')
+AFTER_RESET = [
+    ('podules', CARDS + ['Podule 3: No installed podule']),
+    ('CardMod', ['Said by a module of a card']),
+    ('PoTest', [CARD_RIGHT]),
+]
+CARD_CHECKS = AFTER_RESET + [
+    (f'poduleload 0 Words {CARD_RAM}', []),
+    (f'podulesave 0 Copy {len(CARD_TEXT)} {CARD_RAM}', []),
+    ('type Copy', [CARD_TEXT.decode().strip()]),
+    ('podulesave 0 Copy 4 &1F800', []),
+    ('type Copy', ['This']),
+    ('poduleload 0 Words', ['Read only device']),
+    ('podulesave 0 Copy 1000000', ['Address too big']),
+    ('poduleload 0 Nothing 129024', ['File not found']),
+    ('poduleload 2 Words', ['No loader to call']),
+    ('podulesave 3 Copy 10', ['No installed podule']),
+    ('podulesave 4 Copy 10', ['Bad podule number']),
+    ('podulesave 0 Copy', ['Syntax: *PoduleSave <expansion card number> <filename> <size> [<offset>]']),
+    ('poduleload 0', ['Syntax: *PoduleLoad <expansion card number> <filename> [<offset>]']),
+    ('rommodules', rom_list(*(m + 'Active' for m in CARD_MODULES))),
+    ('unplug CardMod', []),
+    ('unplug', ['CardMod']),
+    ('CardMod', ['Unknown command']),
+    ('rmkill CardTwo', []),
+    ('rommodules', rom_list(CARD_MODULES[0] + 'Unplugged', CARD_MODULES[1] + 'Dormant')),
+    ('rmreinit CardMod', []),
+    ('rmreinit CardTwo', []),
+    ('unplug', ['No modules are unplugged']),
+    ('rmtidy', []),
+    ('PoTest', [CARD_RIGHT]),
+    ('unplug CardMod', []),
+    ('<Hard-reset><Stop>', [re.compile('.+')], None),
+    ('CardMod', ['Unknown command']),
+    ('podules', CARDS + ['Podule 3: No installed podule']),
+    ('rmreinit CardMod', []),
+    ('podulesave 0 Copy 4', []),                         # the card shows another page now
+    ('<Soft-reset><Stop>', [re.compile('.+')], None),
+] + AFTER_RESET + [
+    ('<Hard-reset><Stop>', [re.compile('.+')], None),
+] + AFTER_RESET
+ODD_CARD_CHECKS = [
+    ('podules', ['Podule 0: Podule type &0102 of manufacturer &0304', 'Podule 1: Test card with links',
+                 'Podule 2: Podule type &0000 of manufacturer &0000', 'Podule 3: Test card with a loader']),
+    ('CardMod', ['Said by a module of a card']),
+    ('unplug CardMod', []),
+    ('modules', ROM_MODULES),
+]
+NO_CARD_CHECKS = [
+    ('podules', [f'Podule {n}: No installed podule' for n in range(4)]),
+    ('rommodules', rom_list()),
+    ('poduleload 0 Words', ['No installed podule']),
+    ('help podules', ['==> Help on keyword Podules', '*Podules tells which expansion cards there are.',
+                      'Syntax: *Podules']),
+]
 def serial():
     """The serial port, and a machine that has none."""
     mkadfs.build(ZDISC, {'SeTest': compiled('fs')['SeTest'], 'Ask': (0xFFD, b'\xfeL\x64')})
@@ -939,6 +1026,9 @@ def compiled(where):
 def basic_disc():
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'basic')
     return {'!Fonts': mkfont.build(),
+            'StartDesk': (0xFEA, b'| for BDesk\nSet BDesk$File Yes\nBASIC -quit BDesk\n'),
+            'Desk': {'Alpha': (0xFFF, b'first\n'), 'Beta': (0xFFD, bytes(3000)),
+                     'Dir': {'One': (0xFFF, b'1\n')}, 'Gone': (0xFFF, b'not for long\n')},
             **{n[:-4]: (0xFFF, open(os.path.join(d, n), 'rb').read()) for n in sorted(os.listdir(d))}}
 
 def output(rows, cmd):
@@ -980,6 +1070,12 @@ def type_line(s, line):
             s.tap('h', hold=1.2)
         elif part == 'Enter':
             s.tap('Return')
+        elif part.endswith('-reset'):
+            held = 'Control_L' if part[0] == 'H' else 'Shift_L'
+            s._x('keydown', held); time.sleep(0.1)
+            s.tap('Pause', hold=0.3)
+            time.sleep(18)
+            s._x('keyup', held)
         elif part == 'Wait':
             time.sleep(8)
         elif part != 'Stop':
@@ -990,17 +1086,17 @@ def type_line(s, line):
     return rows or [], ok, png
 
 CLEARS = ('desktop ', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat',
-          'BASIC -quit BColour', 'BASIC -quit BDraw')
+          'BASIC -quit BColour', 'BASIC -quit BDraw', 'BASIC -quit BScreen')
 
-def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None):
+def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None, roms={}):
     """Runs the checks; returns the results."""
-    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others, cmos=cmos, extra_env=env), []
+    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others, cmos=cmos, extra_env=env, cards=roms), []
     try:
         s.boot(wait=18)
         for cmd, want, *shown in checks:
             lines = [cmd] if isinstance(cmd, str) else cmd
-            # a long program takes a while to load, and all of a disc longer
-            end = time.time() + (300 if lines[0].startswith(('format', 'verify')) else 90)
+            # a long program takes a while to load, all of a disc and many files longer
+            end = time.time() + (300 if lines[0].startswith(('format', 'verify', 'copy Many ')) else 90)
             for line in lines:
                 rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
@@ -1209,7 +1305,7 @@ def size_of(mode):
 def modes():
     """The modes 16 to 28, with the three kinds of monitor that have some of them."""
     def run(cfg, tag, kind, numbers, *more, screen=327680):
-        disc = f'{camp.OUT}/{tag}.adf'
+        disc = f'{camp.OUT}/{tag}.adl'
         mkadfs.build(disc, {**{f'Mode{m}': progs.modetest(m, screen) for m in numbers},
                             'Screens': progs.screens(progs.NEW_SCREENS)})
         return session(cfg, disc, tag, [(f'Mode{m}', [f'Mode {m} passed']) for m in numbers] + list(more),
@@ -1219,7 +1315,7 @@ def modes():
               (['configure monitortype', 'status monitortype'],
                ['This option needs a number', '* status monitortype', 'MonitorType 1'],
                'configure monitortype'))
-    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adf', progs.NEW_SCREENS, monitor(1, 10), size_of)
+    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adl', progs.NEW_SCREENS, monitor(1, 10), size_of)
     res += run('a440_4m_mono', 'mono', 2, [23], ('status monitortype', ['MonitorType 2']))
     res += run('a3000_1m_vga', 'vga', 3, [25, 26, 27], ('status monitortype', ['MonitorType 3']), screen=163840)
     return res
@@ -1298,6 +1394,139 @@ def discs():
 
     return res
 
+SWAP = 'Insert the disc to copy to in drive 0 and press Space'
+SAME = 'This may be the disc to copy from. Write to it (Y/N)? '
+
+CORE = ['Dir. Core::Memory.$  Option 00 (Off)', 'CSD  Core::Memory.$', 'Lib. ADFS::LowLevel.$', 'URD  "Unset"']
+# A filing system that FileCore makes
+CORE_CHECKS = [
+    ('rmload CoreFS', []),
+    ('corecheck', [re.compile(r'4 0 1 \d+ Disc error 10 at :4/00020000 0 done')]),
+    ('copy Docs Core:Docs r~c~v', []),
+    ('copy DiscTest Core::4.$.Prog ~c~v', []),
+    ('core', []),
+    ('cat', CORE + ['Docs       D/       Prog       WR/']),
+    ('checkmap', ['The map is good']),
+    ('dir Docs', []),
+    ('type Note', ['A note inside Docs.']),
+    ('copy Note adfs::0.$.Back ~c~v', []),
+    ('adfs:info Back', [re.compile('Back .* 20 bytes')]),
+    ('cat core:', ['Dir. Core::Memory.$.Docs  Option 00 (Off)', 'CSD  Core::Memory.$.Docs'] + CORE[2:] + ['Note       WR/']),
+    ('free', ['Bytes free &00016A00 =      92672', 'Bytes used &00009600 =      38400']),
+    ('adfs', []),
+    ('cat', where('$', disc='LowLevel') + [re.compile('Back .*'), re.compile('Docs .*')]),
+    ('cat Core::Nope', ['Disc not known']),
+    ('rmload CoreFS', []),
+    ('rmkill CoreFS', []),
+    ('cat core:', ['File not found']),
+    ('rmload CoreFS', []),
+    ('core', []),
+    ('cat', CORE),
+    ('rmkill CoreFS', []),                      # ADFS is the current filing system again
+    ('cat', where('$', disc='LowLevel') + [re.compile('Back .*'), re.compile('Docs .*')]),
+]
+def lowlevel():
+    """The SWIs of ADFS, FileCore and RamFS."""
+    names = [f'{camp.OUT}/low{n}.adl' for n in (1, 4, 5)] + [f'{camp.OUT}/low{n}.adf' for n in (0, 2)]
+    one, four, five, zero, two = names
+    mkadfs.build(zero, {'DiscTest': compiled('fs')['DiscTest']}, 'LowLevel', new=True)
+    mkadfs.build(one, {}, 'Other')
+    mkadfs.build(two, {}, 'Big', big=True)
+    mkadfs.build(four, MANY, 'Damaged', 40)
+    mkadfs.build(five, {}, 'Second', 60)
+    free = [mkadfs.check_disc(n)['free'] * 256 for n in (zero, one, two, four, five)]
+    others = (1, one, 0), (2, two, 0), (4, four, mkadfs.damage(four, [0x100, 0x101, 0x250])), (5, five, 60)
+    res = session('a4401_4m', zero, 'lowlevel', [
+        ('DiscTest', ['Free: ' + ' '.join(map(str, free)), re.compile(r'Discs: \d+ right, 0 wrong')]),
+        ('cat :1', ['Dir. ADFS::MadeL.$  Option 00 (Off)'] + where('$', disc='LowLevel')[1:]),
+        ('copy :4.F69 :2.F69 ~c~v', []),
+        ('checkmap :2', ['The map is good']),
+        ('backup 0 1', ['The two discs have different formats']),
+        ('backup 0 4', ['Only the discs in drives 0 to 3 can be copied']),
+        ('backup 0 2', ['The disc is copied']),
+        ('checkmap :2', ['The map is good']),
+        ('cat :2', where('$', disc='LowLevel') + [
+            'Data       WR/      DiscTest   WR/      Docs       DL/      Hello      WR/',
+            'ReadMe     WR/      Untyped    WR/']),
+        ('backup 2 0 q', ['The disc is copied']),
+        ('mount 0', []),
+        # The disc is not changed between the two, and it asks because of that.
+        (['backup 0 0', ' <Stop>', 'n<Stop>', '<Escape><Stop>'], [SWAP, SAME + 'N', SWAP, 'Escape'], 'backup 0 0'),
+        (['backup 0 0', ' <Stop>', 'y<Stop>'], [SWAP, SAME + 'Y', 'The disc is copied'], 'backup 0 0'),
+        ('checkmap :0', ['The map is good']),
+    ], others, cmos={**camp.PROMPT, 144: 2, 135: 3})
+    programs = compiled('fs')
+    mkadfs.build(zero, {n: programs[n] for n in ('DiscTest', 'CoreFS')}, 'LowLevel', new=True)
+    return res + session('a3000_4m', zero, 'filecore', CORE_CHECKS)
+
+# Two hard discs with new maps of several zones, each with a damaged sector: of
+# 256 bytes to a bit, and of 512.  The second has a file of more than 1 MB.
+HUGE = bytes(i * i >> 9 & 255 for i in range(0x130000))
+NEWMAP_CHECKS = [
+    ('cat :4', where('$', disc='BootCamp', of='ADFS::Zones.') + [
+        'Data       WR/      Docs       DL/      F68        WR/      Hello      WR/',
+        'Many       DL/      ReadMe     WR/      Untyped    WR/']),
+    ('checkmap :4', ['The map is good']),
+    ('checkmap :5', ['The map is good']),
+    ('drive 4', []),
+    ('type Docs.Note', ['A note inside Docs.']),
+    ('Hello', HELLO),
+    ('copy :5.Huge Copied ~c~v', []),                   # between the two
+    ('copy Many.F6* :5.* ~c~v', []),
+    ('cdir In', []),
+    ('copy Many In.Many ~cr~v', []),
+    ('wipe Many.F1# ~cf~v', []),
+    ('copy Copied In.Again ~c~v', []),
+    ('delete Copied', []),
+    ('rename In.Again Huge', []),
+    ('checkmap', ['The map is good']),
+    ('save Memory 3800000 +23456', []),                 # goes where files were
+    ('copy Data :0.FromHard ~c~v', []),
+    ('opt 4 3', []),
+    ('nameDisc :4 Renamed', []),
+    ('drive 5', []),
+    # From less than 1 MB to more, in place
+    ('save Grows 3800000 +FF000', []),
+    (['BASIC', 'A%=OPENUP"Grows":PTR#A%=&7FFFF:BPUT#A%,1:PTR#A%=&1013FF:BPUT#A%,2:CLOSE#A%:QUIT'],
+     ['BBC BASIC V for synthrom200', re.compile('Starting with .*'), re.compile('>A%=.*QUIT')]),
+    ('delete F68', []),
+    ('defect 5 200000', ['This place is marked already']),
+    ('defect 5 300000', []),
+    ('checkmap', ['The map is good']),
+    ('dismount 4', []),
+    ('dismount 5', []),
+    ('cat :4.In', ['Dir. ADFS::Renamed.$.In  Option 03 (Exec)', 'CSD  ADFS::BootCamp.$',
+                   'Lib. ADFS::BootCamp.$', 'URD  "Unset"', 'Many       D/']),
+    ('checkmap :4', ['The map is good']),
+    ('checkmap :5', ['The map is good']),
+]
+def newmap():
+    """Hard discs with maps of several zones."""
+    floppy, four, five = (f'{camp.OUT}/zones{n}.adf' for n in (0, 4, 5))
+    mkadfs.build(floppy, {}, new=True)
+    mkadfs.build(four, {'F68': MANY['F68'], 'Many': MANY}, 'Zones', 153, new=True, bits=15, shift=8, bad=[0x700, 0x3000])
+    mkadfs.build(five, {'Huge': HUGE}, 'Second', 615, new=True, bits=13, shift=9, bad=[0x2000])
+    res = session('a4401_4m', floppy, 'newmap', NEWMAP_CHECKS, [(4, four, 153), (5, five, 615)])
+    d = [mkadfs.check_disc(f) for f in (floppy, four, five)]
+    kept = [n for n in MANY if n[1] != '1']
+    with open(camp.ROM, 'rb') as f:
+        rom = f.read()
+    grown = mkadfs.read_file(five, 'Grows')
+    ok = (all(sound(x) for x in d) and len(d[2]['bad']) == 3
+          and mkadfs.read_file(four, 'Huge') == mkadfs.read_file(five, 'Huge') == HUGE
+          and d[1]['names']['$.Many'] == kept and d[1]['names']['$.In.Many'] == list(MANY)
+          and all(mkadfs.read_file(four, 'Many.' + n) == MANY[n] for n in kept)
+          and all(mkadfs.read_file(four, 'In.Many.' + n) == MANY[n] for n in MANY)
+          and [n for n in d[2]['names']['$'] if n < 'G' and n > 'F'] == [f'F6{i}' for i in range(10) if i != 8]
+          and mkadfs.read_file(four, 'Memory') == rom[:0x23456]
+          and mkadfs.read_file(floppy, 'FromHard') == bytes(range(256)) * 4
+          and len(grown) == 0x101400 and grown[:0x7FFFF] == rom[:0x7FFFF]
+          and grown[0x7FFFF] == 1 and grown[0xFF000:] == bytes(0x23FF) + b'\2')
+    out = [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
+    res.append(dict(cmd='discs with several zones', ok=ok, out=out))
+    print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {out}')
+    return res
+
 def commands():
     """The commands of the other modules and the options of *Configure."""
     all_ = progs.build()
@@ -1305,8 +1534,24 @@ def commands():
     return (session('a3000_1m', ODISC, 'commands', COMMAND_CHECKS)
             + session('a3000_1m', ODISC, 'configure', CONFIGURE_CHECKS))
 
+def system():
+    """System calls, vectors, events and service calls, as OsTest sees them."""
+    made = progs.build()
+    mkadfs.build(YDISC, {'OsTest': compiled('fs')['OsTest'], **{n: made[n] for n in ('Docs', 'Fault') if n in made}})
+    return session('a3000_1m', YDISC, 'system', SYSTEM_CHECKS)
+
+def expansion_cards():
+    """Expansion cards, their loaders, modules and interrupts; and a machine
+    that has none."""
+    made = compiled('fs')
+    mkadfs.build(PDISC, {'PoTest': made['PoTest'], 'Words': (0xFFF, CARD_TEXT)})
+    roms = cards.build(camp.OUT, made['CardLdr'][1], made['CardMod'][1])
+    res = session('a3000_1m', PDISC, 'cards', CARD_CHECKS, roms=roms['usual'])
+    res += session('a3000_4m', PDISC, 'oddcards', ODD_CARD_CHECKS, roms=roms['odd'])
+    return res + session('a3000_1m', PDISC, 'nocards', NO_CARD_CHECKS)
+
 PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
-             serial=serial)
+             lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards, newmap=newmap)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

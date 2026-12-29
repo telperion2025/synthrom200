@@ -7,7 +7,7 @@
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
  */
 LOW  = 0x03800100;
-CODE = 0x03825C00;
+CODE = 0x03820800;
 IN_ROM = CODE;
 HIGH = 0x0387BE00;
 ENTRY(basic_module)
@@ -15,22 +15,25 @@ SECTIONS
 {
     . = LOW;
     .low : {
-        */adfsmod.o(.text .text.* .rodata .rodata.*)
+        */floppy.o(.text .text.* .rodata .rodata.*)
         */graphmod.o(.text .text.* .rodata .rodata.*)
-        */colour.o(.text .text.* .rodata .rodata.*)
         */draw.o(.text .text.* .rodata .rodata.*)
         */newmap.o(.text .text.* .rodata .rodata.*)
-        */floppy.o(.text .text.* .rodata .rodata.*)
         */country.o(.text .text.*)
         */voices.o(.text .text.* .rodata .rodata.*)
         */fscontrol.o(.text .text.*)
         */fsmodule.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);
     }
-    ASSERT(. <= 0x0380D400, "the C code before the rest is too large")
+    ASSERT(. <= 0x0380DA00, "the C code before the rest is too large")
     /* Between the tables of ../mksynthrom.c, as in c_parts of ../modules.h */
-    . = 0x03871800;
-    .gap1 : { */country.o(.rodata .rodata.*) }
+    . = 0x03870400;
+    .gap1 : {
+        */country.o(.rodata .rodata.*)
+        */backup.o(.text .text.* .rodata .rodata.*)
+        */clibtime.o(.text .text.* .rodata .rodata.*)
+        . = ALIGN(4);
+    }
     ASSERT(. <= 0x03872000, "the C code in gap 1 is too large")
     . = 0x03877800;
     .gap2 : { */debugmod.o(.text .text.*) */deskmod.o(.text .text.*) }
@@ -38,11 +41,18 @@ SECTIONS
     . = 0x038789C0;
     .gap3 : { */hourglass.o(.text .text.* .rodata .rodata.*) }
     ASSERT(. <= 0x03879000, "the C code in gap 3 is too large")
+    . = 0x03872100;
+    .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.*) }
+    ASSERT(. <= 0x03874400, "the C code in gap 4 is too large")
+    . = 0x0387A900;
+    .gap5 : { */sprite.o(.text .text.* .rodata .rodata.*) */path.o(.text .text.* .rodata .rodata.*) 
+            */basic.o(.text.unlikely.list_variables .text.unlikely.renumber) }
+    ASSERT(. <= 0x0387BA00, "the C code in gap 5 is too large")
     . = HIGH;
     .high : {
         */config.o(.text .text.* .rodata .rodata.*)
+        */created.o(.text .text.* .rodata .rodata.*)
         */debug.o(.text .text.* .rodata .rodata.*)
-        */deskfs.o(.text .text.*)
         */disasm.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);
     }
@@ -53,6 +63,7 @@ SECTIONS
         KEEP(*/desktopmod.o(.modules.first))
         KEEP(*/basicmod.o(.modules))
         KEEP(*(.modules))
+        KEEP(*(.modules.last))
         LONG(0)
         . = 0x80;
         KEEP(*(.kernel))

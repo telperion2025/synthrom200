@@ -18,6 +18,7 @@
  */
 #include "kernel.h"
 #include "wimp.h"
+#include "hooks.h"
 
 #define RAM_DISC    0x1000000u
 #define HEAP        0x1840000u                  /* the module area's blocks */
@@ -239,6 +240,7 @@ void areas_reset(u32 soft, u32 heap, u32 screen, u32 disc)
     u8 use[256];
     u32 size = page_size(), n = k_pages(), i, at, page, count = 0, most;
     ram_disc_forget();
+    if (!soft) created_reset();
     fs_reset(soft);
     for (i = 0; i < n; i++) {
         at = k_address_of(i);
@@ -288,9 +290,9 @@ void areas_reset(u32 soft, u32 heap, u32 screen, u32 disc)
  * r1 = bytes, less than 0 to make it smaller -> r1 = bytes moved */
 const oserror *k_ram_area(swi_frame *f)
 {
-    static const oserror no_move = { 0x1C0, "Unable to move memory" },
-                         in_use = { 0x1C1, "Memory in use" },
-                         unknown = { 0x1C2, "Unknown memory area" };
+    ROM_ERROR(no_move, 0x1C0, "Unable to move memory");
+    ROM_ERROR(in_use, 0x1C1, "Memory in use");
+    ROM_ERROR(unknown, 0x1C2, "Unknown memory area");
     u32 number = f->number & 0xFF, size = page_size(), had = DISC_SIZE, bytes, moved;
     int by = f->r1, pages;
     if (number == 0x4A) {
@@ -301,24 +303,31 @@ const oserror *k_ram_area(swi_frame *f)
     if (number == 0x5C) {
         static const u32 start[6] = { 0x1C00000, HEAP, 0, 0x1400000, 0x1E00000, RAM_DISC };
         u32 area = f->r0;
-        if (area > 5) return &unknown;
+        if (area > 5) return unknown;
         f->r0 = area == 2 ? SCREEN_END - SCREEN_SIZE : start[area];
+        if (area == 4) { f->r1 = font_cache(0); return 0; }
         if (area == 3) { f->r0 = (u32)sprite_area(&f->r1); return 0; }
         f->r1 = area == 1 ? heap_first() + HEAP_MORE : area == 2 ? SCREEN_SIZE
               : area == 5 ? had : 0;
         return 0;
     }
     if (!by) return 0;
-    if ((f->r0 < 1 || f->r0 > 3) && f->r0 != 5) return &no_move;
-    if (from_program() && RUNNING && by > 0 && f->r0 != 3) {              /* it may agree */
-        u32 r[11] = { 257, f->r1 };
-        if (swi(0x33, r) || r[0]) return &in_use;
+    if (f->r0 < 1 || f->r0 > 5) return no_move;
+    if (from_program() && RUNNING && by > 0 && f->r0 != 3 && f->r0 != 4) {              /* it may agree */
+        u32 r[11] = { 257, f->r1 }, q[11] = { by, 0, ENV[3 * 15] ? ENV[3 * 15] : 0x8000 };
+        if (service(0x11, q)) return in_use;             /* Service_Memory */
+        if (swi(0x33, r) || r[0]) return in_use;
     }
-    bytes = by < 0 ? -(u32)by : (u32)by;
-    if (bytes > 0x1000000) bytes = 0x1000000;
-    pages = (bytes + size - 1) / size;
-    if (by < 0) pages = -pages;
+    if (by > 0x1000000) by = 0x1000000;
+    if (by < -0x1000000) by = -0x1000000;
+    pages = (by + (int)size - 1) >> k_page_shift();     /* up, also if it is less than 0 */
+    bytes = (pages < 0 ? -pages : pages) * size;
     if (f->r0 == 3) moved = sprite_change(pages * (int)size);
+    else if (f->r0 == 4) {
+        int had = font_cache(0);
+        moved = font_cache(pages * (int)size) - had;
+        if ((int)moved < 0) moved = -moved;
+    }
     else moved = size * (f->r0 == 1 ? change_heap(pages) : f->r0 == 2 ? change_screen(pages)
                                                : change_disc(pages));
     f->r1 = moved;
@@ -326,7 +335,7 @@ const oserror *k_ram_area(swi_frame *f)
         os(OS_ServiceCall, 0, 0x4E, 0, 0);      /* Service_MemoryMoved */
         if (!had != !DISC_SIZE) filer_discs();
     }
-    return moved < bytes ? &no_move : 0;
+    return moved < bytes ? no_move : 0;
 }
 
 /* There is no block of that size in the module area -> 1 if it is larger now. */

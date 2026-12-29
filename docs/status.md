@@ -24,9 +24,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - the screen is not blank (screenshots in `arculator-out/`);
 - the displayed picture matches screen memory line for line (nothing
   overlays the text);
-- the 143 self-test marker words written during boot match
-  `scripts/arculator-markers.expected` (0x194, an installed handler
-  address, must only be non-zero);
+- the marker words of the boot match `scripts/arculator-markers.expected`:
+  only that the filing system was chosen. The ROM no longer tests itself at
+  the start; `scripts/camp/programs.py` checks the calls instead;
 - typing `HEAP` with Shift held + Return leaves `HEAP` in the line buffer
   and raises error 6 (`Unknown command`);
 - typing `help` + Return makes `*HELP` say what it can be asked.
@@ -75,7 +75,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   claimed vectors, open files, the screen and the desktop. With Ctrl it is a hard reset, which clears
   the memory; so is one that finds the module area damaged. `OS_Byte` 200 can
   ask for that too, and `OS_Byte` 253 gives the kind.
-- **Modes:** boot and the kernel self-tests run in SVC mode (they program
+- **Modes:** the boot runs in SVC mode (it programs
   MEMC/IOC and use the physical RAM window); the supervisor prompt runs in
   USR mode and reaches hardware only through SWIs.
 - **SWIs:** the number is read from the SWI instruction, with RISC OS 2
@@ -90,9 +90,15 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   ChangeEnvironmentV or SpriteV gets that call before the ROM does, UKSWIV
   gets calls that do not exist, and `OS_CallAVector` works. The claimants of
   IrqV, EventV and TickerV and of devices (`OS_ClaimDeviceVector`) get
-  interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
-- **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
-  `OS_ChangedBox` gives the whole screen.
+  interrupts. ErrorV, InsV, RemV, CnpV, UKVDU23V, UKPLOTV and DrawV are
+  called too (`rom/c/hooks.c`), but KeyV is not.
+- **Other kernel calls:** the RISC OS 2 calls up to &5D exist.
+  `OS_ReadVduVariables` 166 and 171, addresses inside the VDU driver, answer 0.
+- **Calls that are left out:** `C_Control`, `WaveSynth_Load`, `Shell_Create` and
+  `Shell_Destroy` are named in the index of the manuals, but have no public
+  description. `Font_MakeBitmap` gives an error. `Sound_QRemove`,
+  `Sound_QSDispatch` and `Sound_QInterface` are for the scheduler itself and
+  do nothing.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. Files are looked for along
   `File$Path`, a path or a variable given to `OS_File` 12 to 15 or
@@ -101,7 +107,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
   3 extend a file, moving it when the space after it is used. Up to
   16 files can be open. Discs in ADFS L, D and E format and
-  old-map hard discs are understood.
+  hard discs with either kind of map are understood.
 - **Filing system control** (`rom/c/fscontrol.c`): all calls of `OS_FSControl`
   that RISC OS 2 documents, 0 to 33: directories, lists, options, the current
   and the temporary filing system, file types and their names
@@ -125,8 +131,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
   `Sys$Time` and `Sys$Year` give the clock, and setting them sets it.
-  `OS_GSInit` and `OS_GSRead` work on up to 256 characters. Code variables
-  are missing.
+  `OS_GSInit` and `OS_GSRead` work on up to 256 characters. Variables can be
+  code, which is called to read and to set them (`rom/c/more.c`).
 - **Starting things** (`rom/start.h`): a program is looked for along
   `Run$Path` (`,%.`, here and in the library, if it is not set). Naming a
   directory such as `!App` runs its `!Run` file. A file of another type is run
@@ -148,12 +154,12 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   written, the keyboard is read all the same, and a key that is held down
   repeats (`OS_Byte` 11 and 12). `OS_CallAfter`, `OS_CallEvery`,
   `OS_Claim`, `OS_Release`, `OS_AddToVector`, `OS_GenerateEvent` and
-  `OS_SetCallBack` work. Only IrqV, EventV and TickerV are called. The events are
-  vertical sync (4), interval timer (5) and key transition (11).
+  `OS_SetCallBack` work. The events are 0 to 7, 10, 11 and 12: buffers, characters, vertical sync, interval
+  timer, Escape, serial port, mouse buttons, keys and the bar of the sound
+  system. Event 6 (Escape) comes in place of the call of the escape handler.
 - **Modules** (`rom/modules.h`): relocatable modules (type FFA) load from
   disc into the heap. `*RMLoad`, `*RMRun`, `*RMKill`, `*RMReInit`, `*RMClear`,
-  `*RMEnsure`, `*Modules` and `*Help <name>` work, and so do `OS_Module` 0-16
-  and 18, extra instances (`Name%Other`), module commands with their parameter
+  `*RMEnsure`, `*Modules` and `*Help <name>` work, and so do `OS_Module` 0-16 and 18-20, extra instances (`Name%Other`), module commands with their parameter
   counts and syntax messages, module SWIs, `OS_SWINumberToString`,
   `OS_SWINumberFromString` and service calls. Typing the name of a module file
   runs it. `*RMTidy` moves the modules together. `*Modules` and
@@ -163,12 +169,19 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   called; its name table is. Checked with a module made for the purpose
   (`TestMod` in `progs.py`), not yet with a real one.
 - **Other calls** (`rom/calls.h`): `OS_Heap` 0-6, `OS_HeapSort`,
-  `OS_ReadArgs`, `OS_PrettyPrint` (no built-in dictionary),
+  `OS_ReadArgs`, `OS_PrettyPrint`,
   `OS_ConvertDateAndTime` and the number and file size conversions,
   `OS_BinaryToDecimal`, `OS_CheckModeValid`, which
   knows the kind of monitor and the memory, `OS_ReadModeVariable` for modes 0-28
   (so sprites made for those that cannot be shown have the right size), `OS_ReadPalette`, `OS_Mouse`, `OS_ValidateAddress`, `OS_UpdateMEMC`.
-  Memory areas cannot change their size, and key handlers are not called.
+  `OS_InstallKeyHandler` gives the tables of the handler in use, or installs
+  another. `OS_BreakPt`, `OS_BreakCtrl`, `OS_UnusedSWI`, `OS_ExitAndDie` and
+  all handlers of `OS_ChangeEnvironment` work. Memory areas cannot change their size.
+- **Service calls:** the ROM issues those of RISC OS 2 for errors, unknown
+  `OS_Byte`, `OS_Word`, `*Help`, `*Configure` and `*Status`, changes of mode, resets, FIQs,
+  filing systems, the desktop and the filer. It does not issue the ones for Econet,
+  `Service_Sound`, `Service_FSRedeclare`, `Service_Print` or
+  `Service_ClaimFIQinBackground`.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
   14 and 15 work, and `*Set Sys$Year 2026`, `*Set Sys$Date 25 Dec` and
@@ -182,23 +195,35 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   only reads the disc in drive 0; it does not write to it.
 - **Floppy discs** (`rom/c/floppy.c`): 640K (L, 16 sectors of 256 bytes on a
   track) and 800K (D and E, 5 sectors of 1024). The driver finds out by reading
-  which of them a disc is. `*Format <drive> [L|D|E [<name>]] [Y]` writes all
+  which of them a disc is. The sectors of a 640K disc are in the order that
+  ADFS uses: all of the first side, then the second. (Until now they were in the
+  order of the other formats, so that such discs from a real machine could not
+  be read, and 640K discs that this ROM formatted earlier cannot be now.) `*Format <drive> [L|D|E [<name>]] [Y]` writes all
   tracks of a disc anew, reads each again and gives it an empty root directory;
   without a format it is E, without a name the time is its name, and without
   `Y` it asks first. `*Verify` reads all of a disc, floppy or hard, and
-  lists the places that are damaged. None of this has been tried on a real
+  lists the places that are damaged. `*Backup <drive> <drive> [Q]` copies a disc,
+  with one drive in turns. None of this has been tried on a real
   machine.
 - **E format** (`rom/c/newmap.c`), with the new kind of map, written from the
   RISC OS 3 Programmer's Reference Manual: files can be in several pieces, and
   small ones can share a block. The second copy of the map is used if the first
   is damaged. Not done: formatting a disc that has damaged places, sharing by
-  the files that this ROM makes (each takes 2K at least), `*Compact` (it does
-  nothing there), and hard discs with such a map. Tried with images of five
+  the files that this ROM makes (each takes 2K at least on a floppy), and
+  `*Compact` (it does nothing there). Tried with images of five
   real floppies of 1990 to 1994 (they are not in this repository): the ROM
   copied all 108 files right, and wrote to copies of the discs. They showed
   that the check byte of a directory leaves out the byte before the tail,
   which the book does not say; until then a real machine would have called
   directories of D, E and hard discs from this ROM broken.
+- **Hard discs with the new kind of map** (`rom/c/newmap.c`): the map has a zone
+  for each part of the disc; only the zones that change are written. The
+  damaged sectors that it lists are left alone, and `*Defect` adds to them.
+  Up to 128 files over 1 MB can be in use on each disc between two starts of
+  the machine or `*Dismount`s. Tried only with images that
+  `scripts/camp/mkadfs.py` makes and checks, not with a disc from a real machine.
+- **Large files**: `OS_GBPB` moves whole sectors straight between memory and the
+  disc, and `*Copy` gives a new file all its space at once.
 - **Printing** (`rom/c/printer.c`): `OS_PrintChar`, VDU 1, 2 and 3 (Ctrl-B and
   Ctrl-C at the prompt), `OS_Byte` 3, 5, 6, 182, 236, 245 and 246 and VDUXV. The
   characters go through a buffer of 1023 (buffer 3 of `OS_Byte` 15, 21, 128,
@@ -230,10 +255,31 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Hard discs** (`rom/c/hard.c`): those on the ST506 controller of the A400
   machines, an HD63463, written from its data sheet. The number of heads,
   sectors and cylinders comes from the disc record in the boot block. A read
-  or write that fails is tried again. Limits: 256-byte sectors, 8 heads,
-  1024 cylinders; a disc must be formatted already, as `*Format` is for floppies
-  (`scripts/camp/mkadfs.py` makes images); the defect list is not used;
-  write precompensation is off. It has not been tried on a real machine.
+  or write that fails is tried again. The defect list in the boot block is
+  used: damaged sectors are passed over. So are its values for the controller.
+  Limits: 256-byte sectors; 8 heads and 1024 cylinders, which are limits of
+  the controller, too. A disc must be formatted already, as `*Format` is for
+  floppies (`scripts/camp/mkadfs.py` makes images), but a program can format
+  tracks with `ADFS_DiscOp`. It has not been tried on a real machine.
+- **Low-level disc calls** (`rom/c/discop.c`): the SWIs of ADFS (&40240: `DiscOp`,
+  `HDC`, `Drives`, `FreeSpace`, `Retries`, `DescribeDisc`), FileCore (&40540) and RamFS
+  (&40780). `DiscOp` verifies, reads and writes sectors and tracks, seeks and formats,
+  with a disc record, a scatter list or neither; after an error r2 to r4 tell
+  how far it came, and the error gives the address on the disc.
+  `FloppyStructure` makes the map and the root directory. The operation
+  that reads the numbers of the sectors of a hard disc's track has not been
+  tried, as Arculator does not know it.
+- **Filing systems made with FileCore** (`rom/c/created.c`): `FileCore_Create` makes
+  one for the discs of a module, as that of an expansion card, which has only to
+  read and write sectors. It ends when the module kills the instance
+  `FileCore%<name>`. Differences: there can be one of them, with one drive, the
+  first hard disc or else drive 0; nothing is transferred in the background;
+  floppy discs in E format do not work there; there is no icon for it, but the
+  RISC OS 2 filing systems bring their own. Tried only with a module of the
+  tests, as Arculator's cards need ROMs that are not part of this project.
+- **Discs by name**: if a disc with that name has been used but is not in a
+  drive, programs get `OS_UpCall` 1 or 2 and may ask for it. If they do not, the
+  desktop does: "Please insert disc". On the command line it is an error.
 - **Sound** (`rom/c/sound.c`, `rom/c/voices.c`): the modules `SoundDMA`,
   `SoundChannels` and `SoundScheduler` with their SWIs (&40140, &40180 and
   &401C0) and commands (`*Audio`, `*Speaker`, `*Stereo`, `*Volume`, `*Voices`,
@@ -256,8 +302,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   next change of mode on. Modes 21, 24 and 28 need more than 1 MB of memory; without
   it `VDU 22` does nothing. The pulses and porches are those that Acorn published,
   except that modes 25-28 use the 24 MHz clock of the older machines. They
-  were seen in Arculator only, not on a real monitor. The self-tests at boot
-  still use mode 0, for some seconds, whatever the monitor. There are
+  were seen in Arculator only, not on a real monitor. There are
   the VDU codes 0-31 and 127, text and graphics windows, 256 colours with
   tints, palettes and screen banks. `PLOT` draws lines, points, rectangles,
   triangles, parallelograms, circles and their arcs, segments and sectors, and
@@ -266,8 +311,13 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   flashes and can be changed (`VDU 23,0` and `23,1`). `GCOL 16` to
   `95` draw with patterns of colours (`VDU 23,2-5`, `23,11-15`, `23,17,4`
   and `6`, `OS_SetECFOrigin`); the patterns that are there at the start are
-  this project's own. Mode 7 shows ordinary text, not teletext. The self-tests at boot still use the older text driver in
-  `mksynthrom.c`. Font: printable ASCII and characters 128-255
+  this project's own. Mode 7 is
+  teletext (`rom/c/teletext.c`): colours, backgrounds, double height, flashing,
+  hidden text and block graphics, with characters of this project's own.
+  `VDU 23,7`, `23,8` and `23,16` scroll, clear parts and set the direction of the
+  cursor, `23,17,7` the size of text at the graphics cursor, and `23,25` and
+  `23,26` use fonts (`rom/c/vducodes.c`). `BScreen` in `scripts/camp/basic` tests
+  some of them. Font: printable ASCII and characters 128-255
   (`rom/latin1.h`), original glyphs, RISC OS bit order (bit 7 leftmost). From
   160 on they are Latin1. RISC OS 2 leaves 128-159 undefined; here they are
   what later versions made them, such as curly quotes, dashes and the euro.
@@ -278,9 +328,11 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   commands `*SChoose`, `*SCopy`, `*SDelete`, `*SFlipX`, `*SFlipY`, `*SGet`, `*SInfo`,
   `*SList`, `*SLoad`, `*SMerge`, `*SNew`, `*SRename` and `*SSave`
   (`rom/c/sprite.c`), and `VDU 23,27` and `PLOT` 232-239 use it. Reasons 31, 32,
-  35-37, 45, 46, 51 and 54 are missing.
+  35, 36, 45, 46, 51 and 54 are in `rom/c/sprops.c`. Not said in the public
+  descriptions, so a guess: a new row or column of a sprite with a mask is
+  transparent, and only sprites of the same height, or width, can be joined.
 - **OS_Byte** (`rom/bytes.h`): among others the variables 166-255, waiting for
-  a vertical sync (19), screen banks (112, 113), keys that are held down (121,
+  a vertical sync (19), flashing colours (9, 10, 193-195), paged mode (217), screen banks (112, 113), keys that are held down (121,
   122, 129), the character at the cursor (135), the keyboard buffer (138, 145,
   152) and CMOS RAM (161, 162).
 - **Cursor and function keys** (`rom/c/keys.c`): `*FX 4` chooses what the
@@ -322,10 +374,12 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*FileInfo`, `*Format`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Mount`, `*Print`,
   `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*ShutDown`, `*Stamp`, `*Type`,
   `*Up`, `*Verify`, `*Wipe`, `*Back`, `*URD`, `*NoURD`, `*NoLib`, `*NoDir`, `*LCat`, `*LEx`,
-  `*Title`, `*NameDisc`, `*Bye`, `*CheckMap`, `*Defect` (discs in E format; a file
+  `*Title`, `*NameDisc`, `*Backup`, `*Bye`, `*CheckMap`, `*Defect` (discs in E format; a file
   that is there has to be deleted first), and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
   2 does, wildcards in the last name; mistakes print the syntax. New files
   get the time of the clock.
+- **Commands for another filing system or module**: `*adfs:Cat`, `*-ram-Cat` and
+  `*SpriteUtils:SList`. For a module it is not checked that the command is its own.
 - **Kernel commands** (`rom/oscommands.h`): `*Echo`, `*Error`, `*Eval`,
   `*Configure`, `*Status`, `*FX`, `*Ignore`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
   `*SetEval`, `*SetMacro`, `*Show`, `*Time`, `*Unset`.
@@ -341,11 +395,38 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Debugger** (`rom/c/debug.c`, `disasm.c`): `*Memory`, `*MemoryA`, `*MemoryI`,
   `*BreakSet`, `*BreakClr`, `*BreakList`, `*Continue`, `*ShowRegs`, `*InitStore`,
   `*Debug`, and the SWI `Debugger_Disassemble`.
+- **Expansion cards** (`rom/c/podule.c`): `*Podules`, `*PoduleLoad`,
+  `*PoduleSave`; see below.
 - **DeskFS** (`rom/c/deskfs.c`): `*DeskFS` and the files
   `DeskFS:Templates.Filer`, `Palette`, `Switcher` and `Wimp`, to be copied and
   changed. `Wimp$Path` is `DeskFS:` after a reset. Their windows are those of this
   ROM, not Acorn's. The desktop itself does not read them, so a changed copy
   in `Wimp$Path` does not change its own windows.
+
+## Expansion cards
+
+The module `Podule` (`rom/c/podule.c`, SWIs &40280 to &40289) knows the cards in
+the four slots:
+
+- **What is there:** simple and extended identities, the list of chunks in the
+  card and, once its loader has been read, the one in its code space. All chunks are
+  looked at after each reset, which reads the loaders.
+- **Modules on cards** start after a hard reset, after those of the ROM, and get the
+  address of the card in r11, also from `*RMReInit` and `*RMTidy`. `*ROMModules`
+  lists them, `*Unplug` keeps the first 8 of a card from starting, and `OS_Module` 17,
+  19 and 20 know them.
+- **Interrupts:** `OS_ClaimDeviceVector` 8 and 13 take up to 12 routines, each with the
+  place and the bits that show its interrupt, and the latest one that fits is called.
+  If none fits and nobody has IrqV, the interrupt is masked.
+- **Before a reset without the switch** the loaders are told to reset, because the
+  cards do not hear of it and their identities have to be readable.
+
+A guess, or not done: the offset of `Podule_RawRead` and `RawWrite` counts the bytes
+of the card, one in each word, up to &FFF, as the manual of RISC OS 3 has it; that of
+RISC OS 2 says &3FFF, and larger ones give an error here. Only the 8 bit wide mode is
+there, as in RISC OS 2. What `*Podules` prints for a card with an extended identity
+and no description is this project's own. No real card, and no ROM of one, has been
+tried: the tests use the cards of `scripts/testcard.c` and `scripts/camp/cards.py`.
 
 ## Real software tried
 
@@ -422,9 +503,12 @@ with `LOCAL` and `RETURN` parameters, local arrays, whole-array arithmetic,
 local error handlers, `SYS`, `LIBRARY`, graphics statements and the assembler
 for the ARM2 and `SWP`. Known differences:
 
-- `EDIT`, `TWIN` and `TWINO` are missing, and `CRUNCH` does nothing.
-- `CALL` passes `A%` to `H%` in r0 to r7, but does not tell the code where its
-  other parameters are or give it BASIC's own routines.
+- `CRUNCH` does nothing.
+- `EDIT`, `TWIN` and `TWINO` give the program to an editor as text in memory, as
+  they should, but there is no editor in the ROM. How a command is told where
+  that text is, `@start,end`, is this project's own.
+- `CALL` gives machine code its parameters and BASIC's own routines (`BCall`
+  tests it). An element of an array of strings takes 8 bytes, not 5.
 - It is about three times slower than real BASIC V would be; reals are the
   slowest. (An estimate: no original was measured.)
 
@@ -438,7 +522,8 @@ without an ARM compiler; CI compiles it again and compares.
 
 ## The desktop
 
-`*Desktop [<command>]` starts it, in mode 12; Exit in the menu of the icon at
+`*Desktop [<command> | -File <filename>]` starts it, in mode 12, and in it a
+command or each line of a file (type &FEA); Exit in the menu of the icon at
 the right of the icon bar ends it. It is written in C from the published
 descriptions of RISC OS 2 (`rom/c/`), its look and its icons are this
 project's own.
@@ -451,18 +536,31 @@ project's own.
   boxes; a window for the text of programs that do not know the desktop.
   Commands `*WimpSlot`, `*WimpTask`, `*WimpPalette`, `*IconSprites`, `*Pointer`.
 - **Task manager** (`manager.c`): tasks with their memory, starting and ending
-  them, changing the mode, and a command line with F12. The bars of the memory
-  for the next task and of the RAM disc can be dragged.
+  them, changing the mode, a command line with F12, and Exit with Shift-Ctrl-F12.
+  Its window also shows the tasks in modules and what the memory is used for. Red
+  bars can be set with a click or dragged: the next task, the free memory, the
+  screen, the module area, the font cache, the system sprites and the RAM disc.
+  The font cache and the system sprites are in the module area here, so they
+  are part of its size.
+- **Palette utility** (`palette.c`): a window with the 16 colours, the border and
+  the pointer, and sliders for red, green and blue; its menu changes the mode,
+  inverts the greys, saves the colours as a file (&FED) and gets the usual ones
+  back. A file of colours can be dragged to its icon.
 - **Filer** (`filer.c`): an icon for each floppy drive (`*Configure Floppies` says how
   many), each hard disc and the RAM disc, with a menu that also formats and
   verifies discs; windows with the files of directories as icons or with full
   information, sorted by name, type, size or date; opening and running by a double click; copying by dragging (with Shift: moving); menus
-  to copy, rename, delete, protect, set types and make directories. It passes
+  to copy, rename, delete, set the access and types, stamp, count and make
+  directories, and to show the `!Help` of an application. With the options Confirm and
+  Verbose, copying, moving and deleting ask and tell in a window. Without
+  Confirm nothing is asked before files are deleted, as in RISC OS 2; if a file
+  to be copied is there already, it asks. It passes
   files to applications and takes files saved by them. Commands
   `*Filer_OpenDir`, `*Filer_CloseDir`, `*Filer_Run`, `*Filer_Boot`.
 
-Missing: sprites for the tools of windows, the network and
-the palette utility.
+`BWimp` and `BDesk` in `scripts/camp/basic` test the desktop; `BDesk` moves the mouse.
+
+Missing: sprites for the tools of windows, and the network.
 
 ## Fonts
 
@@ -520,9 +618,11 @@ graphics origin twice until `BDraw` found it.
 
 The code of these three is in the space before the older code of the ROM, at
 &3800100, because the other C code did not leave room for them. More of the C
-code is at the end of the ROM, from &387BE00 on, and in three gaps between older
+code is at the end of the ROM, from &387BE00 on, and in five gaps between older
 tables (`rom/c/link.ld`). It is compiled to be small (`rom/c/build.sh`), but not
-floating point and BASIC, which have to be fast.
+BASIC and floating point, which have to be fast; what is seldom used in those
+is marked `COLD` and made small too. Give an error a text with `ERR` of `sys.h`,
+which takes only as much room as the text.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
@@ -558,10 +658,7 @@ behaviour no real Archimedes has:
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
 - There is only one layout of the keyboard.
-- `*Backup`, the podule commands and the commands of the network are missing.
-- The boot path still runs the self-test probes that write the marker
-  words at physical 0x100-0x1FF and 0x540-0x67F; later that memory moves up, to
-  make room for the screen.
+- The commands of the network are missing.
 - 512 KB machines are not supported.
 - The floppy driver now moves the heads as a real WD1772 needs it (it once
   relied on emulators), but discs have not been tried on a real Archimedes.

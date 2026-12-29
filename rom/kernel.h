@@ -4,8 +4,8 @@
  * Included by oscalls.h after modules.h.  The address of each function is in
  * the C code's image, in the order of kernel_calls here.  They are entered in
  * SVC mode with their arguments in r0-r3 and use r0-r3 and r12.  C code
- * calls iq_poll, iq_poll_b, gp_set, gp_span, ks_file_command, ks_command and
- * oc_env_start through their addresses at C_CALLS.
+ * calls iq_poll, iq_poll_b, gp_set, gp_span, ks_file_command, ks_command,
+ * oc_env_start, iq_vector and vd_scroll through their addresses at C_CALLS.
  */
 #ifndef ROM_KERNEL_H
 #define ROM_KERNEL_H
@@ -36,7 +36,16 @@ static const char *const kernel_calls[] = {
     "kc_obey_line", "kc_obey_end", "kc_closed", "kc_out", "kc_plot", "kc_input_end", "kc_escaped",
     "kc_typed", "kc_next_key", "kc_byte", "kc_readline", "kc_copy_end", "kc_scrolled",
     "kc_serial_go", "kc_serial_op", "kc_serial_byte", "kc_serial_out", "kc_escape_char",
-    "kc_heap_back", "kc_heap_grow", "kc_transient" };
+    "kc_heap_back", "kc_heap_grow", "kc_transient",
+    "kc_more", "kc_env_start", "kc_env_clear", "kc_exception",
+    "kc_set_var", "kc_read_var", "kc_make_vars",
+    "kc_buffer", "kc_unhooked", "kc_unknown_vdu", "kc_unknown_plot", "kc_error", "kc_new_mode", "kc_mode_set",
+    "kc_flash_colour", "kc_paged", "kc_claim_screen", "kc_more_byte", "kc_more_word",
+    "kc_sprite_op", "kc_changed", "kc_dictionary",
+    "kc_cursor", "kc_draw_graphic", "kc_teletext", "kc_teletext_blank",
+    "kc_font_plot", "kc_font_text",
+    "kc_card_module", "kc_card_of", "kc_card_claim", "kc_card_irq", "kc_card_drop", "kc_card_settle",
+    "kc_run", "kc_move" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -52,7 +61,8 @@ static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp
         { "ks_mouse", "kc_mouse" }, { "ks_cursors", "kc_cursors" },
         { "ks_read_map", "kc_read_map" }, { "ks_set_map", "kc_set_map" },
         { "ks_ecf", "kc_ecf_origin" }, { "ks_ram_area", "kc_ram_area" },
-        { "ks_print_char", "kc_print_char" }, { "ks_serial", "kc_serial_op" }, { "oc_readline", "kc_readline" } };
+        { "ks_print_char", "kc_print_char" }, { "ks_card_claim", "kc_card_claim" }, { "ks_serial", "kc_serial_op" }, { "ks_more", "kc_more" }, { "oc_control", "kc_more" },
+        { "cs_screen", "kc_claim_screen" }, { "cs_keys", "kc_more" }, { "oc_readline", "kc_readline" } };
     for (unsigned i = 0; i < sizeof swis / sizeof swis[0]; i++) {
         L(swis[i][0]);
         I(A_MOV_REG(0, 13));

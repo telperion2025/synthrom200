@@ -23,7 +23,8 @@
 #define MN_CHUNK   20u          /* number of its first SWI */
 #define MN_SWI     24u          /* its SWI handler, or 0 */
 #define MN_NAME    28u          /* name of the instance, up to 15 letters */
-#define MN_SIZE    44u
+#define MN_CARD    44u          /* the expansion card it is from, or 0: c/podule.c */
+#define MN_SIZE    48u
 
 #define MH_START   0x00u        /* the module header: offsets from it */
 #define MH_INIT    0x04u
@@ -37,10 +38,11 @@
 #define MH_NAMES   0x24u
 
 /* The modules written in C (c/): their addresses, 0, and their code. */
-#define CI_BASE    0x25C00u     /* ROM offset, as in c/link.ld */
+#define CI_BASE    0x20800u     /* ROM offset, as in c/link.ld */
 #define CI_END     0x70000u
 #define CI_LOW     0x100u       /* and the rest of it */
-#define CI_LOW_END 0xD400u
+#define CI_LOW_END 0xDA00u
+#define CI_GAP1    0x70400u
 #define CI_HIGH    0x7BE00u
 #include "c/image.inc"
 
@@ -99,8 +101,10 @@ static void md_name_table(uint32_t *rom)
 /* The parts of the C code: where in the ROM, up to where */
 static const struct { uint32_t at, end; const uint32_t *code; size_t size; } c_parts[] = {
     { CI_BASE, CI_END, c_image, sizeof c_image }, { CI_LOW, CI_LOW_END, c_low, sizeof c_low },
-    { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { 0x71800u, 0x72000u, c_gap1, sizeof c_gap1 },
-    { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 } };
+    { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { CI_GAP1, 0x72000u, c_gap1, sizeof c_gap1 },
+    { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 },
+    { 0x72100u, 0x74400u, c_gap4, sizeof c_gap4 },
+    { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 } };
 static void md_c_image(uint32_t *rom, uint32_t end)
 {
     if (getenv("SIZES")) fprintf(stderr, "code ends at %X\n", end - ROM_BASE_ADDR);
@@ -390,7 +394,9 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_ADD_REG(3, 3, 1));
     I(A_MOV_REG(10, 11));
     I(A_MOV_REG(0, 11));
-    I(A_MOV_REG(11, 2));
+    I(A_LDR(11, 7, MN_CARD));                   /* or its number */
+    I(A_CMP_IMM(11, 0));
+    I(COND_EQ(A_MOV_REG(11, 2)));
     I(A_ADD_IMM(12, 7, MN_PRIVATE));
     CALL("md_enter");
     BEQ("md_init_end");
@@ -501,6 +507,9 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     for (uint32_t i = 0; i < MN_SIZE; i += 4)
         I(A_STR(0, 7, i));
     I(A_STR(5, 7, MN_BASE));
+    I(A_MOV_REG(0, 5));
+    CALL("kc_card_of");
+    I(A_STR(0, 7, MN_CARD));
     static const uint8_t to[2][2] = {
         { MH_SERVICE, MN_SERVICE }, { MH_COMMANDS, MN_COMMANDS } };
     for (unsigned i = 0; i < 2; i++) {
@@ -561,19 +570,31 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     /* ---- OS_Module ---- */
 
     L("md_swi_module");
-    I(A_CMP_IMM(0, 19));
+    I(A_CMP_IMM(0, 21));
     FAIL_IF(IF_HS, E_REASON);
     I(A_ADD_REG_LSL(15, 15, 0, 2));
     RET();                                      /* skipped by the pipeline */
-    static const char *const reason[19] = {
+    static const char *const reason[21] = {
         "md_run", "md_load", "md_start_named", "md_reinit", "md_delete",
         "md_describe", "md_claim_block_for", "md_free_block", "md_tidy",
         "md_clear", "md_add", "md_add_copy", "md_list", "md_extend",
-        "md_instance", "md_rename", "md_prefer", "md_no_reason", "md_lookup" };
-    for (unsigned i = 0; i < 19; i++)
+        "md_instance", "md_rename", "md_prefer", "md_card", "md_lookup",
+        "ks_more", "ks_more" };
+    for (unsigned i = 0; i < 21; i++)
         B(reason[i]);
-    L("md_no_reason");
-    FAIL(E_REASON);
+
+    /* r1 = parameters, r2 = chunk, r3 = expansion card: its module */
+    L("md_card");
+    I(A_MOV_REG(0, 13));
+    CALL("kc_card_module");
+    I(A_CMP_IMM(0, 0));
+    BNE("ks_end");
+    I(A_MOV_REG(5, 1));
+    I(A_LDR(11, 13, F_R1));
+    I(A_MOV_IMM(8, 0x1000000));
+    I(A_MOV_IMM(9, 1));
+    CALL("md_insert");
+    B("oc_ret");
 
     L("md_claim_block_for");
     CALL("md_claim");
@@ -767,6 +788,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_MOV_REG(5, 0));
     I(A_MOV_IMM(8, 0x1000000));
     I(A_MOV_IMM(9, 0));
+    I(A_CMP_IMM(5, ROM_BASE_ADDR));             /* or a copy, from a card */
+    I(COND_LO(A_MOV_IMM(9, 1)));
     CALL("md_insert");
     B("oc_ret");
     L("md_reinit");
@@ -985,6 +1008,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
         I(i == MN_PRIVATE ? A_MOV_IMM(0, 0) : A_LDR(0, 7, i));
         I(A_STR(0, 2, i));
     }
+    I(A_MOV_IMM(0, 0));
+    I(A_STR(0, 2, MN_CARD));
     I(A_LDR(1, 7, MN_BASE));
     L("md_instance_last");
     I(A_MOV_REG(6, 7));
@@ -1079,6 +1104,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BEQ("md_swi_next");
     I(A_AND_IMM(11, 12, 0x3F));
     I(A_ADD_IMM(12, 4, MN_PRIVATE));
+    /* A routine r10 with r11, r12 and the registers of the caller */
+    L("md_swi_enter");
     I(A_LDR(5, 13, F_LR));                      /* N, Z, C and I as they were */
     I(A_AND_IMM(5, 5, 0xE8000000u));
     I(A_ORR_IMM(5, 5, 3));
@@ -1103,6 +1130,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_STR(11, 12, 8));
     I(A_TST_IMM(10, V_FLAG));
     BEQ("x_done");
+    I(A_ADD_IMM(11, 13, F_NUM + 8));            /* r1-r3 as it left them */
+    I(A_STMIA(11, 0x000Eu));
     CALL("md_raise");
     B("oc_ret");
 

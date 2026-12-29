@@ -8,6 +8,8 @@
  */
 #include "kernel.h"
 #include "command.h"
+#include "hooks.h"
+#include "podule.h"
 
 #define CMOS    ((u8 *)0xD00)                   /* CMOS_RAM of ../bytes.h */
 #define CSD     WORD(0x1F90)                    /* the current directory */
@@ -107,6 +109,8 @@ u32 config_wimp_mode(void)
 /* How many hard discs there may be; without *Configure HardDiscs as many as
  * there are */
 u32 config_hard_discs(void) { return value(HARD) ? value(HARD) : 4; }
+u32 config_drive(void) { return value(DRIVE); }
+u32 config_floppies(void) { return value(FLOPPIES); }
 /* The step rate of floppy drive d, as the drives' controller has it */
 u32 config_step(u32 d) { return CMOS[136] >> 2 * d & 3; }
 
@@ -258,10 +262,10 @@ static err change(u32 at, u32 byte)
 /* Options of modules in memory, such as *Configure WaveSynth: their commands
  * for that.  s = the line, or 0 for a list of them; status: *Status.  Returns 0
  * if there is none, or 1 and *e. */
+static const char *const wrong[] = { "Bad configuration option", "Numeric parameter needed",
+                                     "Configuration parameter too large", "Too many parameters" };
 static int of_modules(const char *s, u32 status, err *e)
 {
-    static const char *const wrong[] = { "Bad configuration option", "Numeric parameter needed",
-                                         "Configuration parameter too large", "Too many parameters" };
     module *m;
     const char *p, *name;
     const struct command *c;
@@ -343,12 +347,17 @@ err k_configure(const char *s, u32 status)
                      : o->kind == NAMED ? takes[NUMBER] : takes[o->kind]);
         }
         of_modules(0, status, &e);
+        tell(0x28 + status, 0, 0, 0);           /* Service_UKConfig, UKStatus */
         return 0;
     }
     r[0] = (u32)s;
     n = find(&s);
     if (n == OPTIONS) {
         if (of_modules((const char *)r[0], status, &e)) return e;
+        if (service(0x28 + status, r)) {
+            if (status || (int)r[0] < 0) return 0;
+            return r[0] < 4 ? problem(0xDC, wrong[r[0]]) : (err)r[0];
+        }
         return problem(0xDC, "Unknown configuration option");
     }
     o = &options[n];
@@ -427,6 +436,7 @@ u32 k_boot(char *line)
         for (i = 0; i < 15; i++) os(OS_Byte, 19, 0, 0, 0);      /* the keyboard starts */
         os(OS_Byte, 247, 1, 0, 0);              /* Break, if down, has been seen */
         if (!RESET && down(-2)) return 3;       /* the switch, with Ctrl */
+        podules_reset(RESET);
         os(0x30, 0, 0x27, 0, 0);                /* to the modules: a reset */
         if (down(-92)) {
             step = PROMPT;
@@ -435,9 +445,11 @@ u32 k_boot(char *line)
         }
         unplug_all();
         country_reset();
+        BYTE(0x018006EA + 255) = value(BOOT) ? 0 : 8;
         if (RESET)                              /* after others the variables stay */
             swi(OS_SetVarVal, (u32[11]){ (u32)path, (u32)"DeskFS:", 7 });
         CSD = value(DRIVE) << 29 | 2;
+        WORD(0x1FB0) = 2;                       /* the library: $, which counts as none */
         if (value(NODIR)) no_directory();
         if (value(FILES) != ADFS) os(OS_FSControl, 14, value(FILES), 0, 0);
         if (value(BOOT) != (u32)down(-1)) {

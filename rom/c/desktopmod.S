@@ -77,9 +77,9 @@ f_commands:
         .word   h_boot - filer_module
         .word   0
 h_desktop:
-        .ascii  "*Desktop starts the desktop, and a program in it.\r"
+        .ascii  "*Desktop starts the desktop, and in it a command or those of a file.\r"
 s_desktop:
-        .asciz  "Syntax: *Desktop [<command>]"
+        .asciz  "Syntax: *Desktop [<command> | -File <filename>]"
 h_opendir:
         .ascii  "*Filer_OpenDir opens a window with the files of a directory.\r"
 s_opendir:

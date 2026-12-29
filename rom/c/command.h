@@ -28,6 +28,7 @@ typedef struct module {
     u32 *base;
     u32 private, service, commands, chunk, swi;
     char name[16];
+    u32 card;                                   /* base of the expansion card it is from, or 0 */
 } module;
 #define LOADED  (*(module **)0x01807534)        /* OW_MODULES */
 /* One of its commands: the words after the name */

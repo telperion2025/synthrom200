@@ -4,6 +4,7 @@
  */
 #include "kernel.h"
 #include "wimp.h"
+#include "hooks.h"
 
 enum { D_MOVE = 1, D_SIZE, D_HSLIDER, D_VSLIDER, D_BOX, D_RUBBER, D_POINT };
 enum { LATER = 30, DOUBLE = 100, NEAR = 16 };   /* 1/100 s, OS units */
@@ -507,11 +508,15 @@ err create_menu(const u32 *data, int x, int y, int level)
     if ((w = find_window((u32)data))) {
         box v = w->vis;
         v = moved(v, x - v.x0, y - v.y1);
+        if (v.x1 > W->width) v = moved(v, W->width - v.x1, 0);  /* all of it can be seen */
+        if (v.y0 < 0) v = moved(v, 0, 4 - v.y0);
         m->w = w;
         m->data = 0;
         m->over = -1;
         W->menus = level + 1;
+        w->menu = level + 1;                    /* so that it goes in front of them */
         open_window(w, v, w->sx, w->sy, ~0u);
+        w->menu = 0;
         return 0;
     }
     m->data = data;
@@ -851,7 +856,8 @@ void input_step(void)
     w = window_at(W->mx, W->my);
     new = b & ~W->mb;
     if (b != W->mb) {
-        u32 old = W->mb;
+        u32 old = W->mb, q[11] = { W->mx, 0, b, TICKS, W->my };
+        service(0x52, q);                       /* Service_MouseTrap */
         W->mb = b;
         if (old && !(b & old)) released();
         if (new) {
@@ -868,6 +874,7 @@ void input_step(void)
                 press(w, new);
             }
         }
+        w = window_at(W->mx, W->my);            /* a menu can be gone now */
     }
     if (W->drag.type) drag_step();
     else {
@@ -966,13 +973,27 @@ static int error_box(const oserror *e, u32 flags, const char *name)
     return result;
 }
 
+/* In the desktop: a disc is not in any drive -> 0 once the user says it is, or
+ * ~0 if they cancel or there is nobody to ask */
+u32 ask_for_disc(const char *name)
+{
+    static const char text[] = "Please insert disc adfs::";
+    oserror e;
+    char *to = e.text;
+    if (!W || !W->width || W->text_window == 2) return ~0u;
+    e.number = 0;
+    mem_copy(to, text, sizeof text);
+    to += sizeof text - 1;
+    mem_copy(to, name, str_len(name) + 1);
+    return report_error(&e, 16 | 3, "ADFS") == 1 ? 0 : ~0u;
+}
+
 /* It is on the screen even if the output of the task goes to a file.  If there
  * is a text window, the error is part of the text.  If nothing was printed so
  * far, the text window waits until the box is gone. */
 int report_error(const oserror *e, u32 flags, const char *name)
 {
-    static const u32 none[3];
-    u32 mine[3];
+    u32 mine[3], none[3] = { 0, 0, 0 };
     int was = W ? W->text_window : 0, result;
     redirect_keep(mine);
     redirect_set(none);
@@ -983,7 +1004,9 @@ int report_error(const oserror *e, u32 flags, const char *name)
         result = (flags & 3) == 2 ? 2 : 1;
     } else {
         if (was) command_window(~0u);
+        tell(0x57, 0, 0, 0);                    /* Service_WimpReportError */
         result = error_box(e, flags, name);
+        tell(0x57, 1, 0, 0);
         if (was) command_window((u32)W->text_title);
     }
     redirect_set(mine);

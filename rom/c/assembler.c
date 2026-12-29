@@ -39,13 +39,18 @@ static void complain(int number, const char *what)
 
 static int upper(int c) { return c >= 'a' && c <= 'z' ? c - 32 : c; }
 
-/* The word at pc, in capitals and with tokens spelled out -> its end. */
+/* The word at pc, in capitals and with tokens spelled out -> its end.  Letters
+ * whose case is not that of the first one stay small. */
 static const u8 *word(char *to, int room)
 {
     const u8 *s = pc;
-    int n = 0;
+    int n = 0, small = 0;
     while (n < room - 11) {
-        if (name_char(*s)) to[n++] = (char)upper(*s++);
+        if (name_char(*s)) {
+            int c = *s++, u = upper(c);
+            if (!n) small = c != u;
+            to[n++] = (char)(u >= 'A' && u <= 'Z' && (c != u) != small ? u + 32 : u);
+        }
         else if (*s >= 0x7F && *s != T_LINENO && !(*s >= T_ESCFN && *s <= T_ESCST))
             n += token_text(*s++, to + n);
         else break;
@@ -69,7 +74,12 @@ static int reg(void)
     char t[24];
     const u8 *s;
     int n;
-    spaces();
+    if (spaces() == '(') {              /* (link)! */
+        pc++;
+        n = expr_int();
+        need(')');
+        goto check;
+    }
     s = word(t, sizeof t);
     if (t[0] == 'R' && t[1] >= '0' && t[1] <= '9') {
         n = t[1] - '0';
@@ -78,11 +88,12 @@ static int reg(void)
         if (n < 16) { pc = s; return n; }
     }
     if (t[2] == 0) {
-        if (t[0] == 'P' && t[1] == 'C') { pc = s; return 15; }
-        if (t[0] == 'L' && t[1] == 'R') { pc = s; return 14; }
-        if (t[0] == 'S' && t[1] == 'P') { pc = s; return 13; }
+        if (t[0] == 'P' && upper(t[1]) == 'C') { pc = s; return 15; }
+        if (t[0] == 'L' && upper(t[1]) == 'R') { pc = s; return 14; }
+        if (t[0] == 'S' && upper(t[1]) == 'P') { pc = s; return 13; }
     }
     n = expr_int();
+check:
     if (n < 0 || n > 15) error(3, "Bad register");
     return n;
 }
@@ -218,12 +229,13 @@ static int same(const char *a, const char *b, int n)
     return 1;
 }
 
-/* The instruction whose name is t. */
-static void instruction(const char *t)
+/* The instruction whose name is t, the word at from.  What comes after a name
+ * needs no space, as in OPTpass% or MOVR0,#1. */
+static void instruction(const char *t, const u8 *from)
 {
-    unsigned i;
-    for (i = 0; i < sizeof ops / sizeof ops[0]; i++) {
-        const struct op *o = &ops[i];
+    unsigned i, last = sizeof ops / sizeof ops[0];
+    for (i = 0; i < 2 * last; i++) {
+        const struct op *o = &ops[i % last];
         const char *s = t;
         u32 cond = 14, w;
         int n = 0, c, mode = -1, flag = 0;
@@ -263,7 +275,14 @@ static void instruction(const char *t)
             if (*s == 'L') s++;
             break;
         }
-        if (*s) continue;
+        if (*s) {
+            char spelled[12];
+            if (i < last) continue;
+            if (o->kind == K_BRANCH && o->code && (*s == 'E' || *s == 'T' || *s == 'S')) continue;
+            for (n = (int)(s - t); n > 0; from++) n -= *from < 0x7F ? 1 : token_text(*from, spelled);
+            if (n) continue;
+            pc = from;
+        }
         if (o->kind < K_BYTES || o->kind == K_NOP) align();
         switch (o->kind) {
         case K_ALU: {
@@ -426,16 +445,16 @@ void assemble(void)
         if (c == ';' || c == '\\' || c == T_REM) {      /* a comment */
             while (*pc != 13 && *pc != ':') pc++;
         } else if (c != ':' && c != 13 && c != ']') {
-            if (c == '=') { pc++; instruction("EQUB"); }
+            if (c == '=') { pc++; instruction("EQUB", pc); }
             else if (c == T_FN) {       /* a macro: only what it assembles counts */
                 val v;
                 expr(&v);
             }
             else {
-                const u8 *s = word(t, sizeof t);
+                const u8 *s = word(t, sizeof t), *from = pc;
                 if (s == pc) syntax();
                 pc = s;
-                instruction(t);
+                instruction(t, from);
             }
             c = spaces();
             if (c == ';' || c == '\\' || c == T_REM)

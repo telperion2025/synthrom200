@@ -491,7 +491,7 @@ void c__backtrace(int why, int *where, u32 *b)
 /* The checks of the compiler's -zr option. */
 static void check(u32 p, u32 size, int write)
 {
-    static const oserror bad[] = { { 0x80800E90, "Illegal read" }, { 0x80800E91, "Illegal write" } };
+    static const struct { u32 n; char t[16]; } bad[] = { { 0x80800E90, "Illegal read" }, { 0x80800E91, "Illegal write" } };
     if (p < 0x8000 || p >= 0x04000000 || p & (size - 1)) k_raise_error((oserror *)&bad[write]);
 }
 u32 c__rd1chk(u32 p) { check(p, 1, 0); return p; }

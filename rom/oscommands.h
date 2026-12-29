@@ -263,7 +263,8 @@ static void emit_oscommands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
     I(A_LDR(0, 8, 8));
     I(A_CMP_IMM(0, 0));
     I(COND_EQ(A_STR(0, 8, 0)));
-    I(A_ADD_IMM(8, 8, OC_VARSIZE));
+    I(A_LDR(1, 8, 12));
+    I(A_ADD_REG(8, 8, 1));
     I(A_ADD_IMM(10, 10, 1));
     B("cm_unset_next");
     L("cm_unset_end");
@@ -303,7 +304,8 @@ static void emit_oscommands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
     L("cm_show_best");
     I(A_MOV_REG(9, 8));
     L("cm_show_no");
-    I(A_ADD_IMM(8, 8, OC_VARSIZE));
+    I(A_LDR(1, 8, 12));
+    I(A_ADD_REG(8, 8, 1));
     B("cm_show_find");
     L("cm_show_found");
     I(A_CMP_IMM(9, 0));

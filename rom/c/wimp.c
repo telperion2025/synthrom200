@@ -9,6 +9,7 @@
  */
 #include "kernel.h"
 #include "wimp.h"
+#include "hooks.h"
 
 wimp_state *W __attribute__((section(".kernel_bss")));
 static oserror error_block __attribute__((section(".kernel_bss")));
@@ -243,8 +244,19 @@ static void drop_events(task *t)
     if (t->unanswered) give_back(t->unanswered);
     t->unanswered = 0;
 }
+/* What Wimp_ClaimFreeMemory gave is free again. */
+enum { CLAIMED = 0x1400000 };                   /* nothing else is there */
+static void free_again(void)
+{
+    u32 i, page;
+    for (i = CLAIMED; i < CLAIMED + 0x400000 && (page = k_page_at(i)) != k_pages(); i += W->page_size) {
+        k_put_page(page, ~0u);
+        W->free_page[W->free++] = page;
+    }
+}
 static void forget_windows(task *t)
 {
+    free_again();
     window *w, *next;
     int i;
     if (W->menus && W->menu_owner == t) close_menus(0);
@@ -284,7 +296,10 @@ static void end_task(void)
         os(OS_WriteC, W->mode, 0, 0, 0);
         screen_changed();
     }
-    if (t->known) { tell_all(0x400C3, t); }
+    if (t->known) {
+        tell(0x53, 0, t->handle, 0);            /* Service_WimpCloseDown */
+        tell_all(0x400C3, t);
+    }
     forget_windows(t);
     drop_events(t);
     if (t == W->tasks && !t->next) { stop_wimp(); return; }
@@ -944,6 +959,18 @@ bad:
     return problem(0x28D, "Error in palette file");
 }
 
+/* Wimp_ClaimFreeMemory: all free pages come to one place, if they are at least
+ * r1 bytes -> r1 = bytes, r2 = where, or 0 */
+static void claim_free(u32 *r)
+{
+    u32 i = r[1];
+    r[2] = 0;
+    r[1] = k_page_at(CLAIMED) != k_pages() ? 0 : W->free * W->page_size;
+    if (!r[1] || i > r[1]) return;
+    for (i = CLAIMED; W->free; i += W->page_size) k_put_page(W->free_page[--W->free], i);
+    r[2] = CLAIMED;
+}
+
 static err swis(u32 *r, u32 number)
 {
     u32 *b = (u32 *)r[1];
@@ -1146,7 +1173,10 @@ static err swis(u32 *r, u32 number)
     case 0x1D: {
         task *t = W->now;
         if (r[1] == 0x4B534154 && !(t = task_of(r[0]))) return problem(0x285, "There is no such task");
-        if (t->known) tell_all(0x400C3, t);
+        if (t->known) {
+            tell(0x53, 0, t->handle, 0);
+            tell_all(0x400C3, t);
+        }
         forget_windows(t);
         drop_events(t);
         t->known = 0;
@@ -1210,7 +1240,10 @@ static err swis(u32 *r, u32 number)
         r[2] = W->free * W->page_size;
         return 0;
     case 0x2D: return pixel_table(r);
-    case 0x2E: r[1] = 0; r[2] = 0; return 0;
+    case 0x2E:                                  /* Wimp_ClaimFreeMemory */
+        if (r[0]) claim_free(r);
+        else free_again();
+        return 0;
     case 0x2F: return command_window(r[0]);
     case 0x30: set_text_colour(r[0]); return 0;
     case 0x31: return transfer(r);

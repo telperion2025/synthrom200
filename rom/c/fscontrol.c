@@ -10,6 +10,7 @@
  * Called through ../kernel.h, once the prompt has started.
  */
 #include "fs.h"
+#include "hooks.h"
 
 #define CSD        WORD(0x1F90)
 #define LIBRARY    WORD(0x1FB0)
@@ -29,16 +30,16 @@ const struct short_error fs_bad_name_ = { 0xCC, "Bad name" },
     fs_bad_reason_ = { 2, "Bad reason code" },
     fs_overflow_ = { 0x1E4, "Buffer overflow" },
     fs_no_memory_ = { 0x101, "No room in module area" };
-static ERR(bad_control, 0x401, "Bad reason for OS_FSControl");     /* ArcFS looks for it */
-static ERR(escape, 0x11, "Escape");
-static ERR(itself, 0x1C1, "Can't copy into itself");
-static ERR(not_running, 0x1C5, "Unable to start application");
-static ERR(bad_system, 0xF9, "Bad filing system name");
-static ERR(no_ram, 0x1C4, "There is no RAM disc");
-static ERR(too_many, 0xFB, "Too many filing systems");
-static ERR(bad_type, 0xFC, "Bad file type");
-static ERR(disc_error, 0xC7, "Disc error");
-static ERR(not_found, 0xD6, "File not found");
+ROM_ERROR(bad_control, 0x401, "Bad reason for OS_FSControl");     /* ArcFS looks for it */
+ROM_ERROR(escape, 0x11, "Escape");
+ROM_ERROR(itself, 0x1C1, "Can't copy into itself");
+ROM_ERROR(not_running, 0x1C5, "Unable to start application");
+ROM_ERROR(bad_system, 0xF9, "Bad filing system name");
+ROM_ERROR(no_ram, 0x1C4, "There is no RAM disc");
+ROM_ERROR(too_many, 0xFB, "Too many filing systems");
+ROM_ERROR(bad_type, 0xFC, "Bad file type");
+ROM_ERROR(disc_error, 0xC7, "Disc error");
+ROM_ERROR(not_found, 0xD6, "File not found");
 
 /* Filing systems of modules; the one that is selected, or 0 for ADFS and RAM;
  * the one to go back to, as which() has it, or 0; and the number of one that
@@ -95,9 +96,15 @@ static void say_number(u32 n)
 
 /* ---- filing systems ---- */
 
-static u32 on_ram(void) { return CSD >> 29 == 7; }
+static u32 on_ram(void) { return fs_group(CSD); }
+/* The number of the filing system of discs that a sector is on */
+u32 disc_system(u32 sector)
+{
+    u32 g = fs_group(sector);
+    return g == 2 ? created_number() : g ? RAMFS : ADFS;
+}
 fsystem *fs_active(void) { return active; }
-u32 fs_number(void) { return active ? active->info & 0xFF : on_ram() ? RAMFS : ADFS; }
+u32 fs_number(void) { return active ? active->info & 0xFF : disc_system(CSD); }
 /* Is that all of the name s, of n characters? */
 static int is_name(const char *name, const char *s, u32 n)
 {
@@ -126,6 +133,7 @@ u32 fs_number_of(const char *s, u32 n)
     fsystem *f = fs_called(s, n);
     if (is_name("adfs", s, n)) return ADFS;
     if (is_name("ram", s, n)) return RAMFS;
+    if (created_called(s, n)) return created_number();
     return f ? f->info & 0xFF : 0;
 }
 static const char *name_of(u32 number)
@@ -133,6 +141,7 @@ static const char *name_of(u32 number)
     u32 i;
     if (number == ADFS) return "adfs";
     if (number == RAMFS) return "ram";
+    if (number && number == created_number()) return CREATED_NAME;
     for (i = 0; i < DEVICES; i++)
         if (number == (devices[i].info & 0xFF)) return devices[i].name;
     for (i = 0; i < MODULES; i++)
@@ -153,18 +162,19 @@ static u32 system_name(const char *s, u32 control)
     return !control && (s[n] == '#' || s[n] == ':' || s[n] == '-') ? n : 0;
 }
 
-/* The selected one: 1 for ADFS, 2 for RAM, then those of modules */
+enum { CREATED = 3 + MODULES };
+/* The selected one: 1 for ADFS, 2 for RAM, then those of modules, and CREATED */
 static u32 which(void)
 {
     u32 i;
-    if (!active) return 1 + on_ram();
+    if (!active) return on_ram() == 2 ? CREATED : 1 + on_ram();
     for (i = 0; systems[i] != active; i++) ;
     return 3 + i;
 }
 /* Selects that one -> 0 if there is none.  Nothing to go back to any more. */
 static u32 go(u32 to)
 {
-    if (to < 3) return k_filing_system(to - 1);
+    if (to < 3 || to == CREATED) return k_filing_system(to == CREATED ? 2 : to - 1);
     k_filing_system(on_ram());
     active = systems[to - 3];
     return 1;
@@ -172,14 +182,21 @@ static u32 go(u32 to)
 /* The one with that number becomes the temporary filing system. */
 static err use(u32 number)
 {
-    u32 was = which(), kept = back, i = number == RAMFS ? 2 : 1;
-    if (number != ADFS && number != RAMFS) {
+    u32 was = which(), kept = back, i = number == RAMFS ? 2 : 1, asked = 0;
+    if (number == created_number()) i = CREATED;
+    else if (number != ADFS && number != RAMFS) {
+look:
         for (i = 0; i < MODULES; i++)
             if (systems[i] && (systems[i]->info & 0xFF) == number) break;
+        if (i == MODULES && !asked) {           /* Service_StartUpFS */
+            tell(0x12, 0, number, 0);
+            asked = 1;
+            goto look;
+        }
         if (i == MODULES) return fs_no_system;
         i += 3;
     }
-    if (!go(i)) return E(no_ram);
+    if (!go(i)) return no_ram;
     back = kept ? kept : was;
     if (back == i) back = 0;
     return 0;
@@ -228,6 +245,47 @@ static int is_path(const char *s, u32 n)
     mem_copy(name + n, "$Path", 6);
     return !swi(OS_ReadVarVal, r);
 }
+/* A command *s with "adfs:", "-adfs-" or a module's name before it: moves *s
+ * past that, unless what follows can only be the name of a file.  Returns what fs_after_command needs to select the filing system
+ * from before again, or 0. */
+u32 fs_for_command(const char **s, err *e)
+{
+    const char *name, *special;
+    u32 n, was, kept = back, length = fs_prefix(*s, &name, &n, &special), number;
+    const char *word = *s + length;
+    u32 raised = RAISED;
+    if (!length) return 0;
+    while (in_name((u8)*word)) word++;
+    if (word == *s + length || (u8)word[*word == '.'] > ' ') return 0;
+    was = is_path(name, n);
+    RAISED = raised;
+    if (was) return 0;
+    number = fs_number_of(name, n);
+    if (!number) {
+        char module[32];
+        u32 r[11] = { 18, (u32)module };
+        if (special) n = *s + length - 1 - special, name = special;     /* -Module#name- */
+        if (n >= sizeof module) return 0;
+        mem_copy(module, name, n);
+        module[n] = 0;
+        if (!swi(OS_Module, r)) *s += length;
+        RAISED = raised;
+        return 0;
+    }
+    if (is_device(fs_called(name, n))) return 0;
+    was = fs_is_none() ? 0 : which();
+    if ((*e = use(number))) return 0;
+    *s += length;
+    return 1u << 24 | which() << 16 | was << 8 | kept;
+}
+void fs_after_command(u32 state)
+{
+    u32 was = state >> 8 & 0xFF;
+    if (!state || which() != (state >> 16 & 0xFF)) return;      /* it selected another one */
+    if (was) go(was);
+    else fs_none(), fs_selected();
+    back = state & 0xFF;
+}
 static err temporary(swi_frame *f)
 {
     const char *s = no_spaces((const char *)f->r1), *name, *special;
@@ -251,7 +309,7 @@ static err look_for(swi_frame *f)
     u32 number = f->r1, n;
     if (number >= 0x100) {
         const char *s = (const char *)number;
-        if (!(n = system_name(s, f->r2))) return E(bad_system);
+        if (!(n = system_name(s, f->r2))) return bad_system;
         number = fs_number_of(s, n);
         if (number) f->r1 = number;
         f->r2 = (u32)(number ? name_of(number) : 0);
@@ -269,7 +327,7 @@ static err select(u32 name)
     }
     if (name >= 0x100) {
         const char *s = (const char *)name;
-        if (!(n = system_name(s, 0))) return E(bad_system);
+        if (!(n = system_name(s, 0))) return bad_system;
         name = fs_number_of(s, n);
         if (!name) return fs_no_system;
     }
@@ -283,13 +341,13 @@ static err add_system(u32 base, u32 block, u32 private)
     const char *name = (const char *)(base + from[0]);
     u32 n = system_name(name, 1), i, at = MODULES, r[11] = { 6, 0, 0, sizeof(fsystem) };
     fsystem *s;
-    if (!n) return E(bad_system);
-    if (is_name("adfs", name, n) || is_name("ram", name, n)
+    if (!n) return bad_system;
+    if (is_name("adfs", name, n) || is_name("ram", name, n) || created_called(name, n)
         || is_name(desk_device.name, name, n)) return fs_exists;
     for (i = MODULES; i--; ) if (!systems[i]) at = i;
     i = place(name, n);
     if (i < MODULES) at = i;                    /* it comes in its place */
-    if (at == MODULES) return E(too_many);
+    if (at == MODULES) return too_many;
     s = systems[at];
     if (!s) {
         if (swi(OS_Module, r)) return fs_no_memory;
@@ -314,7 +372,7 @@ static err remove_system(u32 name)
 {
     const char *s = (const char *)name;
     u32 n, i, r[11] = { 7 };
-    if (name < 0x100 || !(n = system_name(s, 1))) return E(bad_system);
+    if (name < 0x100 || !(n = system_name(s, 1))) return bad_system;
     i = place(s, n);
     if (i >= MODULES - 1) return 0;             /* never a reason not to end */
     fs_close_files(systems[i]);
@@ -443,11 +501,11 @@ static err start_application(const char *tail, u32 object, const char *name)
     u8 time[5];
     u32 n = 0, i, r[11] = { 256, (u32)tail, object };
     swi(0x33, r);                               /* UpCall_NewApplication */
-    if (!r[0]) return E(not_running);
+    if (!r[0]) return not_running;
     r[1] = 0x2A;                                /* Service_NewApplication */
     r[2] = object;
     swi(OS_ServiceCall, r);
-    if (!r[1]) return E(not_running);
+    if (!r[1]) return not_running;
     reset_handlers();
     for (i = 0; i < 2; i++) {
         const char *s = no_spaces(i ? tail : name);
@@ -513,7 +571,7 @@ static err type_number(const char *s, u32 *type)
     s = no_spaces(s);
     for (n = 0; (u8)s[n] >= ' '; n++) ;
     while (n && s[n - 1] == ' ') n--;
-    if (!n) return E(bad_type);
+    if (!n) return bad_type;
     r[3] = 0;
     for (;;) {
         r[0] = (u32)pattern;
@@ -526,7 +584,7 @@ static err type_number(const char *s, u32 *type)
         if (i == n && !*no_spaces(value + n)) {
             r[0] = 16;
             r[1] = r[3] + 10;                   /* the name of the variable */
-            if (swi(OS_ReadUnsigned, r)) return E(bad_type);
+            if (swi(OS_ReadUnsigned, r)) return bad_type;
             *type = r[2] & 0xFFF;
             return 0;
         }
@@ -540,7 +598,7 @@ static err type_number(const char *s, u32 *type)
         }
     r[0] = 16;
     r[1] = (u32)s;
-    if (swi(OS_ReadUnsigned, r) || r[1] != (u32)s + n || r[2] > 0xFFF) return E(bad_type);
+    if (swi(OS_ReadUnsigned, r) || r[1] != (u32)s + n || r[2] > 0xFFF) return bad_type;
     *type = r[2];
     return 0;
 }
@@ -561,7 +619,7 @@ static void inner_handle(swi_frame *f)
         return;
     }
     f->r1 = RECORD(i);
-    f->r2 = SLOTS << 8 | (WORD(0x5200 + 8 * i) >> 29 == 7 ? RAMFS : ADFS);
+    f->r2 = SLOTS << 8 | disc_system(WORD(0x5200 + 8 * i));
 }
 /* 22: all that can be closed -> the first error */
 static err close_all(void)
@@ -587,8 +645,8 @@ static err shut_down(void)
     for (i = 0; i < MODULES; i++) if (systems[i]) fs_func(systems[i], 16, 0, 0);
     fs_restore();
     disc_reset();
-    CSD = CSD >> 29 == 7 ? CSD : 0;
-    LIBRARY = LIBRARY >> 29 == 7 ? LIBRARY : 0;
+    CSD = fs_group(CSD) ? CSD : 0;
+    LIBRARY = fs_group(LIBRARY) ? LIBRARY : 0;
     return e;
 }
 
@@ -621,7 +679,7 @@ static err check_escape(void)
     swi(OS_ReadEscapeState, r);
     if (!(r[10] & CARRY)) return 0;
     os(OS_Byte, 126, 0, 0, 0);
-    return E(escape);
+    return escape;
 }
 /* OS_File: r[0] = why, and r[1] is path */
 static err file(u32 why, const char *path, u32 *r)
@@ -663,7 +721,7 @@ static err answer(const char *keys, const char *const *words, u32 *which)
         if (r[10] & CARRY) {
             os(OS_Byte, 126, 0, 0, 0);
             os(OS_NewLine, 0, 0, 0, 0);
-            return E(escape);
+            return escape;
         }
         for (i = 0; keys[i]; i++)
             if (r[0] == (u8)keys[i]) {
@@ -712,10 +770,13 @@ static err media(job *j, const char *which)
     os(OS_NewLine, 0, 0, 0, 0);
     if (!e && r[10] & CARRY) {
         os(OS_Byte, 126, 0, 0, 0);
-        e = E(escape);
+        e = escape;
     }
     return e;
 }
+
+/* For *Backup */
+err take_application(const char *name) { return start_application("", 0, name); }
 
 /* Memory for n bytes, or for a part of them at a time. */
 static err get_buffer(job *j, u32 n)
@@ -765,12 +826,12 @@ static err copy_parts(job *j, const entry *e, u32 *r)
     r[0] = 0x43;
     r[1] = (u32)j->from;
     if ((bad = swi(OS_Find, r))) return bad;
-    if (!(in = r[0])) return E(disc_error);
+    if (!(in = r[0])) return disc_error;
     r[0] = 0xC3;
     r[1] = (u32)j->to;
     bad = swi(OS_Find, r);
     out = bad ? 0 : r[0];
-    if (!bad && !out) bad = E(disc_error);
+    if (!bad && !out) bad = disc_error;
     while (!bad && left) {
         n = left < j->size ? left : j->size;
         r[0] = 4;
@@ -810,7 +871,7 @@ static err copy_file(job *j, const entry *e, u32 *skip)
             *skip = 1;
             return 0;
         }
-        if (same(j->from, j->to, 0)) return E(itself);      /* it would be lost */
+        if (same(j->from, j->to, 0)) return itself;      /* it would be lost */
         if (!(j->mask & (FORCE | SILENT))) {
             if ((bad = overwrite(j, access, skip)) || *skip) return bad;
         } else if (!(j->mask & FORCE)) return fs_exists;
@@ -887,7 +948,7 @@ static err visit_directory(job *j, const entry *e, u32 confirm)
         }
         if (same(j->from, j->to, 1)) {
             if (!old) file(6, j->to, r);
-            return E(itself);
+            return itself;
         }
     }
     j->from_length = str_len(j->from);
@@ -1057,11 +1118,11 @@ static err tree(swi_frame *f)
     else {
         for (leaf = pattern; *leaf && *leaf != '*' && *leaf != '#'; leaf++) ;
         if (!*leaf && !(e = file(17, j.from, r)) && !r[0]) {
-            e = E(not_found);
+            e = not_found;
         }
         if (!e) e = walk(&j, pattern, j.mask & CONFIRM);
     }
-    if (!e && j.mask & (VERBOSE | TOTAL)) {
+    if (!e && j.mask & (j.what == COUNT ? TOTAL : VERBOSE | TOTAL)) {
         say_number(j.files);
         say(j.files == 1 ? " file" : " files");
         say(did[j.what - COPY]);
@@ -1105,7 +1166,7 @@ err k_transient(const char *line)
     char *block, *text;
     err e = swi(OS_File, r);
     if (e) return e;
-    if (r[0] != 1) return E(not_found);
+    if (r[0] != 1) return not_found;
     size = (r[4] + 3) & ~3u;
     r[0] = 6;
     r[3] = size + WORK + n;
@@ -1173,7 +1234,7 @@ err k_fscontrol(swi_frame *f)
     case 15: e = boot(); break;
     case 16: e = remove_system(f->r1); break;
     case 17:                                    /* its commands are found anyway */
-        if (f->r1 < 0x100 || !(n = system_name(a, 0))) e = E(bad_system);
+        if (f->r1 < 0x100 || !(n = system_name(a, 0))) e = bad_system;
         else if (!fs_number_of(a, n)) e = fs_no_system;
         break;
     case 18: type_name(f); break;
@@ -1197,7 +1258,7 @@ err k_fscontrol(swi_frame *f)
         ((char *)f->r2)[n] = 0;
         break;
     }
-    default: e = E(bad_control);
+    default: e = bad_control;
     }
     if (e == DONE) return 0;
     RAISED = f->r11;                            /* the others do not matter */

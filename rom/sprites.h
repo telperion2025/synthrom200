@@ -100,7 +100,10 @@ static const struct { uint8_t reason, needs; const char *to; } sprite_ops[] = {
     { 48, N_SPRITE, "sp_shape" },   { 49, N_SPRITE, "sp_shape_at" },
     { 50, N_SPRITE, "sp_shape_scaled" }, { 52, N_SPRITE, "sp_put_scaled" },
     { 53, N_SPRITE, "sp_put_grey" }, { 60, N_NOTHING, "sp_output" },
-    { 61, N_NOTHING, "sp_output" }, { 62, N_SPRITE, "sp_output_size" } };
+    { 61, N_NOTHING, "sp_output" }, { 62, N_SPRITE, "sp_output_size" },
+    /* c/sprops.c */
+    { 31, N_SPRITE, 0 }, { 32, N_SPRITE, 0 }, { 35, N_SPRITE, 0 }, { 36, N_SPRITE, 0 },
+    { 45, N_SPRITE, 0 }, { 46, N_SPRITE, 0 }, { 51, N_NOTHING, 0 }, { 54, N_SPRITE, 0 } };
 
 static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
@@ -152,9 +155,16 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     TO(0x1B000000u, "sp_need");                 /* BLNE */
     L("sp_go");
     for (unsigned i = 0; i < sizeof sprite_ops / sizeof sprite_ops[0]; i++) {
+        if (!sprite_ops[i].to) continue;
         I(A_CMP_IMM(6, sprite_ops[i].reason));
         BEQ(sprite_ops[i].to);
     }
+    SP(0);
+    I(A_MOV_REG(1, 8));
+    I(A_MOV_REG(2, 9));
+    CALL("kc_sprite_op");
+    I(A_CMP_IMM(0, 0));
+    BNE("ks_end");
     /* All leave here: the results are in SP_R. */
     L("sp_end");
     SP(12);
@@ -1008,6 +1018,10 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
 
     /* Pixel by pixel: another size, other colours or another depth. */
     L("sp_draw_slow");
+    I(A_MOV_REG(0, 6));
+    I(A_MOV_IMM(2, 0));
+    I(A_SUB_IMM(2, 2, 3));
+    CHANGED(3, "vd_changed");
     I(A_CMP_IMM(6, 0));
     I(A_MOV_IMM(0, 1));
     I(A_MOV_IMM(1, 1));
@@ -1494,6 +1508,15 @@ static void emit_sprites(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_LDR(4, 8, S_IMAGE));
     I(A_SUBS_IMM(4, 4, S_HEADER));              /* bytes of palette */
     BLT("sp_file_short");
+    I(A_LDR(5, 8, S_MODE));                     /* it goes to its own mode */
+    I(A_MOV_IMM(0, 135));
+    SWI_(OS_Byte);
+    I(A_CMP_R(2, 5));
+    BEQ("sp_screen_load_mode");
+    SWI_(0x100 + 22);
+    I(A_MOV_REG(0, 5));
+    SWI_(OS_WriteC);
+    L("sp_screen_load_mode");
     SPV(0, SP_BPC);
     V(1, VD_BPC);
     SPV(5, SP_ROWLEN);

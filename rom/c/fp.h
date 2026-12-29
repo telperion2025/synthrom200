@@ -11,6 +11,9 @@
 typedef unsigned int u32;
 typedef unsigned long long u64;
 
+/* For functions that need not be fast, in the files that are compiled to be */
+#define COLD __attribute__((optimize("Os"), cold, noinline))
+
 typedef struct { u32 m; short e; short s; } fp;         /* s: 1 = negative */
 
 enum { FP_OK, FP_TOO_BIG, FP_DIV_0, FP_NEG_ROOT, FP_LOG, FP_LOST };

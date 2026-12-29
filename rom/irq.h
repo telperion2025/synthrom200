@@ -39,7 +39,9 @@
 #define IQ_TICKERS 0x100u   /* {due, routine, r12, interval or 0} */
 #define IQ_NTICK   16u
 #define IQ_SPEAKER 0x200u   /* bit 5: the loudspeaker is off */
-#define IQ_SIZE    0x204u
+#define IQ_FLAGS   0x204u   /* for the next call of iq_vector: C and V of the caller, as
+                             * bit 31 = C, 30 = C EOR V */
+#define IQ_SIZE    0x208u
 
 /* What the next reset is to know of this one: see reset.h. */
 #define RS_BASE    (RMA_BASE + 0x7F00u)
@@ -109,7 +111,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR_POST(2, 0, 4));
     I(A_CMP_R(0, 1));
     BLO("iq_clear_word");
-    I(A_ADD_IMM(0, 3, OC_VARS - RMA_BASE + OC_NVARS * OC_VARSIZE));
+    I(A_ADD_IMM(0, 3, OC_VARSEND - RMA_BASE));
     I(A_ADD_IMM(1, 3, RS_BASE - RMA_BASE));
     L("iq_clear_more");
     I(A_STR_POST(2, 0, 4));
@@ -159,6 +161,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_IMM(5, 5, 12));
     I(A_SUBS_IMM(6, 6, 1));
     BNE("iq_start_vector");
+    CALL("kc_card_drop");
     I(A_LDR(0, 4, IQ_ON));
     I(A_CMP_IMM(0, 0));
     BNE("iq_restarted");
@@ -195,7 +198,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("ck_memory");
     CALL("vd_monitor");
     CALL("ck_read");
-    CALL("ck_var_make");
+    CALL("kc_make_vars");
     OW(0, OW_MODULES);
     I(A_LDR(0, 0, 0));
     I(A_CMP_IMM(0, 0));                         /* not after a soft reset */
@@ -289,7 +292,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("ks_held");
     I(A_TST_IMM(0, 0x80));
     BNE("ks_let_go");
-    static const uint8_t once[] = { 0x00, 0x0F, 0x4C, 0x58, 0x3B, 0x61, 0x5E, 0x60, 0x5D };
+    static const uint8_t once[] = { 0x00, 0x0F, 0x4C, 0x58, 0x3B, 0x61, 0x5E, 0x60, 0x5D, 0x22, 0x0E };
     for (unsigned i = 0; i < sizeof once; i++) {    /* Escape, Break, Shift ... */
         I(A_CMP_IMM(0, once[i]));
         I(COND_EQ(A_MOV_REG(15, 14)));
@@ -442,9 +445,17 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_IMM(8, 8, 1));
     I(0xE1B07087u);                             /* MOVS r7, r7, LSL #1 */
     TO(0x5A000000u, "iq_device_next");          /* BPL */
+    I(A_CMP_IMM(8, V_DEVICE + 13));             /* expansion cards */
+    I(COND_NE(A_CMP_IMM(8, V_DEVICE + 8)));
+    I(COND_EQ(A_SUB_IMM(0, 8, V_DEVICE)));
+    BEQ("iq_card");
     I(A_MOV_REG(3, 12));
     I(A_MOV_REG(12, 8));
     CALL("iq_vector");
+    B("iq_device_done");
+    L("iq_card");
+    CALL("kc_card_irq");
+    L("iq_device_done");
     I(A_MOV_IMM(12, R2_IOC_BASE));
     I(A_LDRB(4, 12, 0x14));
     I(A_LDRB(5, 12, 0x24));
@@ -455,6 +466,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_BIC_IMM(4, 0, 0x80000000u));
     I(A_CMP_IMM(4, 16));
     FAIL_IF(IF_HS, E_VECTOR);
+    I(A_CMP_IMM(4, 13));
+    I(COND_NE(A_CMP_IMM(4, 8)));
+    BEQ("ks_card_claim");
     IQ(5);
     I(A_LDR(6, 5, IQ_DEVICES));
     I(A_MOV_IMM(7, 1));
@@ -468,6 +482,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("iq_release_device");
     I(A_BIC_IMM(4, 0, 0x80000000u));
     I(A_AND_IMM(4, 4, 15));
+    I(A_CMP_IMM(4, 13));
+    I(COND_NE(A_CMP_IMM(4, 8)));
+    BEQ("ks_card_claim");
     I(A_ADD_IMM(0, 4, V_DEVICE));
     CALL("iq_find");
     I(A_CMP_IMM(7, 0));
@@ -620,6 +637,17 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("iq_reset");
     TEQP(PSR_I | PSR_F | 3);
     SVC_SP(c, pc);
+    PUSH(0x0008u);
+    IQ(1);
+    I(A_LDR(1, 1, IQ_ON));
+    I(A_CMP_IMM(1, 0));
+    I(COND_NE(A_MOV_IMM(1, 0x45)));             /* Service_PreReset */
+    TO(0x1B000000u, "md_services");
+    IQ(1);
+    I(A_LDR(1, 1, IQ_ON));
+    I(A_CMP_IMM(1, 0));
+    TO(0x1B000000u, "kc_card_settle");
+    POP(0x0008u);
     I(A_AND_IMM(0, 3, 4));
     I(A_CMP_IMM(0, 0));
     TO(0x1B000000u, "rs_mark");
@@ -788,6 +816,11 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
      * is used, r0-r9 are what they left.  They also get the caller's r11. */
     L("iq_vector");
     PUSH(0x4800u);
+    IQ(10);                                     /* for once */
+    I(A_LDR(11, 10, IQ_FLAGS));
+    I(A_ORR_REG(12, 12, 11));
+    I(A_MOV_IMM(11, 0));
+    I(A_STR(11, 10, IQ_FLAGS));
     PUSH(0x1000u);
     I(A_MOV_IMM(11, (IQ_NVEC - 1) * 12));
     L("iq_vector_next");
@@ -797,6 +830,7 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     PUSH(0x0800u);
     I(A_LDR(11, 10, 0));
     I(A_LDR(12, 13, 4));
+    I(A_BIC_IMM(12, 12, 0xC0000000u));
     I(A_ADD_IMM(12, 12, 1));
     I(A_CMP_R(11, 12));
     BNE("iq_vector_skip");
@@ -810,6 +844,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     POP(0x8000u);
     L("iq_vector_call");
     PUSH(0x4000u);
+    I(A_LDR(14, 13, 8));
+    I(A_ADDS_REG(14, 14, 14));                  /* C and V */
     I(A_MOV_REG(14, 15));
     I(A_MOV_REG(15, 10));
     I(A_ADD_IMM(13, 13, 4));                    /* passed on */
@@ -913,12 +949,36 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(10, 15));
     I(A_CMP_IMM(12, 0));
     BNE("md_swi_done");
+    I(A_MOV_IMM(4, 0x1800));                    /* the handler of the program: */
+    I(A_LDR(10, 4, 0x30));                      /* environment slot 12 */
+    I(A_LDR(12, 4, 0x34));
+    I(A_LDR(11, 13, F_NUM));
+    I(A_BIC_IMM(11, 11, SWI_KEEP));
+    I(A_BIC_IMM(11, 11, OS_X));
+    I(A_CMP_IMM(10, 0));
+    BNE("md_swi_enter");
     B("swi_unknown");
+    /* OS_UpCall: a claimant or the handler of the program, slot 16, may keep it. */
+    L("iq_upcall");
+    I(A_MOV_IMM(4, 0x1800));
+    I(A_LDR(10, 4, 0x60));
+    I(A_LDR(12, 4, 0x64));
+    I(A_CMP_IMM(10, 0));
+    BEQ("oc_ret");
+    B("md_swi_enter");
     /* OS_CallAVector: r9 = vector.  Then its SWI's own routine, if any. */
     L("iq_call_vector");
     I(A_LDR(9, 13, F_R4 + 20));
     I(A_CMP_IMM(9, IQ_NVECTOR));
     FAIL_IF(IF_HS, E_VECTOR);
+    I(A_LDR(4, 13, F_LR));
+    I(A_AND_IMM(5, 4, C_FLAG));
+    I(A_CMP_IMM(5, 0));
+    I(COND_NE(A_MOV_IMM(5, 0xC0000000u)));
+    I(A_TST_IMM(4, 0x10000000u));               /* V */
+    I(COND_NE(A_EOR_IMM(5, 5, 0x40000000u)));
+    IQ(4);
+    I(A_STR(5, 4, IQ_FLAGS));
     I(A_LDR(4, 13, F_NUM));
     I(A_AND_IMM(4, 4, OS_X));
     I(A_MOV_IMM(12, 0xFF));
@@ -935,6 +995,15 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDM_NOWB(13, 0x03F0u));
     CALL("iq_vector");
     I(A_MOV_REG(10, 15));
+    I(A_CMP_IMM(12, 0));
+    BNE("md_swi_done");
+    PUSH(0x03FFu);                              /* those of the buffers have a routine */
+    I(A_MOV_REG(0, 13));
+    I(A_LDR(1, 13, 40 + F_R4 + 20));
+    I(A_LDR(2, 13, 40 + F_LR));
+    CALL("kc_unhooked");
+    I(A_MOV_REG(10, 0));
+    POP(0x03FFu);
     B("md_swi_done");
 
     /* Removes the vector entry at r7, moving the later ones down.  Uses

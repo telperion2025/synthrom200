@@ -26,6 +26,8 @@
         module  hourglass, 0x406C0, hourglass_swi
 
 @ The function at r12 gets the registers and gives an error or 0.
+        .global swi_enter
+swi_enter:
 enter:
         stmfd   sp!, {r0-r9}
         mov     r0, sp
@@ -67,14 +69,19 @@ hourglass_names: .asciz "Hourglass", "On", "Off", "Smash", "Start", "Percentage"
 @ void draw_colour(void): spans get the graphics colour and action.
 @ void draw_span(int x0, int x1, int y): pixels, inside the graphics window.
 @ gp_set and gp_span of ../vdu.h are at C_CALLS + 8.
-        .global draw_colour, draw_span
+@ void draw_colour_as(u32 action, u32 word): or those
+        .global draw_colour, draw_span, draw_colour_as
 draw_colour:
         stmfd   sp!, {r4-r11, lr}
         ldr     r11, =0x01800400
         ldr     r0, [r11, #0x40]        @ VD_GFA, VD_GFW
         ldr     r1, [r11, #0x38]
-        ldr     r3, =0x038759FC
+set:    ldr     r3, =0x038759FC
         b       call
+draw_colour_as:
+        stmfd   sp!, {r4-r11, lr}
+        ldr     r11, =0x01800400
+        b       set
 draw_span:
         stmfd   sp!, {r4-r11, lr}
         ldr     r11, =0x01800400

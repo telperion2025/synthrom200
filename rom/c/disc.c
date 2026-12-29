@@ -26,11 +26,13 @@
 #define SCRATCH    ((u8 *)0x4E00)               /* a sector */
 #define MAP        ((u8 *)0x3D00)               /* sectors 0 and 1 */
 #define CSD        WORD(0x1F90)
+#define RAISED     WORD(0x1A08)                 /* how many errors there were */
 #define LIBRARY    WORD(0x1FB0)
 #define OLD_SIZE   1280u
 #define NEW_SIZE   2048u
 enum { ENTRY = 26, FIRST = 5, NAME = 10, DIRECTORY = 3, NAMES = 0x100 };
-enum { NO_DISC = 1 };                           /* reasons */
+/* Reasons: the errors E_NODISC, E_UNKNOWN and E_ABSENT of ../oscalls.h */
+enum { NO_DISC = 1, NOT_KNOWN, NOT_PRESENT };
 
 /* About the directory at DIR; the assembly code reads it, too. */
 typedef struct {
@@ -46,6 +48,10 @@ static struct { u32 urd, previous, no_dir; } H __attribute__((section(".kernel_b
 typedef struct { u32 checked; char name[12]; } known;
 static known discs[8] __attribute__((section(".kernel_bss")));
 
+/* The names of the last eight discs that were in a drive, in turn */
+#define SEEN       ((struct { u32 next; char name[8][11]; } *)0x5D00)
+static u8 missing __attribute__((section(".kernel_bss")));      /* the reason for ":?" */
+
 static u32 get3(const u8 *p) { return p[0] | p[1] << 8 | (u32)p[2] << 16; }
 static void put3(u8 *p, u32 v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; }
 static u32 get4(const u8 *p) { return get3(p) | (u32)p[3] << 24; }
@@ -57,6 +63,7 @@ void disc_reset(void)
 {
     mem_set(INFO, 0, 0x60);
     mem_set(discs, 0, sizeof discs);
+    mem_set(SEEN, 0, sizeof *SEEN);
     mem_set(&H, 0, sizeof H);
     new_map_reset();
 }
@@ -170,6 +177,9 @@ static void attributes(int to_names)
         if (!to_names) e[25] = a & 0x7F;
     }
 }
+/* Of the floppy discs, only those of 800K can be in E format; the first look
+ * tells the size. */
+static int maybe_new(u32 d) { return d < 4 ? floppy_sectors(d) == 3200 : d < 6; }
 /* Reads the directory at sector s -> 1, or 0 if there is none. */
 static int read_dir(u32 s)
 {
@@ -180,8 +190,7 @@ static int read_dir(u32 s)
     if (INFO->valid && INFO->sector == s) return 1;
     INFO->valid = INFO->reason = INFO->is_new = 0;
     root = NUMBER(s) == 2;
-    /* Only 800K discs can be in E format; the first look tells the size. */
-    mapped = drive >> 29 < 4 && floppy_sectors(drive >> 29) == 3200 && new_map(drive >> 29);
+    mapped = maybe_new(drive >> 29) && new_map(drive >> 29);
     if (!root || !mapped) {
         found = fetch(s);
         /* Without a disc each try takes seconds. */
@@ -285,7 +294,7 @@ static int drop(u8 *e)
 static u32 start(const u8 *e)
 {
     u32 v = get3(e + 22);
-    return INFO->mapped ? new_number(INFO->sector, v) : DRIVE(INFO->sector) | v;
+    return INFO->mapped ? new_start(INFO->sector, v, get4(e + 18)) : DRIVE(INFO->sector) | v;
 }
 
 /* ---- the free space map ---- */
@@ -302,7 +311,7 @@ static u32 map_check(const u8 *p)
 static int read_map(u32 drive)
 {
     if (!k_hard(0, drive, MAP, 2)) return 0;
-    if (drive >> 29 < 4 && floppy_sectors(drive >> 29) == 3200 && new_map(drive >> 29)) {
+    if (maybe_new(drive >> 29) && new_map(drive >> 29)) {
         new_map_as_old(MAP);
         MAP[0xFF] = map_check(MAP);
         MAP[0x1FF] = map_check(MAP + 0x100);
@@ -455,6 +464,14 @@ void disc_changed(u32 d)
     if (LIBRARY && LIBRARY >> 29 == d) LIBRARY = ON(d, 2);
     k_dismounted(d);
 }
+/* Sectors of it were, without those who keep some in memory. */
+void disc_written(u32 d)
+{
+    if (INFO->sector >> 29 == d) INFO->valid = 0;
+    new_map_forget(d);
+}
+/* The sector its root directory is at, with an old map */
+u32 disc_root(u32 d) { return read_dir(ON(d, 2)) && INFO->is_new ? 4 : 2; }
 /* Is a file on it open?  The slots are OC_SLOTS and OC_STARTS of ../oscalls.h. */
 int disc_in_use(u32 d)
 {
@@ -569,6 +586,17 @@ u32 disc_least(u32 drive)
 
 /* ---- names of discs ---- */
 
+/* Where that name, of n characters, is in SEEN, or -1 */
+static int seen(const char *s, u32 n)
+{
+    u32 i, k;
+    for (i = 0; i < 8; i++) {
+        const char *name = SEEN->name[i];
+        for (k = 0; k < n && fold((u8)name[k]) == fold((u8)s[k]); k++) ;
+        if (k == n && !name[n]) return i;
+    }
+    return -1;
+}
 /* Looks at the disc in a drive -> 1, or 0 if there is none. */
 static int identify(u32 d)
 {
@@ -583,9 +611,17 @@ static int identify(u32 d)
     }
     k->name[i] = 0;
     k->checked = TICKS | 1;
+    if (*k->name && seen(k->name, i) < 0) {
+        mem_copy(SEEN->name[SEEN->next], k->name, i + 1);
+        SEEN->next = (SEEN->next + 1) & 7;
+    }
     return 1;
 }
-const char *disc_called(u32 d) { return discs[d].name; }
+const char *disc_called(u32 d)
+{
+    if (!discs[d].checked) identify(d);
+    return discs[d].name;
+}
 static int is_called(u32 d, const char *s, u32 n, int trust)
 {
     known *k = &discs[d];
@@ -603,32 +639,76 @@ static int is_called(u32 d, const char *s, u32 n, int trust)
  * of the RAM disc, which is drive 0 of its filing system. */
 static int find_drive(const char *s, u32 n, u32 ram)
 {
-    static const u8 order[] = { 4, 5, 0, 1 };
-    u32 i, here = CSD >> 29;
-    if (ram) return hard_ready(7) && ((n == 1 && *s == '0') || is_called(7, s, n, 0)) ? 7 : -1;
+    static const u8 order[] = { 4, 5, 0, 1, 2, 3 };
+    u32 i, here = CSD >> 29, only = 8 - ram;
+    if (ram) return hard_ready(only) && ((n == 1 && (u32)*s == '0' + (ram == 2 ? created_drive() : 0)) || is_called(only, s, n, 0)) ? (int)only : -1;
     i = *s - '0';
-    if (n == 1 && i < 7) return i < 4 || hard_ready(i) ? (int)i : -1;
+    /* 6 and 7 are in names that k_name has made. */
+    if (n == 1 && i < 8) return i < 4 || hard_ready(i) ? (int)i : -1;
     if (!n || n > NAME) return -1;
-    for (i = 0; i < 7; i++) if (is_called(i, s, n, 1)) return i;
-    if (here != 7 && is_called(here, s, n, 0)) return here;
+    for (i = 0; i < 6; i++) if (is_called(i, s, n, 1)) return i;
+    if (here < 6 && is_called(here, s, n, 0)) return here;
     for (i = 0; i < sizeof order; i++)
-        if (order[i] != here && is_called(order[i], s, n, 0)) return order[i];
+        if (order[i] != here && ((u32)order[i] - 2 > 1 || order[i] < config_floppies()) && is_called(order[i], s, n, 0)) return order[i];
     return -1;
 }
-/* Is a name, which has a colon after its filing system, one on the RAM disc?
- * Without a filing system it is on the current one. */
+/* The same, but asks for a disc that is in no drive: programs with OS_UpCall 1
+ * or 2, and then, in the desktop, the user -> -1 if it does not come */
+static int wanted(const char *s, u32 n, u32 ram)
+{
+    char name[NAME + 1];
+    u32 r[11], i, count, why, errors = RAISED, irqs;
+    int d = find_drive(s, n, ram), more = 1;
+    missing = NO_DISC;
+    if (d >= 0 || n > NAME || !n || (n == 1 && (u32)(*s - '0') < 10)) return d;
+    mem_copy(name, s, n);
+    name[n] = 0;
+    why = seen(name, n) < 0 ? NOT_KNOWN : NOT_PRESENT;
+    irqs = irqs_off();
+    irqs_back(irqs & ~0x08000000);              /* it can take long */
+    for (count = 0; d < 0 && more; count++) {
+        r[0] = why == NOT_PRESENT ? 1 : 2;
+        r[1] = ram == 2 ? created_number() : ram ? 23 : 8;                    /* the filing system */
+        r[2] = (u32)name;
+        r[3] = ~0u;
+        r[4] = count;
+        r[5] = 0x7FFFFFFF;                      /* nothing tells of another disc */
+        r[6] = (u32)"disc";
+        swi(OS_UpCall, r);
+        if (r[0] - 1 < 2) r[0] = ram ? ~0u : ask_for_disc(name);
+        more = !r[0];
+        if (!more) break;
+        for (i = 0; i < 4; i++) {
+            discs[i].checked = 0;
+            disc_written(i);
+            floppy_error(i);
+        }
+        d = find_drive(s, n, ram);
+    }
+    r[0] = 4;                                   /* the search ends */
+    swi(OS_UpCall, r);
+    irqs_back(irqs);
+    RAISED = errors;                            /* not those on the way */
+    missing = why;
+    return d;
+}
+enum { NO_SYSTEM = 3 };
+/* The filing system, as fs_group gives it, of a name which has a colon after it.
+ * Without one it is the current one. */
 static u32 on_ram(const char *s)
 {
     u32 i;
     for (i = 0; i < 4; i++) if (fold((u8)s[i]) != (u8)"RAM:"[i]) break;
     if (i == 4) return 1;
     for (i = 0; i < 5; i++) if (fold((u8)s[i]) != (u8)"ADFS:"[i]) break;
-    return i == 5 ? 0 : CSD >> 29 == 7;
+    if (i == 5) return 0;
+    for (i = 0; fold((u8)s[i]) - 'A' < 26; i++) ;
+    return !i || s[i] != ':' ? fs_group(CSD) : created_called(s, i) ? 2 : NO_SYSTEM;
 }
 
 /* Copies the name of an object at s to to, without that of the filing system
- * and with the number of a drive for a disc: ":4.$.Dir.File".  ":>" stands for
- * the current directory of the other filing system. */
+ * and with the number of a drive for a disc: ":4.$.Dir.File".  ":<", ":=" and
+ * ":>" stand for the current directories of the filing systems. */
 void k_name(const char *s, char *to)
 {
     const char *p, *colon = 0, *end = to + 0x7F;
@@ -640,15 +720,26 @@ void k_name(const char *s, char *to)
         ram = on_ram(s);
         if (colon == s || colon[-1] == ':') {
             for (s = p; (u8)*p > ' ' && *p != '.'; p++) ;
-            d = find_drive(s, p - s, ram);
+            if (p - s == 1 && (u32)(*s - '<') < 4) {        /* one of these, or ":?" */
+                *to++ = ':';
+                while ((u8)*s > ' ' && to < end) *to++ = *s++;
+                *to = 0;
+                return;
+            }
+            missing = NO_DISC;
+            d = ram == NO_SYSTEM ? -1 : wanted(s, p - s, ram);
             *to++ = ':';
             *to++ = d < 0 ? '?' : '0' + d;
             if (*p != '.') {
                 mem_copy(to, ".$", 3);
                 return;
             }
-        } else if (ram != (CSD >> 29 == 7)) {
-            mem_copy(to, ram && !hard_ready(7) ? ":?." : ":>.", 4);
+        } else if (ram != fs_group(CSD)) {
+            /* A file of a filing system that is not there does not exist: programs
+             * ask for some, to see if there are any. */
+            missing = ram == NO_SYSTEM ? 0 : NO_DISC;
+            mem_copy(to, ":?.", 4);
+            if (!ram || (ram != NO_SYSTEM && hard_ready(8 - ram))) to[1] = '<' + ram;
             to += 2;
             if ((u8)*p > ' ') *to++ = '.';
         } else if ((u8)*p <= ' ')
@@ -656,11 +747,20 @@ void k_name(const char *s, char *to)
         s = p;
     }
     else if (fs_is_none()) {
+        missing = NO_DISC;
         mem_copy(to, ":?.", 3);
         to += 3;
     }
     while ((u8)*s > ' ' && to < end) *to++ = *s++;
     *to = 0;
+}
+/* The error after k_drive or disc_find did not find one */
+const oserror *disc_missing(void)
+{
+    static const struct { u32 number; char text[17]; } e[3] = {
+        { 0x108D4, "Disc not found" }, { 0x108D4, "Disc not known" }, { 0x108D5, "Disc not present" } };
+    u32 why = INFO->reason;
+    return (const oserror *)&e[why ? why - 1 : 0];
 }
 /* The argument of *Free and others -> sector 0 of that drive, or 1. */
 u32 k_drive(const char *s)
@@ -669,12 +769,27 @@ u32 k_drive(const char *s)
     int d;
     for (p = s; (u8)*p > ' '; p++) if (*p == ':') from = p + 1;
     if (p == from) {
-        u32 ram = from == s ? CSD >> 29 == 7 : on_ram(s);
-        if (ram == (CSD >> 29 == 7)) return DRIVE(CSD);
-        return ram && !hard_ready(7) ? 1 : DRIVE(other_directory(ram));
+        u32 ram = from == s ? fs_group(CSD) : on_ram(s);
+        if (ram == fs_group(CSD)) return DRIVE(CSD);
+        if (ram == NO_SYSTEM) return 1;
+        return ram && !hard_ready(8 - ram) ? 1 : DRIVE(other_directory(ram));
     }
-    d = find_drive(from, p - from, on_ram(s));
+    missing = NO_DISC;
+    d = on_ram(s) == NO_SYSTEM ? -1 : wanted(from, p - from, on_ram(s));
+    INFO->reason = d < 0 ? missing : 0;
     return d < 0 ? 1 : ON(d, 0);
+}
+/* The drive that s, with or without a filing system and a colon, names; if there
+ * is nothing after the colon, the one in use -> -1 if there is none */
+int disc_find(const char *s, u32 ram)
+{
+    int d;
+    const char *p, *from = s;
+    for (p = s; (u8)*p > ' '; p++) if (*p == ':') from = p + 1;
+    if (p == from) return ram ? hard_ready(8 - ram) ? (int)(8 - ram) : -1 : (int)((fs_group(CSD) ? other_directory(0) : CSD) >> 29);
+    d = wanted(from, p - from, ram);
+    INFO->reason = d < 0 ? missing : 0;
+    return d;
 }
 /* What the disc in a drive says to do with !Boot: 0 = nothing, also if there
  * is no disc, 1 = load it, 2 = run it, 3 = take commands from it. */
@@ -728,11 +843,12 @@ u32 k_resolve(const char *s, u32 *r)
     u8 *e = 0;
     if (*s == ':') {
         if (s[1] == '?') {
+            if (!missing && read_dir(CSD ? CSD : 2)) return 0;
             INFO->valid = 0;
-            INFO->reason = NO_DISC;
+            INFO->reason = missing ? missing : NO_DISC;
             return 0;
         }
-        at = s[1] == '>' ? other_directory(CSD >> 29 != 7) : ON(s[1] - '0', 2);
+        at = s[1] >= '<' ? other_directory(s[1] - '<') : ON(s[1] - '0', 2);
         s += 2;
         if (*s == '.') s++;
         if (!*s) {                              /* the directory itself */
@@ -776,6 +892,28 @@ u32 k_read_dir(u32 sector) { return read_dir(sector); }
 u32 k_write_dir(u32 sector) { return write_dir(sector); }
 u32 k_address(u32 sector) { return sector ? address(sector) : 0; }  /* as in the directory at DIR */
 u32 k_allocate(u32 n, u32 dir) { return allocate(DRIVE(dir), n, 0); }
+/* For OS_GBPB: whole sectors between p and the pointer of the file of a slot, up
+ * to n bytes, in one go -> how many, or 0: then the way for a few bytes finds
+ * what is wrong.  slot is at OC_SLOTS of ../oscalls.h; also used are OC_STARTS,
+ * OC_FILES and the number of the buffered sector, which is on the disc. */
+u32 k_run(u32 write, u32 *slot, u8 *p, u32 n)
+{
+    const u32 i = ((u32)slot - 0x5100) >> 4, at = slot[3];
+    u32 *record = (u32 *)(0x5300 + 32 * i), s = WORD(0x5200 + 8 * i) + (at >> 8);
+    const u32 end = write ? record[2] << 8 : slot[2];
+    if (slot[1] != 0x3700 || at >= end) return 0;
+    if (n > end - at) n = end - at;
+    n >>= 8;
+    if (n < 2 || !k_hard(write, s, p, n)) return 0;
+    slot[3] = at + (n << 8);
+    if (write) {
+        if (WORD(0x7E40) - 1 - s < n) WORD(0x7E40) = 0;
+        slot[0] = 1;
+        record[0] = 3;                          /* changed */
+        if (slot[3] > slot[2]) slot[2] = slot[3];
+    }
+    return n << 8;
+}
 u32 k_extend(u32 n, u32 at) { return allocate(DRIVE(at), n, NUMBER(at)); }
 u32 k_release(u32 sector, u32 n) { return release(sector, n); }
 
@@ -929,12 +1067,24 @@ u32 k_rename(const char *old, const char *new)
 void *get_room(u32 n);                          /* wimp.c */
 void  give_back(void *p);
 
-/* Moves the files of a directory, and of those in it, to free space nearer to
- * the start of the disc.  room is
- * for 4 sectors, or 0.  Returns how many were moved, or -1. */
-static int compact(u32 dir, u32 depth, u8 *room)
+/* Copies n sectors.  0 if that fails. */
+u32 k_move(u32 from, u32 to, u32 n)
 {
-    u32 i, k, n, s, to, step, moved = 0;
+    u8 *room = get_room(0x4000), *p = room ? room : SCRATCH;
+    u32 step = room ? 64 : 1;
+    for (; n; n -= step, from += step, to += step) {
+        if (step > n) step = n;
+        if (!k_hard(0, from, p, step) || !k_hard(1, to, p, step)) break;
+    }
+    if (room) give_back(room);
+    return !n;
+}
+
+/* Moves the files of a directory, and of those in it, to free space nearer to
+ * the start of the disc.  Returns how many were moved, or -1. */
+static int compact(u32 dir, u32 depth)
+{
+    u32 i, k, n, s, to, moved = 0;
     int below;
     for (i = 0; ; i++) {
         u8 *e = DIR + FIRST + i * ENTRY;
@@ -943,7 +1093,7 @@ static int compact(u32 dir, u32 depth, u8 *room)
         s = start(e);
         if (e[DIRECTORY] & 0x80) {
             if (depth == 20) continue;
-            below = compact(s, depth + 1, room);
+            below = compact(s, depth + 1);
             if (below < 0) return -1;
             moved += below;
             continue;
@@ -954,13 +1104,9 @@ static int compact(u32 dir, u32 depth, u8 *room)
         if (k >= MAP[0x1FE] || get3(START(k)) >= NUMBER(s)) continue;
         to = allocate(DRIVE(s), n, 0);
         if (!to) return -1;
-        for (k = 0; k < n; k += step) {
-            step = room && n - k >= 4 ? 4 : 1;
-            if (!k_hard(0, s + k, room ? room : SCRATCH, step)
-                || !k_hard(1, to + k, room ? room : SCRATCH, step)) {
-                release(to, n);
-                return -1;
-            }
+        if (!k_move(s, to, n)) {
+            release(to, n);
+            return -1;
         }
         put3(e + 22, to);
         if (!write_dir(dir) || !release(s, n)) return -1;
@@ -970,10 +1116,7 @@ static int compact(u32 dir, u32 depth, u8 *room)
 u32 k_compact(u32 drive)
 {
     int n;
-    u8 *room;
     if (new_map(drive >> 29)) return 1;         /* files need not be in one piece */
-    room = get_room(1024);                      /* or a sector at a time */
-    do n = compact(drive | 2, 0, room); while (n > 0);
-    if (room) give_back(room);
+    do n = compact(drive | 2, 0); while (n > 0);
     return n == 0;
 }

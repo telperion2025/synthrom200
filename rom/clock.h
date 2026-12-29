@@ -519,11 +519,18 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_R(0, 0));
     POP(0x8000u);
 
-    /* Variable r8 is one of the clock: gives it its value.  Keeps all. */
+    /* Variable r8 is one of the clock, or code: gives it its value.  Keeps all. */
     static const struct { char name[12]; uint8_t from, length; } code[] = {
         { "Sys$Date", 0, 10 }, { "Sys$Time", 16, 8 }, { "Sys$Year", 11, 4 } };
     L("ck_var_read");
     PUSH(0x5FFFu);
+    I(A_LDR(2, 8, 8));
+    I(A_CMP_IMM(2, 4));
+    I(A_MOV_REG(0, 8));
+    TO(0x0B000000u, "kc_read_var");             /* BLEQ */
+    I(A_LDR(2, 8, 8));
+    I(A_CMP_IMM(2, 4));
+    BEQ("ck_var_end");
     OW(1, OW_TIMEBUF + 0x40);
     I(A_MOV_IMM(0, 0));
     I(A_STRB(0, 1, 0));
@@ -544,23 +551,8 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUBS_IMM(3, 3, 1));
     BNE("ck_var_char");
     I(A_STRB(3, 4, 0));
+    L("ck_var_end");
     POP(0x5FFFu);
-    RET();
-    /* Makes the three, in the last entries.  Uses r0-r2. */
-    L("ck_var_make");
-    I(A_MOV_IMM(1, RMA_BASE));
-    I(A_ADD_IMM(1, 1, (OC_VARS - RMA_BASE) + (OC_NVARS - 3) * OC_VARSIZE));
-    for (unsigned i = 0; i < 3; i++) {
-        I(A_MOV_IMM(0, 1));
-        I(A_STR(0, 1, 0));
-        I(A_MOV_IMM(0, i + 1));
-        I(A_STR(0, 1, 8));
-        for (unsigned j = 0; j < sizeof code[i].name; j++) {
-            I(A_MOV_IMM(0, (uint8_t)code[i].name[j]));
-            I(A_STRB(0, 1, 16 + j));
-        }
-        I(A_ADD_IMM(1, 1, OC_VARSIZE));
-    }
     RET();
     /* OS_SetVarVal on one of them: r8 = entry. */
     L("ck_var_set");
@@ -620,6 +612,8 @@ static void emit_clock(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         I(A_CMP_IMM(0, word[i].n));
         BEQ(word[i].to);
     }
+    I(A_MOV_REG(0, 13));
+    CALL("kc_more_word");
     B("oc_ret");
     L("ck_sound");
     I(A_MOV_REG(0, 1));

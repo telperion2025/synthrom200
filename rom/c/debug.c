@@ -8,6 +8,7 @@
  */
 #include "kernel.h"
 #include "command.h"
+#include "more.h"
 
 enum { POINTS = 16, APP = 0x8000, PC_BITS = 0x03FFFFFC };
 typedef struct {
@@ -20,15 +21,16 @@ static struct {
 } D __attribute__((section(".kernel_bss")));
 
 void break_entry(void);
-void user_regs(u32 *to);
 void resume(u32 *r, u32 svc_sp) __attribute__((noreturn));
 u32  disassemble(u32 word, u32 at);             /* disasm.c */
 extern char disasm_text[];
 
+u32 *debug_registers(void) { return D.r; }
 static u32 *registers(void)
 {
     u32 r[11] = { 13, 0, 0, 0 };                /* OS_ChangeEnvironment */
-    return swi(0x40, r) || !r[1] ? D.r : (u32 *)r[1];
+    swi(0x40, r);
+    return (u32 *)r[1];
 }
 static int is_memory(u32 from, u32 to)
 {

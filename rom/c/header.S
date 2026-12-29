@@ -2,12 +2,16 @@
 @ header.S - macros for the headers of modules and their tables of commands.
 @ The tables are in .text 0; what they point to follows in .text 1.
 
-        .macro  header m, title, help, service=0, chunk=0
+        .macro  header m, title, help, service=0, chunk=0, init=0
         .text   0
         .align  2
         .global \m\()_module
 \m\()_module:
+        .if     \init
+        .word   0, \m\()_init - \m\()_module, \m\()_final - \m\()_module
+        .else
         .word   0, 0, 0
+        .endif
         .if     \service
         .word   \m\()_entry - \m\()_module
         .else

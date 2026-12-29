@@ -65,7 +65,7 @@ void fp_error(int what)
 /* ---- numbers as text ---- */
 
 /* format: as @%: 1 byte places, 1 byte digits, 1 byte 0 G, 1 E, 2 F */
-int number_text(const val *v, char *out, int format)
+COLD int number_text(const val *v, char *out, int format)
 {
     char d[20], *o = out;
     int digits = format >> 8 & 255, kind = format >> 16 & 3, e, n, i;
@@ -258,7 +258,7 @@ static int element(array *a, int kind, lval *l)
     int i, n = 0;
     static const u8 size[] = { 4, 5, 8 };
     if (!a) error(14, "Undimensioned array");
-    for (i = 0; i < a->dims; i++) {
+    for (i = 0; i < DIMS(a); i++) {
         int k;
         if (i) { if (spaces() != ',') error(15, "Incorrect number of subscripts"); pc++; }
         k = expr_int();
@@ -543,7 +543,7 @@ static void sum(val *v)
     if (spaces() == T_LEN) { len = 1; pc++; }
     if (spaces() == '(') { pc++; expr(v); need(')'); } else factor(v);
     if (v->t != V_ARRAY) error(6, "Type mismatch: array needed");
-    a = v->u.a; d = ARRAY_DATA(a); n = a->total;
+    a = v->u.a; d = ARRAY_DATA(a); n = TOTAL(a);
     if (v->et == L_INTS) {
         int t = 0;
         for (i = 0; i < n; i++) t += ((int *)d)[i];
@@ -575,15 +575,15 @@ static void dim_function(val *v)        /* DIM(a()), DIM(a(), n) */
     if (!a) error(14, "Undimensioned array");
     if (comma()) {
         int n = expr_int();
-        if (n < 1 || n > a->dims) error(15, "Subscript out of range");
+        if (n < 1 || n > DIMS(a)) error(15, "Subscript out of range");
         set_int(v, a->size[n - 1] - 1);
     } else {
-        set_int(v, a->dims);
+        set_int(v, DIMS(a));
     }
     need(')');
 }
 
-static int inkey(int n)
+static COLD int inkey(int n)
 {
     u32 r[11];
     r[0] = 129; r[1] = (u32)n & 255; r[2] = (u32)n >> 8 & 255;
@@ -638,7 +638,7 @@ static u32 args(int reason, int h)
 static void call_usr(val *v)
 {
     u32 a = (u32)operand();
-    set_int(v, call_code(a, &vint[1]));
+    set_int(v, call(a, 0));
 }
 
 static void eval(val *v)
@@ -953,7 +953,7 @@ static __attribute__((noinline)) void function(val *v, int c)
     syntax();
 }
 
-int sound_call(int number, int r0, int r1, int r2, int r3)
+COLD int sound_call(int number, int r0, int r1, int r2, int r3)
 {
     u32 r[11] = { (u32)r0, (u32)r1, (u32)r2, (u32)r3 };
     fail(swi((u32)number, r));

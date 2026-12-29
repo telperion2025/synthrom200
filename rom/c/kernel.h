@@ -55,10 +55,18 @@ void font_reset(void);                          /* font.c */
 void k_hide_cursor(void);                       /* kernel.c: the text cursor */
 void sound_reset(void);                         /* sound.c */
 void k_sound(u32 busy);
-void hdc_in(u8 *p);                             /* calls.S: a sector */
-void hdc_out(const u8 *p);
+void hdc_in(u8 *p, u32 port);                   /* calls.S: a sector */
+void hdc_out(const u8 *p, u32 port);
 u32  irqs_off(void);                            /* gives what they were */
 void irqs_back(u32 were);
+extern u32 disc_retries;
+int hard_divide(u32 drive, const u8 *record, int more, u32 *keep);
+int hard_specify(u32 drive, const u8 *record);
+void hard_as_before(u32 drive, const u32 *keep);
+int hard_shape(u32 drive, u32 *heads, u32 *sectors);
+int hard_track(u32 op, u32 sector, u8 *p);
+u32 hard_error(void);
+void hard_controller(u32 base, u32 poll, u32 bits);
 int hard_ready(u32 drive);                      /* asks the controller */
 int hard_present(u32 drive);                    /* is there such a drive? */
 void areas_reset(u32 soft, u32 heap, u32 screen, u32 disc);     /* areas.c: pages */
@@ -68,7 +76,23 @@ void ram_disc_forget(void);                     /* ramdisc.c */
 void ram_disc_gone(void);
 u32 ram_disc_size(void);                        /* bytes */
 u32 ram_disc_sectors(u32 write, u32 sector, u8 *p, u32 n);
+/* The filing systems of discs here: 0 ADFS, 1 the RAM disc, drive 7, and 2 that
+ * of created.c, drive 6 */
+static inline u32 fs_group(u32 sector) { return sector >> 29 == 7 ? 1 : sector >> 29 == 6 ? 2 : 0; }
 u32 other_directory(u32 ram);
+void fs_forget(u32 ram);
+u32 created_number(void);
+u32 created_drive(void);
+u32 created_error(void);
+const u8 *created_record(void);
+int created_is(u32 word);
+void created_drives(u32 *r);
+int created_called(const char *s, u32 n);
+int created_ready(void);
+int created_transfer(u32 write, u32 sector, u8 *p, u32 n);
+void created_begin(u32 word);
+void created_end(u32 word);
+void created_reset(void);
 u32 k_filing_system(u32 ram);
 void fs_none(void);
 int fs_is_none(void);
@@ -94,20 +118,34 @@ void mouse_step(u32 n);
 void no_scroll(u32 on);
 void boot_done(void);                           /* config.c */
 u32 k_floppy(u32 write, u32 sector, u8 *p, u32 n);     /* floppy.c */
+typedef struct { u32 drive, track, side, sector, single; } floppy_place;
+int floppy_do(const floppy_place *a, u32 op, u8 *p, u32 size);
+u32 floppy_error(u32 d);
+void floppy_look(u32 sector);
+void floppy_image(u8 *p);                      /* drive 6 is there; 0: no more */
 int new_disc(u32 d, u32 total, u32 is_new, const char *name);   /* disc.c */
 void disc_changed(u32 d);
+void disc_written(u32 d);                       /* by something else */
+int disc_find(const char *s, u32 ram);
+u32 disc_root(u32 d);
+const oserror *disc_missing(void);
+u32 ask_for_disc(const char *name);              /* wimpin.c: 0 = it is there now */
 int disc_in_use(u32 d);
 u32 disc_size(u32 d);
+u32 k_disc_name(u32 sector, char *to);
 u32 k_drive(const char *s);
 void k_name(const char *s, char *to);
 #define MODES   ((const u32 (*)[12])0x03879220) /* VD_MODES of ../vdu.h */
 u32 config_mode(void);
 u32 config_hard_discs(void);
 u32 config_step(u32 d);
+u32 config_drive(void);
+u32 config_floppies(void);
 void sound_default(u32 v);
 void sprite_reset(u32 pages);                    /* sprite.c */
 void *sprite_area(u32 *size);
 u32 sprite_change(int bytes);
+u32 font_cache(int more);                       /* bytes more or fewer -> how large it is */
 void name_sprite(u32 get, u32 n);
 const oserror *sprite_file(const u32 *r);
 void no_directory(void);                        /* *NoDir */
@@ -138,4 +176,5 @@ u32 k_serial_buffer(u32 n, u32 why, u32 c);
 void k_serial_out(u32 c);
 const oserror *serial_none(void);
 void k_flush(u32 n);
+void os_event(u32 n, u32 a, u32 b);                /* hooks.c: if it is enabled */
 #endif

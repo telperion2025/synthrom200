@@ -12,7 +12,8 @@
  *
  * Inside, coordinates are pixels, y counted from the bottom.  A colour is a
  * word full of pixels.  "bits" is the size of a pixel in memory; in modes 2,
- * 4, 5, 6 and 10 the hardware pixels are half that and drawn in pairs.
+ * 4, 5, 6 and 10 the hardware pixels are half that and drawn in pairs.  In mode
+ * 7 a character has 16 of them: c/teletext.c.
  *
  * r11 = VD_BASE throughout; routines keep r4-r11 unless they say otherwise.
  */
@@ -20,7 +21,7 @@
 #ifndef ROM_VDU_H
 #define ROM_VDU_H
 
-#define VD_NEED    0x000u       /* bytes still to come for a code */
+#define VD_NEED    0x000u       /* bytes still to come for a code; -1: a text */
 #define VD_COUNT   0x004u       /* and those that came, */
 #define VD_CODE    0x008u
 #define VD_BYTES   0x00Cu       /* 12 bytes */
@@ -64,14 +65,18 @@
 #define VD_BPR     0x0C0u       /* bytes in a row */
 #define VD_MODE    0x0C8u
 #define VD_DOTLEN  0x0CCu       /* length of the pattern */
-#define VD_ELL     0x0D0u       /* ellipse: cx, cy, a, b, shear, filled, ... */
+#define VD_CHARS   0x0D0u       /* of VDU 5 characters: width, height and how far
+                                 * the next one is, across and down */
+#define VD_FONTS   0x0E0u       /* the VDU codes of the font manager: c/vducodes.c */
+#define VD_ELL     0x130u       /* ellipse: cx, cy, a, b, shear, filled, ... */
 #define VD_ACTION  0x0F0u       /* gp_blit: as in GCOL */
 #define VD_SPRITE  0x0F4u       /* not 0: drawing into a sprite, see sprites.h */
 #define VD_POINTX  0x100u       /* where the pointer is for pixel 0, 0 of the */
 #define VD_POINTY  0x104u       /* screen, for the VIDC; see c/kernel.c */
 #define VD_MONO    0x108u       /* not 0: mode 23, 4 pixels in one of the VIDC */
 #define VD_SHADOW  0x110u       /* not 0: the second bank for this mode, 128 + it */
-#define VD_HOLD    0x114u       /* bit 0: NoScroll, VDU 23,16; bit 1: a new line is due */
+#define VD_HOLD    0x114u       /* VDU 23,16, bit 0: NoScroll; bit 8: a new line is
+                                 * due.  See c/vducodes.c */
 #define VD_SYSTEM  0x118u       /* the system sprite area, or 0 */
 #define VD_CHOSEN  0x11Cu       /* the sprite that PLOT 232 to 239 draw: its area,
                                  * and where it is; or 0 and its name.  See
@@ -99,8 +104,8 @@
 #define VD_VARS    (VD_COLOURS + 0x100u)        /* where OS_ReadVduVariables 128 to
                                  * 170 are, IN_* below */
 #define VD_TIMES   (VD_VARS + 0x30u)    /* struct vdu_times */
-#define VD_MASKS   0x79A00u     /* like the table at R2_FONT_EXP_OFF, but with
-                                 * all bits of a pixel set */
+#define VD_MASKS   0x79A00u     /* 8 pixels, a bit each -> all bits of each pixel:
+                                 * 256 entries of 1 byte, then of 2, 4 and 8 */
 #define VD_DOUBLE  0x7BA00u     /* 8 pixels -> 16, 2 bytes */
 #define VD_ROMEND  0x7BC00u
 
@@ -115,7 +120,7 @@ static const struct vdu_mode vdu_modes[29] = {
     { 40, 32, 320, 256,  80, 0, 1,  20480, 2, 2,  8, 1 },
     { 20, 32, 160, 256,  80, 1, 2,  20480, 3, 2,  8, 0 },
     { 40, 25, 320, 250,  80, 0, 1,  20000, 2, 2, 10, 1 },
-    { 40, 25, 320, 250, 160, 2, 2,  40000, 2, 2, 10, 0 },
+    { 40, 25, 640, 250, 320, 2, 3,  81920, 1, 2, 10, 1 },
     { 80, 32, 640, 256, 160, 1, 1,  40960, 1, 2,  8, 1 },
     { 40, 32, 320, 256, 160, 2, 2,  40960, 2, 2,  8, 0 },
     { 20, 32, 160, 256, 320, 3, 4,  81920, 3, 2,  8, 0 },
@@ -161,6 +166,9 @@ static const struct vdu_times vdu_times[6] = {
 #define V(rd, off)  I(A_LDR(rd, 11, off))
 #define SV(rs, off) I(A_STR(rs, 11, off))
 /* The block at &780 */
+/* Calls that if OS_ChangedBox is on: CS_CHANGED of calls.h, below VD_BASE */
+#define CHANGED(rt, to) do { I(A_LDR(rt, 11, 0x268) & ~(1u << 23)); I(A_CMP_IMM(rt, 0)); \
+                             TO(0x1B000000u, to); } while (0)
 #define SCREEN(rd) do { I(A_MOV_IMM(rd, 0x780)); I(A_LDR(rd, rd, B_SCREEN)); } while (0)
 #define B_COLS   0u
 #define B_ROWS   4u
@@ -183,6 +191,7 @@ static const struct vdu_times vdu_times[6] = {
 #define A_ADD_REG_LSLR(rd, rn, rm, rs) (0xE0800010u | (uint32_t)(rn) << 16 | (uint32_t)(rd) << 12 | (uint32_t)(rs) << 8 | (uint32_t)(rm))
 #define A_ORR_REG_LSLR(rd, rn, rm, rs) (0xE1800010u | (uint32_t)(rn) << 16 | (uint32_t)(rd) << 12 | (uint32_t)(rs) << 8 | (uint32_t)(rm))
 #define A_ORR_REG_ASR(rd, rn, rm, n) (0xE1800040u | (uint32_t)(rn) << 16 | (uint32_t)(rd) << 12 | (uint32_t)(n) << 7 | (uint32_t)(rm))
+#define A_TEQ_REG(rn, rm) (0xE1300000u | (uint32_t)(rn) << 16 | (uint32_t)(rm))
 #define A_CMN_REG(rn, rm) (0xE1700000u | (uint32_t)(rn) << 16 | (uint32_t)(rm))
 #define A_ANDS_IMM(rd, rn, v) (A_AND_IMM(rd, rn, v) | 0x00100000u)
 
@@ -193,6 +202,7 @@ static void vdu_tables(uint8_t *data)
 #define IN_VD(off)    ((off) / 4)       /* at r11 */
 #define IN_BLOCK(off) (0x40 | (off) / 4)        /* at &780 */
 #define IS(value)     (0x80 | (value))
+#define IS_SHOWN      0xFD
 #define IS_SCREEN     0xFE
 #define IS_SIZE       0xFF
     static const uint8_t vars[43] = {
@@ -201,10 +211,10 @@ static void vdu_tables(uint8_t *data)
         IN_VD(VD_ORGX), IN_VD(VD_ORGY), IN_VD(VD_EX), IN_VD(VD_EY),
         IN_VD(VD_P2), IN_VD(VD_P2 + 4), IN_VD(VD_P1), IN_VD(VD_P1 + 4),
         IN_VD(VD_P0), IN_VD(VD_P0 + 4), IN_VD(VD_P0), IN_VD(VD_P0 + 4),
-        IS_SCREEN, IS_SCREEN, IS_SIZE, IN_VD(VD_GFA), IN_VD(VD_GBA),
+        IS_SCREEN, IS_SHOWN, IS_SIZE, IN_VD(VD_GFA), IN_VD(VD_GBA),
         IN_VD(VD_GFC), IN_VD(VD_GBC), IN_VD(VD_TFC), IN_VD(VD_TBC),
         IN_VD(VD_GFT), IN_VD(VD_GBT), IN_VD(VD_TFT), IN_VD(VD_TBT),
-        IS(15), IS(8), IS(8), IS(8), IS(8), IS(0), IS(8), IS(8), IS(8), IN_VD(VD_CELLH) };
+        IS(15), IN_VD(VD_CHARS), IN_VD(VD_CHARS + 4), IN_VD(VD_CHARS + 8), IN_VD(VD_CHARS + 12), IS(0), IS(8), IS(8), IS(8), IN_VD(VD_CELLH) };
     memcpy(data + VD_VARS, vars, sizeof vars);
     static const uint8_t extra[32] = { 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
         0, 1, 2, 5, 0, 0, 1, 9, 8, 5, 0, 0, 4, 4, 0, 2 };
@@ -228,7 +238,7 @@ static void vdu_tables(uint8_t *data)
             for (unsigned i = 0; i < 8; i++)
                 if (g >> (7 - i) & 1) {
                     unsigned bits = 1u << depth, at = i * bits;
-                    data[VD_MASKS + depth * 0x800 + g * 8 + at / 8] |=
+                    data[VD_MASKS + 256 * (bits - 1) + g * bits + at / 8] |=
                         (uint8_t)(((1u << bits) - 1) << at % 8);
                 }
     for (unsigned g = 0; g < 256; g++)
@@ -259,6 +269,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     V(1, VD_NEED);
     I(A_CMP_IMM(1, 0));
     BEQ("vd_new");
+    BLT("vd_text");
     V(2, VD_COUNT);
     I(A_ADD_IMM(3, 11, VD_BYTES));
     I(A_STRB_REG(0, 3, 2));
@@ -281,21 +292,17 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(1, 0));
     SV(1, VD_COUNT);
     B("x_done");
-    L("vd_do_held");                            /* a new line is due: VDU 8 to 13 and */
-    I(A_CMP_IMM(0, 25));                        /* those from 26 on take its place */
-    BHI("vd_do_clear");
-    I(A_SUB_IMM(3, 0, 8));
-    I(A_CMP_IMM(3, 5));
-    BHI("vd_do_go");
-    L("vd_do_clear");
-    I(A_BIC_IMM(2, 2, 2));
+    L("vd_text");
+    CALL("kc_font_text");
+    B("x_done");
+    L("vd_do_held");                            /* a new line is due: those from 26 on */
+    I(A_CMP_IMM(0, 25));                        /* take its place; 8 to 13 see to it */
+    I(COND_HI(A_BIC_IMM(2, 2, 0x100)));
     SV(2, VD_HOLD);
-    I(A_CMP_IMM(0, 8));                         /* VDU 8 only takes it back */
-    I(COND_EQ(A_MOV_IMM(0, 0)));
     B("vd_do_go");
     L("vd_do");
     V(2, VD_HOLD);
-    I(A_TST_IMM(2, 2));
+    I(A_TST_IMM(2, 0x100));
     BNE("vd_do_held");
     L("vd_do_go");
     V(1, VD_FLAGS);
@@ -311,9 +318,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     B("vd_left_code");
     static const char *const codes[32] = {
         "vd_ret", "vd_1", "vd_2", "vd_3", "vd_4", "vd_5", "vd_6", "vd_7",
-        "vd_8", "vd_9", "vd_10", "vd_11", "vd_12", "vd_13", "vd_ret", "vd_ret",
+        "vd_cursor", "vd_cursor", "vd_cursor", "vd_cursor", "vd_12", "vd_cursor", "vd_14", "vd_15",
         "vd_16", "vd_17", "vd_18", "vd_19", "vd_20", "vd_21", "vd_22", "vd_23",
-        "vd_24", "vd_25", "vd_26", "vd_ret", "vd_28", "vd_29", "vd_30", "vd_31" };
+        "vd_24", "vd_25", "vd_26", "vd_ret", "vd_28", "vd_29", "vd_cursor", "vd_cursor" };
     for (unsigned i = 0; i < 32; i++) B(codes[i]);
     L("vd_ret");
     RET();
@@ -326,11 +333,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(10, 0x780));
     I(A_CMP_IMM(0, 127));
     BNE("vd_char_show");
-    V(2, VD_HOLD);
-    I(A_TST_IMM(2, 2));
-    I(A_BIC_IMM(2, 2, 2));
-    SV(2, VD_HOLD);
-    TO(0x0B000000u, "vd_8");                    /* BLEQ */
+    CALL("kc_cursor");
     V(1, VD_FLAGS);
     I(A_TST_IMM(1, 1));
     BNE("vd_char_wipe");
@@ -338,7 +341,8 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_draw");
     B("x_done");
     L("vd_char_wipe");
-    CALL("vd_wipe");
+    I(A_MOV_IMM(0, 127));
+    CALL("kc_draw_graphic");
     B("x_done");
     L("vd_char_show");
     I(A_TST_IMM(1, 1));
@@ -349,25 +353,19 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_draw");
     CALL("vd_forward");
     B("x_done");
-    /* NoScroll: the new line after the last column waits for a character. */
+    /* The cursor does not simply go to the right. */
     L("vd_char_hold");
     PUSH(0x0001u);
-    I(A_TST_IMM(2, 2));
-    I(A_BIC_IMM(2, 2, 2));
-    SV(2, VD_HOLD);
-    TO(0x1B000000u, "vd_forward");
+    I(A_MOV_IMM(0, 0));
+    CALL("kc_cursor");
     POP(0x0001u);
     CALL("vd_draw");
-    I(A_LDR(1, 10, B_X));
-    I(A_LDR(2, 10, B_RIGHT));
-    I(A_CMP_R(1, 2));
-    I(COND_EQ(A_MOV_IMM(1, 3)));
-    I(COND_EQ(A_STR(1, 11, VD_HOLD)));
-    TO(0x1B000000u, "vd_forward");
-    B("x_done");
+    B("vd_char_after");
     L("vd_char_graphic");
-    CALL("vd_draw_graphic");
-    CALL("vd_9");
+    CALL("kc_draw_graphic");
+    L("vd_char_after");
+    I(A_MOV_IMM(0, 1));
+    CALL("kc_cursor");
     B("x_done");
 
     /* To the serial port, the printer, the screen, or more of them: r0 =
@@ -458,12 +456,27 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SWI_(OS_WriteC);
     B("x_done");
 
+    L("vd_14");                                 /* paged mode, and not */
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 11, BY(217)));
+    V(0, VD_FLAGS);
+    I(A_ORR_IMM(0, 0, 16));
+    SV(0, VD_FLAGS);
+    RET();
+    L("vd_15");
+    V(0, VD_FLAGS);
+    I(A_BIC_IMM(0, 0, 16));
+    SV(0, VD_FLAGS);
+    RET();
     L("vd_4");
     V(0, VD_FLAGS);
     I(A_BIC_IMM(0, 0, 1));
     SV(0, VD_FLAGS);
     RET();
     L("vd_5");
+    V(0, VD_MODE);                              /* no graphics there */
+    I(A_CMP_IMM(0, 7));
+    I(COND_EQ(A_MOV_REG(15, 14)));
     V(0, VD_FLAGS);
     I(A_ORR_IMM(0, 0, 1));
     SV(0, VD_FLAGS);
@@ -482,22 +495,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     /* ---- the text cursor ----
      * r10 = the block at &780. */
 
-    /* Z clear in VDU 5 mode.  Uses r0. */
-    L("vd_is_graphic");
-    V(0, VD_FLAGS);
-    I(A_TST_IMM(0, 1));
-    RET();
-    /* Moves the graphics cursor by r0, r1 characters.  Uses r0-r3. */
-    L("vd_step");
-    I(A_MOV_LSL(0, 0, 3));
-    I(A_MOV_LSL(1, 1, 3));
-    V(2, VD_P0);
-    I(A_ADD_REG(2, 2, 0));
-    SV(2, VD_P0);
-    V(2, VD_P0 + 4);
-    I(A_ADD_REG(2, 2, 1));
-    SV(2, VD_P0 + 4);
-    L("vd_external");                           /* P0 -> OS units */
+    L("vd_external");                           /* P0 -> OS units.  Uses r2, r3. */
     V(2, VD_P0);
     V(3, VD_XEIG);
     I(A_LSL_BY(2, 2, 3));
@@ -522,52 +520,11 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(3, 0x74));
     I(A_STRB(2, 3, 0));
     RET();
-    /* 8: back */
-    L("vd_8");
-    PUSH(0x4000u);
-    CALL("vd_is_graphic");
-    I(COND_NE(A_MOV_IMM(0, 0)));
-    I(COND_NE(A_SUB_IMM(0, 0, 1)));
-    I(COND_NE(A_MOV_IMM(1, 0)));
-    BNE("vd_step_ret");
-    I(A_LDR(0, 10, B_X));
-    I(A_LDR(1, 10, B_Y));
-    I(A_LDR(2, 10, B_LEFT));
-    I(A_SUB_IMM(0, 0, 1));
-    I(A_CMP_R(0, 2));
-    BGE("vd_cursor_ret");
-    I(A_LDR(0, 10, B_RIGHT));
-    I(A_LDR(2, 10, B_TOP));
-    I(A_SUB_IMM(1, 1, 1));
-    I(A_CMP_R(1, 2));
-    BGE("vd_cursor_ret");
-    I(A_LDR(0, 10, B_LEFT));                    /* at the top: stay there */
-    I(A_MOV_REG(1, 2));
-    L("vd_cursor_ret");
-    CALL("vd_put_cursor");
-    POP(0x8000u);
-    L("vd_step_ret");
-    CALL("vd_step");
-    POP(0x8000u);
-    /* 9: forward */
-    L("vd_9");
-    PUSH(0x4000u);
-    CALL("vd_is_graphic");
-    POP(0x4000u);
-    BEQ("vd_forward");
-    PUSH(0x4000u);
-    I(A_MOV_IMM(0, 1));
-    I(A_MOV_IMM(1, 0));
-    CALL("vd_step");
-    V(0, VD_P0);                                /* past the window: next row */
-    V(1, VD_WR);
-    I(A_CMP_R(0, 1));
-    I(COND_LE(A_LDMIA(13, 0x8000u)));
-    V(0, VD_WL);
-    SV(0, VD_P0);
-    I(A_MOV_IMM(0, 0));
-    I(A_SUB_IMM(1, 0, 1));
-    B("vd_step_ret");
+    /* 8 to 11, 13, 30 and 31: r0 = which */
+    L("vd_cursor");
+    I(A_MOV_REG(1, 9));
+    B("kc_cursor");
+    /* After a character, while VD_HOLD is 0 */
     L("vd_forward");
     I(A_LDR(0, 10, B_X));
     I(A_LDR(1, 10, B_Y));
@@ -576,17 +533,6 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_R(0, 2));
     BLE("vd_put_cursor");
     I(A_LDR(0, 10, B_LEFT));
-    B("vd_down");
-    /* 10: down */
-    L("vd_10");
-    PUSH(0x4000u);
-    CALL("vd_is_graphic");
-    POP(0x4000u);
-    I(COND_NE(A_MOV_IMM(0, 0)));
-    I(COND_NE(A_SUB_IMM(1, 0, 1)));
-    BNE("vd_step");
-    I(A_LDR(0, 10, B_X));
-    L("vd_down");                               /* and to column r0 */
     I(A_LDR(1, 10, B_Y));
     I(A_LDR(2, 10, B_BOTTOM));
     I(A_ADD_IMM(1, 1, 1));
@@ -595,81 +541,31 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_REG(1, 2));
     PUSH(0x4000u);
     CALL("vd_put_cursor");
+    V(0, VD_FLAGS);
+    I(A_TST_IMM(0, 16));
+    TO(0x1B000000u, "kc_paged");
     I(A_MOV_IMM(0, 0));
     CALL("vd_scroll");
     POP(0x8000u);
-    /* 11: up */
-    L("vd_11");
-    PUSH(0x4000u);
-    CALL("vd_is_graphic");
-    POP(0x4000u);
-    I(COND_NE(A_MOV_IMM(0, 0)));
-    I(COND_NE(A_MOV_IMM(1, 1)));
-    BNE("vd_step");
-    I(A_LDR(0, 10, B_X));
-    I(A_LDR(1, 10, B_Y));
-    I(A_LDR(2, 10, B_TOP));
+    /* For OS_ChangedBox: r0-r2 for k_changed of c/hooks.c.  Keep r0-r3 and r12.
+     * _row is for gp_blit. */
+    L("vd_changed_row");
+    PUSH(0x500Fu);
+    I(A_MOV_REG(0, 2));
+    I(A_ADD_REG(1, 2, 6));
     I(A_SUB_IMM(1, 1, 1));
-    I(A_CMP_R(1, 2));
-    BGE("vd_put_cursor");
-    I(A_MOV_IMM(0, 1));
-    B("vd_scroll");
-    /* 13: to the start of the line */
-    L("vd_13");
-    PUSH(0x4000u);
-    CALL("kc_copy_end");
-    CALL("vd_is_graphic");
-    BNE("vd_13_graphic");
-    I(A_LDR(0, 10, B_LEFT));
-    I(A_LDR(1, 10, B_Y));
-    B("vd_cursor_ret");
-    L("vd_13_graphic");
-    V(0, VD_WL);
-    SV(0, VD_P0);
-    I(A_MOV_IMM(0, 0));
-    I(A_MOV_IMM(1, 0));
-    B("vd_step_ret");
-    /* 30: home */
-    L("vd_30");
-    PUSH(0x4000u);
-    CALL("vd_is_graphic");
-    BNE("vd_30_graphic");
-    I(A_LDR(0, 10, B_LEFT));
-    I(A_LDR(1, 10, B_TOP));
-    B("vd_cursor_ret");
-    L("vd_30_graphic");
-    V(0, VD_WL);
-    SV(0, VD_P0);
-    V(0, VD_WT);
-    SV(0, VD_P0 + 4);
-    I(A_MOV_IMM(0, 0));
-    I(A_MOV_IMM(1, 0));
-    B("vd_step_ret");
-    /* 31: to column and row, if they are in the window */
-    L("vd_31");
-    PUSH(0x4000u);
-    CALL("vd_is_graphic");
-    I(A_LDRB(0, 9, 0));
-    I(A_LDRB(1, 9, 1));
-    BNE("vd_31_graphic");
-    I(A_LDR(2, 10, B_LEFT));
-    I(A_LDR(3, 10, B_RIGHT));
-    I(A_ADD_REG(0, 0, 2));
-    I(A_CMP_R(0, 3));
-    I(COND_HI(A_LDMIA(13, 0x8000u)));
-    I(A_LDR(2, 10, B_TOP));
-    I(A_LDR(3, 10, B_BOTTOM));
-    I(A_ADD_REG(1, 1, 2));
-    I(A_CMP_R(1, 3));
-    I(COND_HI(A_LDMIA(13, 0x8000u)));
-    B("vd_cursor_ret");
-    L("vd_31_graphic");
-    V(2, VD_WL);
-    SV(2, VD_P0);
-    V(2, VD_WT);
-    SV(2, VD_P0 + 4);
-    I(A_RSB_IMM(1, 1, 0));
-    B("vd_step_ret");
+    I(A_MOV_REG(2, 3));
+    B("vd_changed_call");
+    L("vd_changed_cell");
+    PUSH(0x500Fu);
+    I(A_MOV_IMM(2, 0));
+    I(A_SUB_IMM(2, 2, 1));
+    B("vd_changed_call");
+    L("vd_changed");
+    PUSH(0x500Fu);
+    L("vd_changed_call");
+    CALL("kc_changed");
+    POP(0x900Fu);
 
     /* ---- text ---- */
 
@@ -687,8 +583,12 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     RET();
     /* Draws character r0 at the text cursor. */
     L("vd_draw");
+    V(1, VD_MODE);
+    I(A_CMP_IMM(1, 7));
+    BEQ("kc_teletext");
     PUSH(0x4FF0u);
     I(A_MOV_IMM(4, 0x7400));
+    CHANGED(3, "vd_changed_cell");
     I(A_SUB_IMM(0, 0, 32));
     I(A_ADD_REG_LSL(4, 4, 0, 3));
     I(A_LDR(0, 10, B_X));
@@ -707,10 +607,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_IMM(8, 8, 8));
     L("vd_draw_rows");
     V(1, VD_BPP);
-    ROMADDR(9, VD_MASKS);
-    I(A_ADD_REG_LSL(9, 9, 1, 11));
+    ROMADDR(9, VD_MASKS - 256);
     I(A_MOV_IMM(10, 1));
     I(A_LSL_BY(10, 10, 1));                     /* bytes for 8 pixels */
+    I(A_ADD_REG_LSL(9, 9, 10, 8));
     V(12, VD_BPC);
     I(A_SUB_REG(12, 12, 1));                    /* 1: draw them double */
     V(11, VD_BPR);
@@ -743,7 +643,8 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     POP(0x8FF0u);
     /* Pixels r0 -> r3, which moves on.  Uses r0-r2. */
     L("vd_draw_byte");
-    I(A_ADD_REG_LSL(0, 9, 0, 3));
+    I(A_MUL(2, 0, 10));
+    I(A_ADD_REG(0, 9, 2));
     I(A_MOV_REG(2, 10));
     L("vd_draw_next");
     I(A_LDRB_POST(1, 0, 1));
@@ -772,7 +673,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     RET();
     /* Blanks the text rows r0 to r1 of the window. */
     L("vd_blank_rows");
-    PUSH(0x43F0u);
+    PUSH(0x43F3u);
+    I(A_MOV_IMM(2, 0));
+    I(A_SUB_IMM(2, 2, 2));
+    CHANGED(3, "vd_changed");
     I(A_SUB_REG(4, 1, 0));
     I(A_ADD_IMM(4, 4, 1));
     V(5, VD_CELLH);
@@ -791,6 +695,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_REG(7, 7, 5));
     I(A_SUBS_IMM(6, 6, 1));
     BNE("vd_blank_row");
+    POP(0x0003u);
+    V(2, VD_MODE);
+    I(A_CMP_IMM(2, 7));
+    TO(0x0B000000u, "kc_teletext_blank");       /* BLEQ */
     POP(0x83F0u);
     /* -> r8 = bytes across the window, r9 = 0 if it is all of the width.
      * Uses r0, r1. */
@@ -865,20 +773,20 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     CALL("vd_blank_rows");
     POP(0x8FF0u);
 
-    /* 12: clear the text window */
+    /* 12: clear the text window, or that of graphics in VDU 5 mode */
     L("vd_12");
     PUSH(0x4000u);
-    CALL("vd_is_graphic");
-    BNE("vd_12_graphic");
-    I(A_LDR(0, 10, B_TOP));
-    I(A_LDR(1, 10, B_BOTTOM));
-    CALL("vd_blank_rows");
+    V(0, VD_FLAGS);
+    I(A_TST_IMM(0, 1));
+    TO(0x1B000000u, "vd_16");
+    V(0, VD_FLAGS);
+    I(A_TST_IMM(0, 1));
+    I(COND_EQ(A_LDR(0, 10, B_TOP)));
+    I(COND_EQ(A_LDR(1, 10, B_BOTTOM)));
+    TO(0x0B000000u, "vd_blank_rows");
+    I(A_MOV_IMM(0, 30));
     POP(0x4000u);
-    B("vd_30");
-    L("vd_12_graphic");
-    CALL("vd_16");
-    POP(0x4000u);
-    B("vd_30");
+    B("kc_cursor");
     /* 28: text window: left, bottom, right, top */
     L("vd_28");
     I(A_LDRB(0, 9, 0));
@@ -907,8 +815,8 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND(9, A_CMP_R(5, 1)));
     I(COND(9, A_MOV_REG(15, 14)));
     L("vd_home_text");
-    I(A_MOV_REG(1, 3));
-    B("vd_put_cursor");
+    I(A_MOV_IMM(0, 2));
+    B("kc_cursor");
     /* 26: all windows as large as the screen */
     L("vd_26");
     PUSH(0x4000u);
@@ -928,9 +836,9 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SV(0, VD_WR);
     V(0, VD_YMAX);
     SV(0, VD_WT);
-    I(A_MOV_IMM(0, 0));
-    I(A_MOV_IMM(1, 0));
-    B("vd_cursor_ret");
+    I(A_MOV_IMM(0, 2));
+    CALL("kc_cursor");
+    POP(0x8000u);
 
     /* ---- colours ---- */
 
@@ -986,6 +894,10 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         CALL("vd_colour");
         SV(0, VD_TFW + 4 * i);
     }
+    V(0, VD_MODE);                              /* codes have the colours */
+    I(A_CMP_IMM(0, 7));
+    I(COND_EQ(A_MOV_IMM(0, 0)));
+    I(COND_EQ(A_STR(0, 11, VD_TBW)));
     POP(0x8000u);
     /* 17: text colour */
     L("vd_17");
@@ -1106,6 +1018,11 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     BEQ("vd_19_pointer");
     I(A_CMP_IMM(3, 16));
     BEQ("vd_19_rgb");
+    I(A_SUB_IMM(1, 3, 8));                      /* they flash */
+    I(A_CMP_IMM(1, 11));
+    I(COND_LO(A_MOV_REG(0, 9)));
+    BLO("kc_flash_colour");
+    I(A_CMP_IMM(3, 16));
     I(COND_CS(A_MOV_REG(15, 14)));
     ROMADDR(1, VD_COLOURS + 0x80);
     I(A_LDR_INDEX(1, 1, 3));
@@ -1133,24 +1050,12 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(0, 9, 0));
     I(A_CMP_IMM(0, 32));
     BHS("vd_23_character");
-    I(A_CMP_IMM(0, 6));                         /* 0-5, 11-15: in C */
-    I(COND_LO(A_MOV_REG(0, 9)));
-    BLO("kc_vdu23");
-    I(A_SUB_IMM(1, 0, 11));
-    I(A_CMP_IMM(1, 5));
-    I(COND_LO(A_MOV_REG(0, 9)));
-    BLO("kc_vdu23");
-    I(A_CMP_IMM(0, 16));
-    I(COND_NE(A_CMP_IMM(0, 27)));               /* or a sprite */
-    I(COND_EQ(A_MOV_REG(0, 9)));
-    BEQ("kc_vdu23");
     I(A_CMP_IMM(0, 17));
     BEQ("vd_23_tint");
     I(A_CMP_IMM(0, 6));
     BEQ("vd_23_dots");
-    I(A_CMP_IMM(0, 7));
-    BEQ("vd_23_scroll");
-    RET();
+    I(A_MOV_REG(0, 9));
+    B("kc_vdu23");
     L("vd_23_character");
     I(A_MOV_IMM(1, 0x7400));
     I(A_SUB_IMM(0, 0, 32));
@@ -1186,15 +1091,6 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SV(1, VD_TFT);
     SV(0, VD_TBT);
     B("vd_colour_words");
-    L("vd_23_scroll");                          /* extent, direction */
-    I(A_LDRB(0, 9, 2));
-    I(A_CMP_IMM(0, 2));
-    I(COND_EQ(A_MOV_IMM(0, 1)));                /* down */
-    BEQ("vd_scroll");
-    I(A_CMP_IMM(0, 3));
-    I(COND_EQ(A_MOV_IMM(0, 0)));
-    BEQ("vd_scroll");
-    RET();
 
     /* ---- modes ---- */
 
@@ -1204,6 +1100,15 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ADD_REG_LSL(4, 4, 0, 5));
     I(A_ADD_REG_LSL(4, 4, 0, 4));
     I(A_CMP_IMM(0, sizeof vdu_modes / sizeof vdu_modes[0]));
+    I(COND_LO(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(4, RMA_BASE));                  /* one of a module: c/hooks.h */
+    I(A_ADD_IMM(4, 4, 0x1AC));
+    I(A_LDR(4, 4, 0));
+    I(A_TEQ_REG(0, 4));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(4, RMA_BASE));
+    I(A_ADD_IMM(4, 4, 0x1B0));
+    I(A_CMN_IMM(4, 0));                         /* C clear */
     RET();
     /* 22: mode, or another if this monitor does not show it; none if there is
      * not enough memory */
@@ -1216,7 +1121,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     PUSH(0x0001u);
     CALL("sp_screen");
     I(A_LDR(0, 13, 0));
-    CALL("kc_mode_check");
+    CALL("kc_new_mode");
     I(A_CMP_IMM(0, 0));
     I(COND_NE(A_MOV_REG(2, 1)));
     POP(0x0001u);
@@ -1228,6 +1133,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(1, 10, 48));
     I(A_MOV_IMM(2, 0));
     CALL("vd_blank");
+    CALL("kc_mode_set");
     POP(0x8000u);
     /* Sets mode r0, if there is one, without clearing the screen. */
     L("vd_set");
@@ -1370,6 +1276,8 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SV(5, VD_DOTLEN);
     I(A_MOV_IMM(5, 0xAA));
     for (unsigned i = 0; i < 8; i++) I(A_STRB(5, 11, VD_DOTS + i));
+    I(A_MOV_IMM(5, 8));                         /* and VDU 5 characters */
+    for (unsigned i = 0; i < 4; i++) SV(5, VD_CHARS + 4 * i);
     RET();
     /* When the prompt starts: as the screen is, without clearing it.  Uses
      * r0-r3. */
@@ -1381,7 +1289,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     SV(0, VD_NEED);
     static const uint8_t first[][2] = { { 194, 25 }, { 195, 25 }, { 196, 32 }, { 197, 8 },
         { 211, 1 }, { 212, 144 }, { 213, 100 }, { 214, 6 },
-        { 220, 27 }, { 245, 1 }, { 246, 10 },
+        { 220, 27 }, { 238, 48 }, { 254, 1 }, { 245, 1 }, { 246, 10 },
         { 247, 0xAA } };                        /* k_boot sets it to 1 */
     for (unsigned i = 0; i < sizeof first / sizeof first[0]; i++) {
         I(A_MOV_IMM(0, first[i][1]));
@@ -1527,6 +1435,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_R(0, 1));
     I(COND_GT(A_MOV_REG(15, 14)));
     PUSH(0x47F0u);
+    CHANGED(3, "vd_changed");
     I(A_AND_IMM(8, 2, 7));
     V(3, VD_YMAX);
     I(A_SUB_REG(2, 3, 2));
@@ -2059,8 +1968,20 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(3, 9, 4));
     I(A_MOV_LSL(3, 3, 24));
     I(A_ORR_REG_ASR(2, 2, 3, 16));
+    I(A_AND_IMM(3, 0, 0xF8));
+    I(A_CMP_IMM(3, 0xD0));                      /* a text in a font follows */
+    BNE("vd_plot");
+    PUSH(0x4001u);
+    I(A_SUB_IMM(0, 0, 0xD0));                   /* a move */
+    I(A_AND_IMM(0, 0, 4));
+    CALL("vd_plot");
+    POP(0x4001u);
+    B("kc_font_plot");
     /* PLOT r0, r1, r2.  Uses r0-r3, r12. */
     L("vd_plot");
+    V(3, VD_MODE);
+    I(A_CMP_IMM(3, 7));
+    I(COND_EQ(A_MOV_REG(15, 14)));
     PUSH(0x4FF0u);
     I(A_AND_IMM(10, 0, 0xFF));
     I(A_TST_IMM(10, 4));
@@ -2111,13 +2032,17 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         "pl_line", "pl_point", "pl_across", "pl_triangle", "pl_across", "pl_rectangle",
         "pl_across", "pl_parallel", "pl_across", "pl_flood", "pl_flood", "pl_circle",
         "pl_circle", "pl_arc", "pl_arc", "pl_arc", "pl_copy", "pl_ellipse", "pl_ellipse",
-        "pl_end", "pl_end", "pl_end", "pl_sprite", "pl_end", "pl_end" };
+        "pl_unknown", "pl_unknown", "pl_unknown", "pl_sprite", "pl_unknown", "pl_unknown" };
     for (unsigned i = 0; i < 32; i++) B(plots[i]);
     L("pl_end");
     POP(0x8FF0u);
     L("pl_sprite");
     I(A_MOV_REG(0, 10));
     CALL("kc_plot_sprite");
+    B("pl_end");
+    L("pl_unknown");
+    I(A_MOV_REG(0, 10));
+    CALL("kc_unknown_plot");
     B("pl_end");
     L("pl_point");
     CALL("gp_point");
@@ -2554,6 +2479,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_GT(A_MOV_REG(6, 4)));
     I(A_CMP_IMM(6, 0));
     BLE("gp_blit_end");
+    CHANGED(4, "vd_changed_row");
     I(A_LSL_BY(6, 6, 5));                       /* bits to go */
     I(A_MOV_REG(4, 0));                         /* r4 = words, r9 = next bit */
     I(A_MOV_REG(9, 1));
@@ -2629,61 +2555,25 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_ORR_REG_LSLR(0, 0, 1, 12));
     RET();
 
-    /* 16: clear the graphics window; and one character at the cursor */
+    /* 16: clear the graphics window */
     L("vd_16");
+    V(0, VD_MODE);
+    I(A_CMP_IMM(0, 7));
+    I(COND_EQ(A_MOV_REG(15, 14)));
     PUSH(0x4FF0u);
     V(0, VD_GBA);
     V(1, VD_GBW);
     CALL("gp_set");
-    V(4, VD_WL);
-    V(5, VD_WR);
     V(6, VD_WB);
     V(7, VD_WT);
-    B("vd_wipe_rows");
-    L("vd_wipe");
-    PUSH(0x4FF0u);
-    I(A_MOV_IMM(0, 0));
-    V(1, VD_GBW);
-    CALL("gp_set");
-    V(4, VD_P0);
-    I(A_ADD_IMM(5, 4, 7));
-    V(7, VD_P0 + 4);
-    I(A_SUB_IMM(6, 7, 7));
     L("vd_wipe_rows");
-    I(A_MOV_REG(0, 4));
-    I(A_MOV_REG(1, 5));
+    V(0, VD_WL);
+    V(1, VD_WR);
     I(A_MOV_REG(2, 6));
     CALL("gp_span");
     I(A_ADD_IMM(6, 6, 1));
     I(A_CMP_R(6, 7));
     BLE("vd_wipe_rows");
-    POP(0x8FF0u);
-    /* Character r0 with its top left corner at the graphics cursor. */
-    L("vd_draw_graphic");
-    PUSH(0x4FF0u);
-    I(A_MOV_IMM(4, 0x7400));
-    I(A_SUB_IMM(0, 0, 32));
-    I(A_ADD_REG_LSL(4, 4, 0, 3));
-    V(0, VD_GFA);
-    V(1, VD_GFW);
-    CALL("gp_set");
-    V(5, VD_P0);
-    V(6, VD_P0 + 4);
-    I(A_MOV_IMM(7, 8));
-    L("vd_draw_graphic_row");
-    I(A_LDRB_POST(8, 4, 1));
-    I(A_MOV_REG(0, 5));
-    I(A_MOV_REG(1, 6));
-    L("vd_draw_graphic_pixel");
-    I(A_TST_IMM(8, 0x80));
-    TO(0x1B000000u, "gp_point");
-    I(A_ADD_IMM(0, 0, 1));
-    I(A_MOV_LSL(8, 8, 1));
-    I(A_ANDS_IMM(8, 8, 0xFF));
-    BNE("vd_draw_graphic_pixel");
-    I(A_SUB_IMM(6, 6, 1));
-    I(A_SUBS_IMM(7, 7, 1));
-    BNE("vd_draw_graphic_row");
     POP(0x8FF0u);
 
     /* Two bytes at r9, which moves on, with a sign -> r0.  Uses r1. */
@@ -2802,11 +2692,21 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_CMP_IMM(1, 43));
     BHS("vd_vars_got");
     I(A_LDRB_REG(3, 7, 1));
-    I(A_CMP_IMM(3, IS_SCREEN));
+    I(A_CMP_IMM(3, IS_SHOWN));
     BLO("vd_vars_simple");
     VIDEO_LIMIT(2);
     I(A_CMP_IMM(3, IS_SCREEN));
     BHI("vd_vars_got");
+    BEQ("vd_vars_written");
+    I(A_LDRB(1, 11, BY(251)));                  /* the bank that is shown */
+    I(A_SUBS_IMM(1, 1, 1));
+    I(COND_LO(A_MOV_IMM(1, 0)));
+    I(A_LDR(3, 10, 48));
+    I(A_MUL(4, 3, 1));
+    I(A_RSB_IMM(2, 2, 0x2000000));
+    I(A_ADD_REG(2, 2, 4));
+    B("vd_vars_got");
+    L("vd_vars_written");
     I(A_RSB_IMM(3, 2, 0x2000000));              /* where it is for programs */
     I(A_LDR(2, 10, B_SCREEN));
     I(A_SUB_IMM(2, 2, 0x2000000));

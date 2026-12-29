@@ -81,6 +81,18 @@ void k_plot_sprite(u32 code)
     op(r, 34 + (user ? 512 : 0), user ? (void *)CHOSEN[1] : (void *)&CHOSEN[1], (void *)POINT_X);
 }
 
+/* The size of that sprite in pixels, or 0 */
+void chosen_size(u32 *to)
+{
+    u32 r[11], user = CHOSEN[0];
+    r[1] = user;
+    r[3] = r[4] = 0;
+    if (user || CHOSEN[1] & 0xFF)
+        op(r, 40 + (user ? 512 : 0), user ? (void *)CHOSEN[1] : (void *)&CHOSEN[1], 0);
+    to[0] = r[3];
+    to[1] = r[4];
+}
+
 err schoose_command(const char *s) { return do_op(24, s); }
 err sflipx_command(const char *s) { return do_op(33, s); }
 err sflipy_command(const char *s) { return do_op(47, s); }

@@ -538,7 +538,8 @@ def kerneltest():
     a.mov(0, 6); a.swi(X | ReadDefaultHandler); a.check('D', VS)
     a.w(0xE1A01C21); a.eq('D', 1, 3); a.eq('D', 2, 0)   # in the ROM
     a.mov(0, 1); a.swi(X | ChangedBox); a.eq('D', 0, 0); a.ldrr(4, 1); a.eq('D', 4, 1)
-    a.mov(0, 0); a.swi(X | ChangedBox); a.eq('D', 0, 1); a.w(0xE591400C); a.eq('D', 4, 639)
+    a.swi(0x100 + ord('.')); a.swi(0x100 + 127)          # one character at the left
+    a.mov(0, 0); a.swi(X | ChangedBox); a.eq('D', 0, 1); a.w(0xE591400C); a.eq('D', 4, 7)
     a.mov(0, 3); a.mov(1, 65); a.swi(X | SerialOp); a.check('D', CC)
     a.mov(0, 9); a.swi(X | SerialOp); a.check('D', VC)
     # E: OS_Confirm, with the answer put in the keyboard buffer
@@ -913,7 +914,7 @@ def testmodule():
     a.swi(X | NewLine); a.w(0xE8FD8001)     # LDMFD r13!,{r0,pc}^
     return a.done()
 
-ROMMODULES = 22            # as listed by *Modules
+ROMMODULES = 25            # as listed by *Modules
 
 def modtest():
     """The SWIs, service calls and workspace of the loaded TestMod."""
@@ -1125,6 +1126,7 @@ def vdutest():
     """Modes, colours, windows, plotting and what the screen then holds."""
     a = ScreenChecks('VDU', b'VduTest'); vdu, points, variables = a.vdu, a.points, a.variables
     for mode in range(16):
+        if mode == 7: continue                  # teletext has no graphics
         a.shapes(mode, {0: 1, 1: 3, 2: 15, 3: 63}[(0, 1, 2, 0, 0, 1, 0, 2, 1, 2, 3, 1, 2, 3, 2, 3)[mode]])
         points('C', (1280, 0, -1), (0, -4, -1))
     # actions, outlines, fills, windows, the origin, relative points and copies
