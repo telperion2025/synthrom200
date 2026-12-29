@@ -499,8 +499,8 @@ void c_main(const char *line, int (*program)(int, char **))
     char *to = c_malloc(n + 2), **argv = c_malloc((n / 2 + 3) * 4);
     FILE *f = LIB->file;
     if (!to || !argv) {
-        static ERR(no_room, 0x80E60B, "Not enough memory for the C library");
-        kn_unhandled(E(no_room));
+        ROM_ERROR(no_room, 0x80E60B, "Not enough memory for the C library");
+        kn_unhandled(no_room);
     }
     for (;;) {
         char *word = to;

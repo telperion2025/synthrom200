@@ -60,7 +60,7 @@ u32 k_buffer(swi_frame *f)
     if (!CLAIMED || X.direct) return 0;
     switch (code) {
     case 138: case 153:
-        if (code == 153 && n < 2 && k_escape_char(r[0] & 0xFF)) return 1;
+        if (code == 153 && n < 2 && k_escape_char(r[0] & 0xFF)) { answer(f, 0); return 1; }
         if (hook(0x14, r)) { answer(f, r[10]); return 1; }
         f->r1 = r[1];
         f->r2 = r[0];

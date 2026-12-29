@@ -674,7 +674,7 @@ static void print_file(void)
     }
 }
 
-static void input_file(void)
+static COLD void input_file(void)
 {
     int h = expr_int(), i;
     while (comma()) {
@@ -1644,7 +1644,7 @@ static COLD void load_memory(const char *s)
     }
     clear();
 }
-static void load_text(const char *name)
+static COLD void load_text(const char *name)
 {
     u32 r[11];
     int h, n = 0, number_ = 0, end = 0;
@@ -1695,7 +1695,7 @@ static COLD void library(int keep)
     libraries = p;
 }
 
-static void save_program(void)
+static COLD void save_program(void)
 {
     u32 r[11];
     const char *name;
@@ -1788,7 +1788,7 @@ static COLD void do_list(void)
     }
 }
 
-static void renumber(void)
+static COLD void renumber(void)
 {
     int from = 10, step = 10, n;
     u8 *l, *p;
@@ -1815,7 +1815,7 @@ static void renumber(void)
     }
 }
 
-static void list_variables(void)
+static COLD void list_variables(void)
 {
     int i;
     var *v;
@@ -2482,7 +2482,7 @@ static int word_is(const char **s, const char *w)
     return 1;
 }
 
-static void file_name(const char **s)   /* the next word -> line */
+static COLD void file_name(const char **s)   /* the next word -> line */
 {
     int n = 0, quote = **s == '"';
     if (quote) (*s)++;

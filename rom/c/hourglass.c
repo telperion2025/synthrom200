@@ -97,7 +97,7 @@ int hourglass_tick(u32 *images)
 
 const oserror *hourglass_swi(u32 *r, u32 number)
 {
-    static ERR(unknown, 0x1E6, "Unknown Hourglass call");
+    ROM_ERROR(unknown, 0x1E6, "Unknown Hourglass call");
     u32 irqs, old;
     switch (number) {
     case 0: case 3:                             /* On, Start: r0 = delay */
@@ -126,5 +126,5 @@ const oserror *hourglass_swi(u32 *r, u32 number)
         r[0] = old;
         return 0;
     }
-    return E(unknown);
+    return unknown;
 }

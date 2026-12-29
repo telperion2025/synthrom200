@@ -724,6 +724,11 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LSR_IMM(0, 5, 29));
     I(A_CMP_IMM(0, 7));
     BEQ("cm_dirpath_ram");
+    I(A_CMP_IMM(0, 6));                         /* that of FileCore_Create */
+    I(COND_EQ(A_MOV_IMM(0, OC_CREATED)));
+    I(COND_EQ(A_ADD_IMM(0, 0, OC_CREATED_NAME)));
+    I(COND_EQ(A_SWI(0x20002)));
+    BEQ("cm_dirpath_disc");
     PRINT("ADFS::");
     B("cm_dirpath_disc");
     L("cm_dirpath_ram");
@@ -847,7 +852,7 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("x_drive");
     I(A_MOV_REG(5, 0));
     I(A_CMP_IMM(5, 1));
-    STOP_IF(IF_EQ, E_NODISC);
+    BEQ("cm_no_disc");
     CALL("cm_readmap");
     POP(0x8000u);
 
@@ -2109,8 +2114,15 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     WORK(1, W_A);
     CALL("x_drive");
     I(A_CMP_IMM(0, 1));
-    STOP_IF(IF_EQ, E_NODISC);
-    B("cm_mount_set");
+    BNE("cm_mount_set");
+    L("cm_no_disc");
+    I(A_MOV_IMM(1, OC_DINFO));
+    I(A_LDR(0, 1, DI_REASON));
+    I(A_CMP_IMM(0, 2));
+    STOP_IF(IF_EQ, E_UNKNOWN);
+    I(A_CMP_IMM(0, 3));
+    STOP_IF(IF_EQ, E_ABSENT);
+    STOP(E_NODISC);
     /* *RAM and *ADFS: the filing system of names without one */
     L("cm_adfs");
     I(A_MOV_IMM(0, 0));

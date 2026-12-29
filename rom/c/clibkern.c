@@ -18,8 +18,8 @@ struct stub { int id; u32 *vector, *vector_end; u32 data, data_end; };
 /* What later libraries have after the functions of this one. */
 static void no_function(void)
 {
-    static ERR(e, 0x80E60F, "Not in this version of the C library");
-    k_raise_error((oserror *)E(e));
+    ROM_ERROR(e, 0x80E60F, "Not in this version of the C library");
+    k_raise_error((oserror *)e);
 }
 
 /* SharedCLibrary_LibInit...: number 0, 1: a program, 2: a module.
@@ -27,19 +27,19 @@ static void no_function(void)
  * variables of a module, r6 = size of the stack in K << 16. */
 const oserror *ck_connect(u32 number, u32 *r)
 {
-    static ERR(unknown, 0x80E60A, "Unknown part of the Shared C Library");
-    static ERR(no_room, 0x80E60B, "Not enough memory for the C library");
-    static ERR(bad, 0x1E6, "Bad SharedCLibrary SWI");
+    ROM_ERROR(unknown, 0x80E60A, "Unknown part of the Shared C Library");
+    ROM_ERROR(no_room, 0x80E60B, "Not enough memory for the C library");
+    ROM_ERROR(bad, 0x1E6, "Bad SharedCLibrary SWI");
     const struct stub *s;
     struct kern *k = 0;
     struct lib *l = 0;
     struct chunk *c;
     u32 at = (r[1] + 3) & ~3u, client = 0, size, kv = 0, lv = 0;
     int moved = (int)r[5] > (int)r[4];
-    if (number > 2) return E(bad);
+    if (number > 2) return bad;
     if (moved) {
         size = (r[5] - r[4] + 3) & ~3u;
-        if (at + size > r[2]) return E(no_room);
+        if (at + size > r[2]) return no_room;
         mem_copy((void *)at, (const void *)r[4], r[5] - r[4]);
         mem_set((void *)(at + size), 0, r[2] - at - size);
         client = at - r[4];
@@ -49,7 +49,7 @@ const oserror *ck_connect(u32 number, u32 *r)
         const u32 *entry;
         if (s->id == 1) { entry = ck_entries; n = 48; k = (struct kern *)(s->data + client); }
         else if (s->id == 2) { entry = cl_entries; n = 183; l = (struct lib *)(s->data + client); }
-        else return E(unknown);
+        else return unknown;
         if (n > count) n = count;
         for (i = 0; i < count; i++) {
             u32 to = i < n ? entry[i] : (u32)no_function;
@@ -57,7 +57,7 @@ const oserror *ck_connect(u32 number, u32 *r)
         }
         if (s->id == 1) kv = (u32)s->vector; else lv = (u32)s->vector;
     }
-    if (!k) return E(unknown);
+    if (!k) return unknown;
     mem_set(k, 0, sizeof *k);
     if (l) { mem_set(l, 0, sizeof *l); l->vector = (const u32 *)lv; }
     k->lib = l;
@@ -75,7 +75,7 @@ const oserror *ck_connect(u32 number, u32 *r)
     if (moved) at += (r[5] - r[4] + 3) & ~3u;
     size = (r[6] >> 16) * 1024;
     if (size < 4096) size = 4096;
-    if (at + size > r[2]) return E(no_room);
+    if (at + size > r[2]) return no_room;
     c = (struct chunk *)at;
     mem_set(c, 0, sizeof *c);
     c->mark = CHUNK_MARK;
@@ -160,8 +160,8 @@ void ck_start(const u32 *init, struct chunk *root, u8 *top, u8 *end)
     init_languages(init, &go);
     if (go) ck_jump((void *)go, top);
     {
-        static ERR(e, 0x80E60C, "No main program");
-        kn_unhandled(E(e));
+        ROM_ERROR(e, 0x80E60C, "No main program");
+        kn_unhandled(e);
     }
 }
 static void leave(void)
@@ -215,8 +215,8 @@ struct chunk *ck_more_stack(u32 size)
     else {
         c = k->alloc ? (void *)ck_call((u32)k->alloc, size, 0, 0) : c_malloc(size);
         if (!c) {
-            static ERR(full, 0x80E60D, "Stack overflow");
-            kn_unhandled(E(full));
+            ROM_ERROR(full, 0x80E60D, "Stack overflow");
+            kn_unhandled(full);
         }
         c->size = size;
         c->free = k->alloc ? k->release : c_free;

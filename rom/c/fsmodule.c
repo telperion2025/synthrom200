@@ -12,22 +12,22 @@
 #include "more.h"
 
 enum { LONGEST = 255 };
-static ERR(channel, 0xDE, "Bad file handle");
-static ERR(at_end, 0xDF, "End of file");
-static ERR(no_update, 0xC1, "Not open for update");
-static ERR(no_reading, 0xBD, "Not open for reading");
-static ERR(outside, 0xB7, "Outside file");
-static ERR(not_found, 0xD6, "File not found");
-static ERR(is_directory, 0xA8, "Is a directory");
-static ERR(locked, 0xC3, "Locked");
-static ERR(no_access, 0xBD, "Access violation");
-static ERR(no_handles, 0xC0, "Too many open files");
-static ERR(full, 0xC6, "Disc full");
-static ERR(bad_address, 0x1C0, "Bad address");
-static ERR(bad_rename, 0xB0, "Bad rename");
-static ERR(in_use, 0xC2, "File in use");
-static ERR(not_there, 0xFD, "This filing system can't do that");
-static ERR(bad_buffer, 0xFE, "Bad buffer size from filing system");
+ROM_ERROR(channel, 0xDE, "Bad file handle");
+ROM_ERROR(at_end, 0xDF, "End of file");
+ROM_ERROR(no_update, 0xC1, "Not open for update");
+ROM_ERROR(no_reading, 0xBD, "Not open for reading");
+ROM_ERROR(outside, 0xB7, "Outside file");
+ROM_ERROR(not_found, 0xD6, "File not found");
+ROM_ERROR(is_directory, 0xA8, "Is a directory");
+ROM_ERROR(locked, 0xC3, "Locked");
+ROM_ERROR(no_access, 0xBD, "Access violation");
+ROM_ERROR(no_handles, 0xC0, "Too many open files");
+ROM_ERROR(full, 0xC6, "Disc full");
+ROM_ERROR(bad_address, 0x1C0, "Bad address");
+ROM_ERROR(bad_rename, 0xB0, "Bad rename");
+ROM_ERROR(in_use, 0xC2, "File in use");
+ROM_ERROR(not_there, 0xFD, "This filing system can't do that");
+ROM_ERROR(bad_buffer, 0xFE, "Bad buffer size from filing system");
 
 /* ---- the routines of the module ---- */
 
@@ -36,7 +36,7 @@ static err call(fsystem *s, u32 which, u32 *r)
 {
     u32 raised = RAISED;
     err e;
-    if (is_device(s) ? which == FUNC : s != &desk_device && !s->entry[which]) return E(not_there);
+    if (is_device(s) ? which == FUNC : s != &desk_device && !s->entry[which]) return not_there;
     e = is_device(s) ? device_call(s, which, r) : s == &desk_device ? desk_call(which, r)
       : fs_enter(s->entry[which], s->private, r);
     RAISED = raised;                            /* those it has dealt with */
@@ -160,13 +160,13 @@ static err whole_file(swi_frame *f, fsystem *s, path *p)
             return 0;
         case 6:
             if (!r[0]) { f->r0 = 0; return 0; }
-            if (r[5] & LOCKED) return E(locked);
+            if (r[5] & LOCKED) return locked;
             break;
         case 8:
             if (r[0] == FILE) return fs_exists;
             break;
         case 9: case 18:
-            if (!r[0]) return E(not_found);
+            if (!r[0]) return not_found;
             at = why == 18 ? load & 0xFFF : stamped(r[2]) ? r[2] >> 8 & 0xFFF : 0xFFD;
             if (why == 9 || !stamped(r[2])) load = fs_time(&exec);
             else load = r[2], exec = r[3];
@@ -175,17 +175,17 @@ static err whole_file(swi_frame *f, fsystem *s, path *p)
             why = 1;
             break;
         case 255:
-            if (!r[0]) return E(not_found);
-            if (r[0] == DIRECTORY) return E(is_directory);
-            if (!(r[5] & 0x11)) return E(no_access);
+            if (!r[0]) return not_found;
+            if (r[0] == DIRECTORY) return is_directory;
+            if (!(r[5] & 0x11)) return no_access;
             if (exec & 0xFF) {
                 load = r[2];
-                if (stamped(load)) return E(bad_address);
+                if (stamped(load)) return bad_address;
             }
             break;
         default:                                /* 0, 7, 10 and 11: a new file */
-            if (r[0] == DIRECTORY) return E(is_directory);
-            if (r[0] && r[5] & LOCKED) return E(locked);
+            if (r[0] == DIRECTORY) return is_directory;
+            if (r[0] && r[5] & LOCKED) return locked;
             if (why >= 10) {
                 at = load & 0xFFF;
                 load = fs_time(&exec) | at << 8;
@@ -239,7 +239,7 @@ static err on(stream *o, u32 which, u32 *r)
 {
     err e;
     r[1] = o->inner;
-    if (o->flags & BUSY) return E(in_use);        /* it does not call itself */
+    if (o->flags & BUSY) return in_use;        /* it does not call itself */
     o->flags |= BUSY;
     e = call(o->s, which, r);
     o->flags &= ~BUSY;
@@ -289,7 +289,7 @@ static err ensure(stream *o, u32 n)
     if (n <= o->allocated) return 0;
     if ((e = args(o, 7, up(o, n), 0, r))) return e;
     o->allocated = r[2];
-    return r[2] < n ? E(full) : 0;
+    return r[2] < n ? full : 0;
 }
 /* Zeros up to there */
 static err extend(u32 i, u32 to)
@@ -349,8 +349,8 @@ static err transfer(u32 i, int write, u8 *p, u32 n)
 }
 static err may(stream *o, u32 what)
 {
-    if (o->flags & IS_DIR) return E(is_directory);
-    return o->flags & what ? 0 : what == MAY_READ ? E(no_reading) : E(no_update);
+    if (o->flags & IS_DIR) return is_directory;
+    return o->flags & what ? 0 : what == MAY_READ ? no_reading : no_update;
 }
 
 static err get_byte(swi_frame *f, u32 i)
@@ -371,7 +371,7 @@ static err get_byte(swi_frame *f, u32 i)
         end = r[8] & CARRY;
     }
     if (end) {
-        if (SLOT(i, 0) == PAST_END) return E(at_end);
+        if (SLOT(i, 0) == PAST_END) return at_end;
         SLOT(i, 0) = PAST_END;
         f->lr |= CARRY;
         return 0;
@@ -470,7 +470,7 @@ static err file_args(swi_frame *f, u32 i)
         if (!o->size) {
             if ((e = args(o, 1, to, 0, r))) return e;
         } else {
-            if (to > EXTENT(i) && !(o->flags & MAY_WRITE)) return E(outside);
+            if (to > EXTENT(i) && !(o->flags & MAY_WRITE)) return outside;
             if ((e = extend(i, to))) return e;
             POINTER(i) = to;
         }
@@ -517,7 +517,7 @@ static void status(swi_frame *f)
                    | (o->flags & CHANGED ? 1 << 8 : 0) | (o->flags >> 31) << 7
                    | (o->flags >> 27 & 15) << 3;
         } else {
-            info = SLOTS << 8 | (WORD(0x5200 + 8 * i) >> 29 == 7 ? RAMFS : ADFS);
+            info = SLOTS << 8 | disc_system(WORD(0x5200 + 8 * i));
             state |= 1 << 6 | (WORD(RECORD(i)) & 1) << 7 | (WORD(RECORD(i)) & 2) << 7;
         }
     }
@@ -531,7 +531,7 @@ static err close_stream(u32 i)
     stream *o = STREAM(i);
     u32 r[9], load = 0, exec = 0, stamp;
     err e, first = 0;
-    if (o->flags & BUSY) return E(in_use);
+    if (o->flags & BUSY) return in_use;
     if (EXEC_FILE == i + 1) EXEC_FILE = 0;
     if (SPOOL_FILE == i + 1) SPOOL_FILE = 0;
     if (PRINTER_FILE == i + 1) PRINTER_FILE = 0;
@@ -572,14 +572,14 @@ static err open_stream(swi_frame *f, fsystem *s, path *p)
     if (!(s->info & OPEN_ANY)) {
         if ((e = look(s, p, r))) return e;
         if (!r[0] && how != 1) goto none;
-        if (r[0] == DIRECTORY && (how || f->r0 & 4)) return E(is_directory);
+        if (r[0] == DIRECTORY && (how || f->r0 & 4)) return is_directory;
         if (r[0] == FILE) {
-            if (how && r[5] & LOCKED) return E(locked);
-            if (!(r[5] & (how ? 0x22 : 0x11))) return E(no_access);
+            if (how && r[5] & LOCKED) return locked;
+            if (!(r[5] & (how ? 0x22 : 0x11))) return no_access;
         }
     }
     for (i = 0; i < SLOTS && SLOT(i, 0); i++) ;
-    if (i == SLOTS) return E(no_handles);
+    if (i == SLOTS) return no_handles;
     o = STREAM(i);
     mem_set(o, 0, sizeof *o);
     o->flags = BUSY;
@@ -608,13 +608,13 @@ static err open_stream(swi_frame *f, fsystem *s, path *p)
     if (r[2] && (r[2] & (r[2] - 1) || r[2] < 64 || r[2] > 1024)) {
         o->size = 0;
         close_stream(i);
-        return E(bad_buffer);
+        return bad_buffer;
     }
     if (how == 1) o->flags |= CHANGED;
     f->r0 = i + 1;
     return 0;
 none:
-    if (f->r0 & 8) return E(not_found);
+    if (f->r0 & 8) return not_found;
     f->r0 = 0;
     return 0;
 }
@@ -744,7 +744,7 @@ static err file_call(swi_frame *f)
         }
         return e;
     }
-    if (i >= SLOTS || !SLOT(i, 0)) return E(channel);
+    if (i >= SLOTS || !SLOT(i, 0)) return channel;
     if (SLOT(i, 1) != IN_MODULE) return number == OS_Args && f->r0 == 6 ? more_size(f) : 0;
     if (number == OS_Find) e = close_stream(i);
     else if (number == OS_Args) e = file_args(f, i);
@@ -809,12 +809,12 @@ static err rename(const char *from, const char *to)
     fsystem *s = take_name(from, &p, 0, &e);
     u32 r[9];
     if (e) return e;
-    if (take_name(to, &q, 0, &e) != s || !s) return e ? e : E(bad_rename);
+    if (take_name(to, &q, 0, &e) != s || !s) return e ? e : bad_rename;
     if (e) return e;
     if (wildcards(p.text) || wildcards(q.text)) return fs_bad_name;
     if ((e = look(s, &p, r))) return e;
-    if (!r[0]) return E(not_found);
-    if (r[5] & LOCKED) return E(locked);
+    if (!r[0]) return not_found;
+    if (r[5] & LOCKED) return locked;
     if ((e = look(s, &q, r))) return e;
     if (r[0] && !fs_same(from, to, 0)) return fs_exists;
     r[0] = 8;
@@ -823,7 +823,7 @@ static err rename(const char *from, const char *to)
     r[6] = (u32)p.special;
     r[7] = (u32)q.special;
     if ((e = call(s, FUNC, r))) return e;
-    return r[1] ? E(bad_rename) : 0;
+    return r[1] ? bad_rename : 0;
 }
 /* name = a command, args = what follows it.  Returns 0 if it is not about a
  * module, 1 if it has been done, DONE, NOT_NOW if there is no such command, or

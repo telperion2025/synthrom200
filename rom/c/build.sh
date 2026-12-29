@@ -37,7 +37,7 @@ for name in basicmod calls crt basic expr call tokens assembler fp kernel vducod
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \
-            graphmod colour draw hourglass adfsmod fscontrol fsmodule \
+            graphmod colour draw hourglass adfsmod discop created backup fscontrol fsmodule \
             commandmod utility country fscommand debugmod debug disasm spritemod sprite deskmod deskfs; do
     if [ -f "$name.S" ]; then
         ${TOOLS}as -mcpu=arm2 -o "$tmp/$name.o" "$name.S"
