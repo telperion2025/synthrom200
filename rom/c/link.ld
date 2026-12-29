@@ -46,7 +46,8 @@ SECTIONS
     .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.*) }
     ASSERT(. <= 0x03874400, "the C code in gap 4 is too large")
     . = 0x0387A900;
-    .gap5 : { */sprite.o(.text .text.* .rodata .rodata.*) */path.o(.text .text.* .rodata .rodata.*) }
+    .gap5 : { */sprite.o(.text .text.* .rodata .rodata.*) */path.o(.text .text.* .rodata .rodata.*) 
+            */basic.o(.text.unlikely.list_variables .text.unlikely.renumber) }
     ASSERT(. <= 0x0387BA00, "the C code in gap 5 is too large")
     . = HIGH;
     .high : {
