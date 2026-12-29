@@ -203,13 +203,13 @@ err more_names(swi_frame *f)
     char name[256], full[256];
     err e;
     if (f->r0 == 5 || f->r0 == 7) {
-        const char *s = f->r0 == 5 ? disc_called(CSD >> 29)
-                      : k_read_dir(LIBRARY ? LIBRARY : 2) ? (const char *)0x4D18 : "";
+        const char *s = f->r0 == 5 ? disc_called(k_csd() >> 29)
+                      : k_read_dir(LIBRARY ? k_get_dir(1) : 2) ? (const char *)0x4D18 : "";
         for (n = 0; s[n] > ' '; n++) ;
         if (f->r0 == 7) *to++ = 0;
         *to++ = n;
         mem_copy(to, s, n);
-        to[n] = f->r0 == 5 ? disc_option(CSD >> 29) : 0;
+        to[n] = f->r0 == 5 ? disc_option(k_csd() >> 29) : 0;
         f->lr &= ~CARRY;
         return (err)1;
     }

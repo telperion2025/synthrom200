@@ -9,10 +9,10 @@ teletext -fno-expensive-optimizations -fno-tree-forwprop -fno-tree-pre -ftree-si
 config -fno-tree-forwprop -fno-tree-tail-merge -fno-if-conversion -fno-guess-branch-probability
 sprops -fno-expensive-optimizations -fno-tree-pre -fno-if-conversion -fshrink-wrap -ftree-sink
 path -ftree-loop-optimize -fno-tree-tail-merge -fno-if-conversion -fira-algorithm=priority
-disc -fno-tree-forwprop -fno-tree-tail-merge -fno-inline-small-functions -fno-expensive-optimizations -fcaller-saves -ftree-sink -fira-algorithm=priority -fno-tree-fre -ftree-loop-optimize
+disc -fno-inline-small-functions -fno-tree-forwprop -fno-tree-tail-merge -fno-forward-propagate -fno-expensive-optimizations -fno-tree-fre -fira-algorithm=priority -fcaller-saves -ftree-sink -ftree-loop-optimize
 hard -fno-tree-forwprop -fno-tree-pre -fno-expensive-optimizations -ftree-sink
 floppy -fno-tree-forwprop -fno-tree-pre -fno-expensive-optimizations -fno-forward-propagate
-newmap -fipa-pta -fno-expensive-optimizations -fno-tree-forwprop -fira-algorithm=priority -fno-tree-fre -fno-tree-tail-merge
+newmap -fno-expensive-optimizations -fno-tree-tail-merge -fipa-pta -fno-tree-fre -fshrink-wrap
 ramdisc -fno-tree-fre -fno-tree-tail-merge
 wimp -ftree-loop-optimize -ftree-sra -fno-tree-ter -fno-guess-branch-probability
 wimpwin -fno-tree-fre -fipa-pta -fno-expensive-optimizations -fno-forward-propagate -fno-tree-forwprop -fno-section-anchors -fcaller-saves
@@ -22,7 +22,7 @@ printer -fno-inline-small-functions -fno-tree-pre -fno-tree-ter -fno-section-anc
 serial -fno-tree-fre -fno-tree-tail-merge -fno-tree-ter -ftree-loop-optimize -fno-section-anchors
 redirect -fno-forward-propagate -fno-tree-ter -fno-tree-pre -fira-algorithm=priority -fno-guess-branch-probability -fno-section-anchors
 keys -fno-tree-pre -fno-tree-ter -fira-algorithm=priority -fno-forward-propagate
-more -fira-algorithm=priority -ftree-loop-optimize -fno-tree-forwprop
+more -ftree-loop-optimize -fno-tree-forwprop -fira-algorithm=priority
 hooks -fno-tree-ter -fno-tree-pre -fipa-pta -fno-section-anchors
 manager -fno-inline-small-functions -fno-tree-fre -fira-algorithm=priority -fno-if-conversion -fno-tree-tail-merge -fno-forward-propagate -fno-section-anchors -fshrink-wrap
 palette -ftree-loop-optimize -fno-tree-forwprop -ftree-sink
@@ -37,15 +37,15 @@ clibio -fno-tree-fre -fno-tree-forwprop -ftree-sink -fno-if-conversion -fno-tree
 clibfmt -fno-tree-vrp -fno-expensive-optimizations -fno-if-conversion -fipa-pta
 clibtime -fno-tree-forwprop -fno-tree-fre -fno-if-conversion -ftree-loop-optimize -fipa-pta -fira-algorithm=priority
 clibmath -fno-guess-branch-probability -fno-tree-vrp -fno-ivopts
-font -fno-expensive-optimizations -fno-tree-tail-merge -ftree-loop-optimize -fipa-pta
-fontdraw -fno-tree-pre -fno-expensive-optimizations -fno-tree-fre -fipa-pta -fno-if-conversion -ftree-sra
+font -fno-tree-tail-merge -fno-expensive-optimizations -fipa-pta -fira-algorithm=priority -ftree-loop-optimize
+fontdraw -fno-tree-pre -fno-expensive-optimizations -fcaller-saves -fno-if-conversion -ftree-sra -fno-tree-fre
 colour -ftree-sra -fcaller-saves -fira-algorithm=priority -fno-tree-pre -fipa-pta
 draw -ftree-sra -ftree-sink -fipa-pta -fno-tree-pre -fno-expensive-optimizations -fno-inline-small-functions -fcaller-saves
 hourglass -fno-section-anchors
 discop -fno-tree-vrp -fno-tree-pre -fira-algorithm=priority -fno-if-conversion
-created -ftree-loop-optimize -fno-tree-pre -fno-tree-ter
+created -fno-tree-forwprop -fno-tree-pre
 backup -ftree-loop-optimize -fno-tree-vrp -fno-inline-small-functions -fno-if-conversion -fno-tree-fre -fno-tree-forwprop -fno-gcse
-fscontrol -fno-tree-forwprop -fno-if-conversion -fno-tree-fre -fno-tree-tail-merge -ftree-sink -fcaller-saves -ftree-sra
+fscontrol -fno-tree-forwprop -fno-if-conversion -fno-tree-ter -fno-tree-fre -fno-tree-tail-merge -fcaller-saves -ftree-sink -ftree-sra
 fsmodule -fno-tree-forwprop -fno-tree-ter -fno-tree-pre -ftree-sink -fno-if-conversion -fipa-pta
 utility -fno-expensive-optimizations -fno-if-conversion -fno-tree-pre -fno-tree-forwprop
 podule -fno-tree-pre -ftree-sink
@@ -58,3 +58,5 @@ deskfs -fno-if-conversion -fno-tree-vrp -fcaller-saves
 call -fno-tree-forwprop -fno-tree-fre -fno-tree-tail-merge -fno-if-conversion -ftree-loop-optimize -fipa-pta
 tokens -ftree-loop-optimize -fcaller-saves -fno-tree-forwprop -ftree-sink
 assembler -fno-tree-forwprop -ftree-sink -fno-expensive-optimizations
+gs -fno-tree-forwprop -ftree-sink -fno-tree-pre
+cache -ftree-sra -fshrink-wrap -fno-tree-vrp -fno-forward-propagate -ftree-sink

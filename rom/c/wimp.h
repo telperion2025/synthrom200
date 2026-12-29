@@ -155,6 +155,7 @@ typedef struct {
     int exiting;
     const u8 *template;                         /* file read by Wimp_OpenTemplate */
     u32 template_size;
+    u32 *look[4], looked;                       /* the desktop's own windows: changed_look() */
 } wimp_state;
 extern wimp_state *W;
 #define ENV       ((u32 *)0x17A0)
@@ -172,6 +173,8 @@ void  post(task *t, int reason, const u32 *data, u32 words);
 err   send_message(int reason, const u32 *block, u32 to, int icon, u32 *got);
 task *task_of(u32 handle);
 int   wild(const char *pattern, const char *name);
+enum { LOOK_DIRECTORY, LOOK_SAVE, LOOK_TASKS, LOOK_ERROR };
+void  changed_look(u32 which, u32 *block, u32 kept);    /* wimp.c */
 
 err   wimp_sprites_command(const char *s);
 err   wimp_palette_command(const char *s);

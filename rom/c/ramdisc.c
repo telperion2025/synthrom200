@@ -14,7 +14,7 @@
 #define LIBRARY    WORD(0x1FB0)
 
 /* The current directory of the filing system that is not the current one. */
-static u32 others[3] __attribute__((section(".kernel_bss")));
+static u32 others[2] __attribute__((section(".kernel_bss")));
 /* No filing system is selected while CSD is 0 and this is not: 1 + CSD then. */
 static u32 none __attribute__((section(".kernel_bss")));
 
@@ -43,19 +43,22 @@ void ram_disc_gone(void)
     fs_forget(1);
 }
 
-/* *RAM and *ADFS: the current directory is on the RAM disc, or not -> 0 if
+/* *RAM and *ADFS: the current directory is on a disc of that group -> 0 if
  * there is none. */
 u32 k_filing_system(u32 ram)
 {
-    u32 was;
-    if (ram && !hard_ready(8 - ram)) return 0;
+    u32 was, group;
+    if (ram == 1 ? !hard_ready(7) : ram && !created_there(ram)) return 0;
     if (fs_is_none()) CSD = none - 1;
     none = 0;
     was = CSD;
     fs_selected();
-    if (fs_group(was) == ram) return 1;
-    others[fs_group(was)] = was;
+    group = csd_group();
+    if (group == ram) return 1;
+    if (group > 1) created_leave(was, UNIT_OF(UNIT_OF_CSD));
+    else others[group] = was;
     CSD = other_directory(ram);
+    UNIT_OF(UNIT_OF_CSD) = CREATED_UNIT;
     return 1;
 }
 /* OS_FSControl 14 with 0: names without a filing system are errors until one
@@ -69,12 +72,13 @@ int fs_is_none(void) { return none && !CSD; }
 /* Where names of that filing system start if it is not the current one. */
 u32 other_directory(u32 ram)
 {
-    return others[ram] ? others[ram] : ram ? (8 - ram) << 29 | 2 : 2;
+    if (ram > 1) return created_directory(ram);
+    return others[ram] ? others[ram] : ram ? 7u << 29 | 2 : 2;
 }
 /* That filing system is not there any more. */
 void fs_forget(u32 ram)
 {
-    if (fs_group(CSD) == ram) CSD = other_directory(0);
-    if (fs_group(LIBRARY) == ram) LIBRARY = 0;
-    others[ram] = 0;
+    if (csd_group() == ram) CSD = other_directory(0);
+    directories_forget(ram);
+    if (ram == 1) others[1] = 0;
 }

@@ -76,24 +76,45 @@ void ram_disc_forget(void);                     /* ramdisc.c */
 void ram_disc_gone(void);
 u32 ram_disc_size(void);                        /* bytes */
 u32 ram_disc_sectors(u32 write, u32 sector, u8 *p, u32 n);
-/* The filing systems of discs here: 0 ADFS, 1 the RAM disc, drive 7, and 2 that
- * of created.c, drive 6 */
-static inline u32 fs_group(u32 sector) { return sector >> 29 == 7 ? 1 : sector >> 29 == 6 ? 2 : 0; }
-u32 other_directory(u32 ram);
-void fs_forget(u32 ram);
-u32 created_number(void);
+/* The filing systems of discs here, called groups: 0 ADFS, 1 the RAM disc, drive
+ * 7, and from 2 on those of created.c, drive 6: 8 for each, its units.  Which
+ * unit is drive 6 now, and which was it for the current directory and others:
+ * OC_CREATED of ../oscalls.h */
+#define CREATED_UNIT BYTE(0x5D7D)
+#define ON_CREATED (6u << 29)
+enum { UNIT_OF_CSD, UNIT_OF_LIB, UNIT_OF_URD, UNIT_OF_BACK };
+#define UNIT_OF(w)   BYTE(0x5D5C + (w))
+#define FILE_UNIT(i) WORD(0x5300 + 32 * (i) + 24)       /* OF_UNIT: of an open file */
+static inline u32 fs_group(u32 sector)
+{
+    return sector >> 29 == 7 ? 1 : sector >> 29 == 6 ? 2 + (CREATED_UNIT >> 3) : 0;
+}
+u32 k_csd(void);                                /* disc.c: chooses its unit */
+u32 k_get_dir(u32 which);
+u32 csd_group(void);
+u32 other_directory(u32 group);
+void fs_forget(u32 group);
+void directories_forget(u32 group);
+int created_there(u32 group);
+u32 created_number(u32 group);
+const char *created_name(u32 group);
 u32 created_drive(void);
 u32 created_error(void);
+u32 created_step(void);
 const u8 *created_record(void);
-int created_is(u32 word);
-void created_drives(u32 *r);
-int created_called(const char *s, u32 n);
+u32 created_group(u32 word);
+void created_drives(u32 *r, u32 group);
+u32 created_called(const char *s, u32 n);
+void created_choose(u32 unit);
+int created_choose_drive(u32 group, u32 d);
+u32 created_directory(u32 group);
+void created_leave(u32 dir, u32 unit);
 int created_ready(void);
 int created_transfer(u32 write, u32 sector, u8 *p, u32 n);
 void created_begin(u32 word);
 void created_end(u32 word);
-void created_reset(void);
-u32 k_filing_system(u32 ram);
+void created_reset(u32 soft);
+u32 k_filing_system(u32 group);
 void fs_none(void);
 int fs_is_none(void);
 void fs_reset(u32 soft);                        /* fscontrol.c */
@@ -125,6 +146,11 @@ void floppy_look(u32 sector);
 void floppy_image(u8 *p);                      /* drive 6 is there; 0: no more */
 int new_disc(u32 d, u32 total, u32 is_new, const char *name);   /* disc.c */
 void disc_changed(u32 d);
+u32  disc_sectors(u32 write, u32 sector, u8 *p, u32 n);         /* hard.c */
+u32  cache_sectors(u32 write, u32 s, u8 *p, u32 n);     /* cache.c */
+u32  cached(u32 kind, u32 write, u32 s, u8 *p, u32 n);
+void cache_start(void);
+void sectors_forget(u32 d);
 void disc_written(u32 d);                       /* by something else */
 int disc_find(const char *s, u32 ram);
 u32 disc_root(u32 d);

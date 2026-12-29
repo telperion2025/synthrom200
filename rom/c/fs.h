@@ -69,7 +69,7 @@ u32 word_length(const char *s);
 const char *no_spaces(const char *s);
 err keep(oserror *to, err e);
 u32 disc_system(u32 sector);
-#define CREATED_NAME ((const char *)0x5D60)       /* of created.c */
+u32 file_system(u32 i);
 u32 fs_for_command(const char **s, err *e);
 void fs_after_command(u32 state);
 u32 fs_prefix(const char *s, const char **name, u32 *n, const char **special);

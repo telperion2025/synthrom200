@@ -105,9 +105,11 @@ static void md_name_table(uint32_t *rom)
 static const struct { uint32_t at, end; const uint32_t *code; size_t size; } c_parts[] = {
     { CI_BASE, CI_END, c_image, sizeof c_image }, { CI_LOW, CI_LOW_END, c_low, sizeof c_low },
     { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { CI_GAP1, 0x72000u, c_gap1, sizeof c_gap1 },
-    { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 },
+    { CM_TABLE_END, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 },
     { 0x72100u, 0x74400u, c_gap4, sizeof c_gap4 },
-    { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 } };
+    { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 }, { 0x74E00u, 0x75000u, c_gap6, sizeof c_gap6 },
+    { 0x75A20u, 0x75E00u, c_gap7, sizeof c_gap7 }, { 0x76100u, 0x76400u, c_gap8, sizeof c_gap8 },
+    { OC_ERRORS_END, OC_DEFAULT, c_gap9, sizeof c_gap9 } };
 static void md_c_image(uint32_t *rom, uint32_t end)
 {
     if (getenv("SIZES")) fprintf(stderr, "code ends at %X\n", end - ROM_BASE_ADDR);
@@ -377,12 +379,7 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     /* Raises error r12 (E_*).  Z clear. */
     L("md_error");
     PUSH(0x4000u);
-    I(A_MOV_LSL(1, 12, 5));
-    I(A_ADD_REG_LSL(1, 1, 12, 2));
-    ROMADDR(0, OC_ERRORS);
-    I(A_ADD_REG(1, 1, 0));
-    I(A_LDR_POST(0, 1, 4));
-    CALL("x_raise");
+    CALL("x_raise_number");
     I(A_CMP_IMM(13, 0));
     POP(0x8000u);
 

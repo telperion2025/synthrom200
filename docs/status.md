@@ -45,7 +45,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   size of the module area, the screen, the sprite area and the RAM disc, and the
   module area
   grows by itself when no program outside the desktop is in the way.
-  `*Configure SystemSize` is only kept. The screen is the first memory of the
+  `*Configure SystemSize` is only kept, and area 0 of `OS_ChangeDynamicArea`
+  cannot change: this ROM has no system heap, as its own variables are at fixed
+  places and its blocks in the module area. The screen is the first memory of the
   machine, at physical &2000000, as in RISC OS 2: games count on that.
   512 KB machines are not supported (Arculator has no 4 KB CAM decode).
 - **Exceptions:** the ARM2 vector table is complete: undefined instruction,
@@ -64,9 +66,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `Data` and those of the network, and they have an effect: `Country`, `Mode`, `TV`, `Sync`, `Scroll`, `Caps`, `ShCaps`,
   `Loud`, `SoundDefault`, `MouseStep`, `FileSystem`, `Drive`, `Dir`, `Step`,
   `HardDiscs`, `DumpFormat`, `SpriteSize`, `FontMax` to `FontMax5`, `WimpMode`,
-  `WimpFlags` (which drags show the whole window, and the beep) and others. Only
-  `ADFSbuffers` and `ADFSDirCache` are just kept. As in RISC OS 2 most work from the
-  next reset on.
+  `WimpFlags` (which drags show the whole window, and the beep) and others. As in
+  RISC OS 2 most work from the next reset on.
 - **Break:** Break is the same as Escape; with Shift or Ctrl it starts the ROM
   again. `OS_Byte` 247 changes that.
 - **Resets** (`rom/reset.h`): Shift-Break and the reset switch give a soft
@@ -93,10 +94,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   interrupts. ErrorV, InsV, RemV, CnpV, UKVDU23V, UKPLOTV and DrawV are
   called too (`rom/c/hooks.c`), but KeyV is not.
 - **Other kernel calls:** the RISC OS 2 calls up to &5D exist.
-  `OS_ReadVduVariables` 166 and 171, addresses inside the VDU driver, answer 0.
-- **Calls that are left out:** `C_Control`, `WaveSynth_Load`, `Shell_Create` and
+- **Calls that are left out:** `WaveSynth_Load`, `Shell_Create` and
   `Shell_Destroy` are named in the index of the manuals, but have no public
-  description. `Font_MakeBitmap` gives an error. `Sound_QRemove`,
+  description. `Sound_QRemove`,
   `Sound_QSDispatch` and `Sound_QInterface` are for the scheduler itself and
   do nothing.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
@@ -131,7 +131,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
   `Sys$Time` and `Sys$Year` give the clock, and setting them sets it.
-  `OS_GSInit` and `OS_GSRead` work on up to 256 characters. Variables can be
+  `OS_GSInit` and `OS_GSRead` work on strings of any length. Variables can be
   code, which is called to read and to set them (`rom/c/more.c`).
 - **Starting things** (`rom/start.h`): a program is looked for along
   `Run$Path` (`,%.`, here and in the library, if it is not set). Naming a
@@ -165,8 +165,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   runs it. `*RMTidy` moves the modules together. `*Modules` and
   `*ROMModules` list the parts of this ROM too; `*Unplug` turns one off, also after a
   reset, until `*RMReInit` or `*RMInsert`. `*RMFaster` is accepted but copies
-  nothing. A module's own SWI decoding code is not
-  called; its name table is. Checked with a module made for the purpose
+  nothing, because the modules of this ROM work only at their own addresses. A module's own SWI decoding
+  code is called as well as its name table. Checked with a module made for the purpose
   (`TestMod` in `progs.py`), not yet with a real one.
 - **Other calls** (`rom/calls.h`): `OS_Heap` 0-6, `OS_HeapSort`,
   `OS_ReadArgs`, `OS_PrettyPrint`,
@@ -180,8 +180,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Service calls:** the ROM issues those of RISC OS 2 for errors, unknown
   `OS_Byte`, `OS_Word`, `*Help`, `*Configure` and `*Status`, changes of mode, resets, FIQs,
   filing systems, the desktop and the filer. It does not issue the ones for Econet,
-  `Service_Sound`, `Service_FSRedeclare`, `Service_Print` or
-  `Service_ClaimFIQinBackground`.
+  `Service_Print`, which is for internal use, or `Service_ClaimFIQinBackground`, as nothing here
+  works in the background with FIQs.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
   14 and 15 work, and `*Set Sys$Year 2026`, `*Set Sys$Date 25 Dec` and
@@ -209,8 +209,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   RISC OS 3 Programmer's Reference Manual: files can be in several pieces, and
   small ones can share a block. The second copy of the map is used if the first
   is damaged. Not done: formatting a disc that has damaged places, sharing by
-  the files that this ROM makes (each takes 2K at least on a floppy), and
-  `*Compact` (it does nothing there). Tried with images of five
+  the files that this ROM makes (each takes 2K at least on a floppy). `*Compact`
+  puts the files and directories without a gap at the start, in one piece each, as
+  far as the zones and damaged places allow. Tried with images of five
   real floppies of 1990 to 1994 (they are not in this repository): the ROM
   copied all 108 files right, and wrote to copies of the discs. They showed
   that the check byte of a directory leaves out the byte before the tail,
@@ -272,11 +273,19 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Filing systems made with FileCore** (`rom/c/created.c`): `FileCore_Create` makes
   one for the discs of a module, as that of an expansion card, which has only to
   read and write sectors. It ends when the module kills the instance
-  `FileCore%<name>`. Differences: there can be one of them, with one drive, the
-  first hard disc or else drive 0; nothing is transferred in the background;
-  floppy discs in E format do not work there; there is no icon for it, but the
+  `FileCore%<name>`. Up to 8 can be there at once, each with floppy drives 0 to 3 and
+  hard discs 4 to 7, in all formats. Limits: discs of up to 512 MB; in E format
+  files that start after the first 64 MB are not found; nothing is transferred in
+  the background. There is no icon for it, but the
   RISC OS 2 filing systems bring their own. Tried only with a module of the
   tests, as Arculator's cards need ROMs that are not part of this project.
+- **Sectors kept in memory** (`rom/c/cache.c`): those of open files, as many
+  kilobytes as `*Configure ADFSbuffers` says, and of directories, as `ADFSDirCache`
+  says. 0 buffers is none; 1 buffer and 0K for directories, the defaults, stand for 4K each on a
+  machine with 1 MB and 16K each on others. A part of a file that is read brings the
+  rest of its kilobyte. What is written goes to the disc at once. As nothing tells
+  when a floppy disc is changed, its sectors count only for a second after the
+  drive was used.
 - **Discs by name**: if a disc with that name has been used but is not in a
   drive, programs get `OS_UpCall` 1 or 2 and may ask for it. If they do not, the
   desktop does: "Please insert disc". On the command line it is an error.
@@ -400,8 +409,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **DeskFS** (`rom/c/deskfs.c`): `*DeskFS` and the files
   `DeskFS:Templates.Filer`, `Palette`, `Switcher` and `Wimp`, to be copied and
   changed. `Wimp$Path` is `DeskFS:` after a reset. Their windows are those of this
-  ROM, not Acorn's. The desktop itself does not read them, so a changed copy
-  in `Wimp$Path` does not change its own windows.
+  ROM, not Acorn's. When `Wimp$Path` is something else, the desktop reads its
+  windows from there as it starts: the size, flags, colours, title and icons of a
+  changed copy count, but not a different number of icons.
 
 ## Expansion cards
 
@@ -503,10 +513,13 @@ with `LOCAL` and `RETURN` parameters, local arrays, whole-array arithmetic,
 local error handlers, `SYS`, `LIBRARY`, graphics statements and the assembler
 for the ARM2 and `SWP`. Known differences:
 
-- `CRUNCH` does nothing.
+- `CRUNCH` takes the bits of the manual: spaces before (0) and in (1) statements, REMs but
+  for the first line (2), empty statements (3) and lines (4), but not lines that the
+  program goes to. Names are not made shorter.
 - `EDIT`, `TWIN` and `TWINO` give the program to an editor as text in memory, as
-  they should, but there is no editor in the ROM. How a command is told where
-  that text is, `@start,end`, is this project's own.
+  they should, but there is no editor in the ROM. The text is given as
+  `@start,end`, the form in which the manual lets an editor start BASIC; how an
+  editor is to be started has no public description.
 - `CALL` gives machine code its parameters and BASIC's own routines (`BCall`
   tests it). An element of an array of strings takes 8 bytes, not 5.
 - It is about three times slower than real BASIC V would be; reals are the
@@ -560,7 +573,8 @@ project's own.
 
 `BWimp` and `BDesk` in `scripts/camp/basic` test the desktop; `BDesk` moves the mouse.
 
-Missing: sprites for the tools of windows, and the network.
+Missing: the network. Sprites for the tools of windows (`*ToolSprites`) are new in RISC
+OS 3; the manual says that RISC OS 2 draws them itself.
 
 ## Fonts
 
@@ -575,6 +589,12 @@ calls and of the files. There are no fonts in the ROM, as in RISC OS 2:
 - **Drawing:** outlines at any size, in 16 levels, on screens and sprites of
   every depth. Text is painted with control codes for moves, colours, fonts
   and underlining, justified, and with its background cleared.
+- **Characters as pixels:** the files `f9999x9999` and `b9999x9999` are used for their
+  size, and `Font_MakeBitmap` makes them, also with characters at quarters of
+  a pixel. `Font_SetFontMax` and `*Configure FontMax` to `FontMax5` say up to which height
+  characters are kept, have levels, come from larger pixels, and stand at quarters of a
+  pixel. 0 for `FontMax2` or `FontMax3` in the configuration means no limit here, so that
+  text is smooth without any settings.
 - **Font cache:** characters and parts of files, the ones used longest ago
   leave first. `*Configure FontSize` sets its size, 32K at least. Characters
   that take more than 8K are not kept.
@@ -584,9 +604,8 @@ calls and of the files. There are no fonts in the ROM, as in RISC OS 2:
   screen mode.
 
 Not done, or a guess: the hints of outlines (the scaffold) and paths that are
-only stroked are not used; the files `f9999x9999` and `b9999x9999` are not
-read, `Font_MakeBitmap` gives an error and `Font_SetFontMax` only keeps its
-numbers, which start as `*Configure FontMax` to `FontMax5` say; there are no `VDU 23,25`, `VDU 23,26` and `VDU 25,208`; the numbers of
+only stroked are not used; there are no `VDU 23,25`, `VDU 23,26` and `VDU 25,208`, which the
+manual of RISC OS 2 says must not be used any more; the numbers of
 the errors are not known to be those of RISC OS 2. The break of lines in icons counts letters. It has not been tried
 with Acorn's fonts, which are not free: the fonts on the test disc are drawn by
 `scripts/camp/mkfont.py`.

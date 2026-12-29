@@ -1815,6 +1815,75 @@ static COLD void renumber(void)
     }
 }
 
+/* Can a be the end of one name or number, and b the start of another?  Then a
+ * space between them stays, and in some other places. */
+static COLD int wordy(int c)
+{
+    return (u32)((c | 32) - 'a') < 26 || (u32)(c - '0') < 10 || c == '_' || c == '`' || c == '@' || c == '.'
+        || c == '&' || c == '%' || c == '$' || c == '(';
+}
+static COLD int apart(int a, int b)
+{
+    return (wordy(a) && wordy(b)) || (a == '"' && b == '"') || (a == T_TO && b == 'P')
+        || (a == T_TIME && b == '$') || a == T_FN || a == T_PROC;
+}
+/* The program gets shorter, but does the same. */
+static COLD void crunch(int what)
+{
+    enum { BEFORE = 1, WITHIN = 2, REMS = 4, STATEMENTS = 8, LINES = 16 };
+    const u8 *l, *s, *k;
+    u8 *to = page, *d, *p;
+    int n, code = 0;                            /* in the assembler */
+    find_top();
+    for (l = page; l[1] != 0xFF; l = k) {
+        int begin = 1, last = 0;
+        const u8 *const next = l + l[3];
+        const int high = l[1], low = l[2], first = l == page;
+        for (s = l + 4, d = to + 4; *s != 13; ) {
+            for (k = s; *k == ' '; k++) ;
+            if (begin) {                        /* a statement */
+                if (what & BEFORE || *k == 13) s = k;
+                if (*k == T_REM && what & REMS && !first) break;
+                if (*k == ':' && what & STATEMENTS) { s = k + 1; continue; }
+                if (*k == '[' || *k == ']') code = *k == '[';
+                begin = *k == '[' || *k == ':';
+                n = *k == '*' ? 255 : (int)(k - s) + (*k == 13 ? 0 : skip_token(k));
+            } else if (k > s) {
+                if (what & WITHIN && !code && !apart(last, *k)) { s = k; continue; }
+                n = (int)(k - s);
+            } else {
+                begin = *s == ':';
+                n = (*s == '*' && last >= T_OTHERWISE) || (code && (*s == ';' || *s == '\\')) ? 255 : skip_token(s);
+                if (code && n == 255) for (n = 1; s[n] != 13 && s[n] != ':'; n++) ;
+            }
+            if (n) last = *k == T_LINENO ? '0' : *k;
+            for (; n-- && *s != 13; ) *d++ = *s++;
+        }
+        if (what & STATEMENTS && d > to + 4 && last == ':' && d[-1] == ':' && d[-2] != T_THEN) d--;
+        to[0] = 13; to[1] = (u8)high; to[2] = (u8)low; to[3] = (u8)(d - to);
+        to = d;
+        k = next;
+    }
+    to[0] = 13; to[1] = 0xFF;
+    top = to + 2;
+    for (p = page + page[3]; what & LINES && page[1] != 0xFF && p[1] != 0xFF; ) {
+        n = p[1] << 8 | p[2];
+        if (p[3] == 4) {                        /* does the program go there? */
+            for (l = page; l[1] != 0xFF; l += l[3]) {
+                for (s = l + 4; *s != 13; s += skip_token(s))
+                    if (*s == T_LINENO && line_ref(s + 1) == n) break;
+                if (*s != 13) break;
+            }
+            if (l[1] == 0xFF) {
+                mem_copy(p, p + 4, (u32)(top - (p + 4)));
+                top -= 4;
+                continue;
+            }
+        }
+        p += p[3];
+    }
+}
+
 static COLD void list_variables(void)
 {
     int i;
@@ -1955,7 +2024,7 @@ static COLD void prompt_command(int c)
     case C_TWINO: edit(c, expr_int()); return;
     case C_LVAR: list_variables(); return;
     case C_INSTALL: library(1); return;
-    case C_CRUNCH: if (!at_end()) expr_int(); return;
+    case C_CRUNCH: crunch(at_end() ? 15 : expr_int()); clear(); jump_to(base, 2);
     case C_HELP:
         put_text("The program is from "); put_int((int)page);
         put_text(" to "); put_int((int)top);
@@ -2521,6 +2590,7 @@ static COLD void session(int how)
             if (*s) {
                 file_name(&s);
                 load_program(line);
+                if (quit_after) { crunch(15); clear(); }
                 if (go_on) { pc = page; run(); }
             }
         } else {

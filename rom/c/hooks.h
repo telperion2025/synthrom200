@@ -22,6 +22,7 @@ struct hooks {
     u32 blocks;                                 /* a program knows the colour blocks of gs.c */
     char *value;                                /* of a variable, for OS_GSRead */
     u32 length;
+    void *cache;                                /* cache.c */
 };
 #define X (*(struct hooks *)0x018001AC)
 _Static_assert(sizeof(struct hooks) <= 0x54, "no room");

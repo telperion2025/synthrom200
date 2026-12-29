@@ -789,6 +789,75 @@ static err load_template(u32 *r)
     return 0;
 }
 
+/* Wimp$Path can name other places for the files of DeskFS:Templates: the windows
+ * in those are the desktop's.  They are read once, when it starts. */
+static void read_looks(void)
+{
+    static const char is[] = "DeskFS:";
+    static const char *const file[] = { "Wimp:Templates.Filer", "Wimp:Templates.Palette",
+                                        "Wimp:Templates.Switcher", "Wimp:Templates.Wimp" };
+    static const char *const name[] = { "directory", "save", "tasks", "error" };
+    const u8 *old = W->template;
+    const u32 old_size = W->template_size;
+    char text[13];
+    u32 i, r[11] = { (u32)"Wimp$Path", (u32)text, sizeof text, 0, 3 };
+    W->looked = 1;
+    if (!swi(OS_ReadVarVal, r)) {
+        for (i = 0; i < sizeof is - 1 && i < r[2] && !((text[i] ^ is[i]) & ~0x20); i++) ;
+        if (i == r[2]) return;                  /* it is as usual */
+    }
+    for (i = 0; i < 4; i++) {
+        W->template = 0;
+        if (!open_template(file[i])) {
+            u32 *p;
+            mem_copy(text, name[i], str_len(name[i]) + 1);
+            r[1] = r[6] = 0;
+            r[5] = (u32)text;
+            if (!load_template(r) && r[6] && (p = get_room(r[1] + r[2]))) {
+                r[3] = (u32)p + r[1] + r[2];
+                r[2] = (u32)p + r[1];
+                r[1] = (u32)p;
+                r[4] = r[6] = 0;
+                if (load_template(r)) give_back(p);
+                else W->look[i] = p;
+            }
+        }
+        give_back((void *)W->template);
+    }
+    W->template = old;
+    W->template_size = old_size;
+}
+static void look_of(u32 *flags, const u32 *new_flags, u32 *data, const u32 *new_data, u32 kept)
+{
+    enum { WHAT = I_TEXT | I_SPRITE | I_INDIRECT };
+    if (kept) *flags = (*new_flags & ~WHAT) | (*flags & WHAT);
+    else {
+        *flags = *new_flags;
+        mem_copy(data, new_data, 12);
+    }
+}
+/* Makes a window of the desktop, which is about to be made, look as its template
+ * says.  Bit n + 1 of kept: icon n still shows what it did, bit 0: the title. */
+void changed_look(u32 which, u32 *b, u32 kept)
+{
+    const u32 *from;
+    u32 n;
+    if (!W->looked) read_looks();
+    if (!(from = W->look[which])) return;
+    n = b[21] < from[21] ? b[21] : from[21];
+    if (which) {                                /* a directory has the size of its list */
+        mem_copy(b, from, 16);
+        mem_copy(b + 10, from + 10, 16);
+    }
+    mem_copy(b + 7, from + 7, 12);              /* what it has, colours */
+    b[15] = from[15];
+    look_of(b + 14, from + 14, b + 18, from + 18, kept & 1);
+    for (b += 22, from += 22; n--; b += 8, from += 8) {
+        mem_copy(b, from, 16);
+        look_of(b + 4, from + 4, b + 5, from + 5, (kept >>= 1) & 1);
+    }
+}
+
 /* ---- the SWIs ---- */
 
 static err bad_window(void)

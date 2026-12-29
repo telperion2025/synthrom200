@@ -517,7 +517,7 @@ static void status(swi_frame *f)
                    | (o->flags & CHANGED ? 1 << 8 : 0) | (o->flags >> 31) << 7
                    | (o->flags >> 27 & 15) << 3;
         } else {
-            info = SLOTS << 8 | disc_system(WORD(0x5200 + 8 * i));
+            info = SLOTS << 8 | file_system(i);
             state |= 1 << 6 | (WORD(RECORD(i)) & 1) << 7 | (WORD(RECORD(i)) & 2) << 7;
         }
     }

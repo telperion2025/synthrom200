@@ -290,6 +290,7 @@ static void new_dir(const char *path)
             0x01070207, 0x000C0103, 0, -5000, 1200, 0,
             I_TEXT | I_HCENTRE | I_VCENTRE | I_INDIRECT, 10 << 12, 0, 192 | 112 << 16,
             (u32)d->path, ~0u, PATH, 0 };
+        changed_look(LOOK_DIRECTORY, block, 1);
         d->window = wimp(1, 0, block, 0, 0);
         if (d->window == ~0u) { give_back(d); return; }
         d->next = F->dirs;

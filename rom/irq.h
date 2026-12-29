@@ -45,6 +45,7 @@
 
 /* What the next reset is to know of this one: see reset.h. */
 #define RS_BASE    (RMA_BASE + 0x7F00u)
+#define RS_CREATED 0x0Cu    /* the filing systems of FileCore_Create: c/created.c */
 #define RS_MARK    0x10u    /* RS_GUARD, RS_MARKER: memory is in order; the
                              * other way round: but clear it all the same */
 #define RS_RAM     0x18u    /* its size */

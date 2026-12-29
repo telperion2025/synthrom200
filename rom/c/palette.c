@@ -260,6 +260,7 @@ static void make_windows(void)
         0x656C6170, 0x657474, 0 };              /* "palette" */
     add(P->name, "Palette");
     P->window = wimp(1, 0, (void *)colours, 0, 0);
+    changed_look(LOOK_SAVE, b, 1 << (NAME + 1) | 1 << (FILE + 1));
     P->save = wimp(1, 0, b, 0, 0);
     P->icon = wimp(2, 0, (void *)on_bar, 0, 0);
 }
@@ -268,7 +269,8 @@ static void click(const u32 *b)
     if (b[3] == P->save) {
         if (b[4] == FILE && b[2] > 15) {
             const window *w = find_window(P->save);
-            u32 q[10] = { 0, 5, w->vis.x0 + 98, w->vis.y1 - 92, w->vis.x0 + 166, w->vis.y1 - 24 };
+            const box *f = &w->icon[FILE].b;
+            u32 q[10] = { 0, 5, w->vis.x0 + f->x0, w->vis.y1 + f->y0, w->vis.x0 + f->x1, w->vis.y1 + f->y1 };
             wimp(0x10, 0, q, 0, 0);
         } else if (b[4] == OK) save_there();
     } else if (b[2] == MENU) open_menu(b[0] - 64);

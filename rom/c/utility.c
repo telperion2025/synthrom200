@@ -362,7 +362,22 @@ err go_command(const char *s)
 
 /* ---- *Help ---- */
 
-struct entry { char name[12], syntax[52]; };    /* cm_tables of ../commands.h */
+/* A command of the kernel, name, 0, its arguments, 0, as cm_tables of
+ * ../commands.h: what comes after it */
+static const char *after(const char *t)
+{
+    t += str_len(t) + 1;
+    return t + str_len(t) + 1;
+}
+void k_syntax(const char *t, char *to)          /* 100 characters */
+{
+    static const char start[] = "Syntax: *";
+    const u32 n = str_len(t), first = sizeof start - 1;
+    mem_copy(to, start, first);
+    mem_copy(to + first, t, n);
+    to[first + n] = ' ';
+    mem_copy(to + first + n + 1, t + n + 1, str_len(t + n + 1) + 1);
+}
 
 /* A text that goes on over lines and has tabs, up to a 0 */
 static void text(const char *s)
@@ -412,13 +427,13 @@ static void columns(const char *name, u32 *at)
     say_name(name, 15);
     ++*at;
 }
-static void lists(const struct entry *t, u32 count, u32 first, int files)
+static void lists(const char *t, u32 count, u32 first, int files)
 {
     const char *s, *name;
     const struct command *c;
     module *m;
     u32 i, at = 0;
-    for (i = files ? 0 : first; i < (files ? first : count); i++) columns(t[i].name, &at);
+    for (i = 0; i < count; i++, t = after(t)) if ((i < first) == files) columns(t, &at);
     for (m = LOADED; m; m = m->next) {
         if (!m->commands || (m->next && m->next->base == m->base)) continue;
         for (s = (const char *)m->commands; (c = next_command(&s, &name)); )
@@ -429,7 +444,7 @@ static void lists(const struct entry *t, u32 count, u32 first, int files)
 }
 static void module_line(module *m) { text(m->base[HELP] ? AT(m->base, HELP) : AT(m->base, TITLE)); }
 
-static err help_on(const char *s, const struct entry *t, u32 count, u32 first)
+static err help_on(const char *s, const char *t, u32 count, u32 first)
 {
     const char *p, *name;
     const struct command *c;
@@ -456,10 +471,12 @@ static err help_on(const char *s, const struct entry *t, u32 count, u32 first)
         say_line("a|b     one of them");
         say_line("A command can be cut short with a dot, such as *Mod. for *Modules.");
     }
-    for (i = 0; i < count; i++) {
-        if (!is_word(s, t[i].name)) continue;
-        head(t[i].name);
-        say_line(t[i].syntax);
+    for (i = 0; i < count; i++, t = after(t)) {
+        char syntax[100];
+        if (!is_word(s, t)) continue;
+        head(t);
+        k_syntax(t, syntax);
+        say_line(syntax);
         found = 1;
     }
     for (m = LOADED; m; m = m->next) {
@@ -492,7 +509,7 @@ static err help_on(const char *s, const struct entry *t, u32 count, u32 first)
 }
 /* t = the commands of the kernel, count of them; from first on they are not
  * about files. */
-err k_help(const char *s, const struct entry *t, u32 count, u32 first)
+err k_help(const char *s, const char *t, u32 count, u32 first)
 {
     static const char *const subjects[] = { "Commands", "FileCommands", "Modules", "Syntax" };
     char word[64];

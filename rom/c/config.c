@@ -445,6 +445,7 @@ u32 k_boot(char *line)
         }
         unplug_all();
         country_reset();
+        cache_start();
         /* the start-up options, which stay until a hard reset */
         options = RESET ? value(BOOT) ? 0 : 8 : BYTE(0x01807F23);
         BYTE(0x018006EA + 255) = options;

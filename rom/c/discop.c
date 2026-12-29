@@ -4,7 +4,7 @@
  *
  * Written from the RISC OS 2 Programmer's Reference Manual only, chapters
  * FileCore, ADFS and RamFS.  The three modules share all of this; which of them
- * is meant tells whether the drive is that of the RAM disc, drive 7 of disc.c.
+ * is meant, ram, is a group as fs_group has it: 1 is the RAM disc, drive 7 of disc.c.
  *
  * An address is in bytes, with the drive in the top three bits.
  */
@@ -158,14 +158,15 @@ static err track(u32 *r, u32 op, const shape *s, u32 drive)
 }
 static err disc_op(u32 *r, u32 ram)
 {
-    u32 op = r[1] & 15, options = r[1] >> 4 & 15, drive = ram ? RAM_DRIVE : r[2] >> 29, keep[6];
+    u32 op = r[1] & 15, options = r[1] >> 4 & 15, drive = r[2] >> 29, keep[6];
     const u8 *record = (const u8 *)(r[1] >> 6 & ~3u);
     const shape *s = (const shape *)record;
     err e;
     if (op > STEP_OUT && op != SPECIFY) return problem(0x108A0, "Unknown disc operation");
-    if (ram == 2) drive = 6;
-    if (ram ? r[2] >> 29 != (ram == 2 ? created_drive() : 0) || !hard_ready(drive) : drive > 5 || (drive > 3 && !hard_ready(drive)))
+    if (ram ? ram > 1 ? !created_choose_drive(ram, drive) || !created_ready() : drive || !hard_ready(7)
+            : drive > 5 || (drive > 3 && !hard_ready(drive)))
         return problem(0x108AC, "There is no such drive");
+    if (ram) drive = ram > 1 ? 6 : RAM_DRIVE;
     if (op == SPECIFY)
         return record && !ram && drive > 3 && hard_specify(drive, record) ? 0 : bad();
     if (drive < 4) {
@@ -241,7 +242,7 @@ static err describe(u32 *r, u32 ram)
 static err drives(u32 *r, u32 ram)
 {
     u32 d;
-    if (ram == 2) { created_drives(r); return 0; }
+    if (ram > 1) { created_drives(r, ram); return 0; }
     r[0] = ram ? 0 : config_drive();
     r[1] = ram ? (u32)hard_present(RAM_DRIVE) : config_floppies();
     for (r[2] = 0, d = 4; !ram && d < 6; d++) r[2] += hard_present(d);
@@ -306,5 +307,5 @@ err filecore_swi(u32 *r, u32 number)
 {
     if (number == 4) return structure(r);
     if (number == 1) return created_create(r);
-    return common(r, number, r[8] && created_is(r[8]) ? 2 : 0);
+    return common(r, number, created_group(r[8]));
 }

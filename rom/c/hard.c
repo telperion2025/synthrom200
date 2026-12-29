@@ -319,9 +319,14 @@ int hard_ready(u32 drive)
 /* n sectors from or to p -> 1, or 0 if there was an error. */
 u32 k_hard(u32 write, u32 sector, u8 *p, u32 n)
 {
+    if (sector & NEW_OBJECT) return k_mapped(write, sector, p, n);
+    return cache_sectors(write, sector, p, n);
+}
+/* and those of the disc itself */
+u32 disc_sectors(u32 write, u32 sector, u8 *p, u32 n)
+{
     u32 d = (sector >> 29) - 4, s = sector & 0x1FFFFFFF, per, cylinder, first, count;
     unit *u = &H.unit[d];
-    if (sector & NEW_OBJECT) return k_mapped(write, sector, p, n);
     if (sector >> 29 < 4 || d == 2) return k_floppy(write, sector, p, n);
     write = !!write;
     H.error = NOT_READY;

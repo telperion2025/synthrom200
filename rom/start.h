@@ -210,12 +210,7 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     POP(0x8000u);
     /* Raises error r12, returns r0 = 1 to the address on the stack. */
     L("st_raise");
-    I(A_MOV_LSL(1, 12, 5));
-    I(A_ADD_REG_LSL(1, 1, 12, 2));
-    ROMADDR(0, OC_ERRORS);
-    I(A_ADD_REG(1, 1, 0));
-    I(A_LDR_POST(0, 1, 4));
-    CALL("x_raise");
+    CALL("x_raise_number");
     I(A_MOV_IMM(0, 1));
     POP(0x8000u);
 
