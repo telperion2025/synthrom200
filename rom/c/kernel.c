@@ -507,7 +507,7 @@ void k_vdu23(const u8 *b)
         HOLD = ((HOLD & b[2]) ^ b[1]) & 1;
         return;
     }
-    if (b[0] - 9 < 2) {                         /* how long flashing colours last */
+    if ((u32)b[0] - 9 < 2) {                      /* how long flashing colours last */
         BYTE(0x018006EA + 204 - b[0]) = b[1];
         return;
     }
