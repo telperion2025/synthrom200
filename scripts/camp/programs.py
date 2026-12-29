@@ -31,7 +31,8 @@ def where(path, option='00 (Off)', csd='$', disc='BootCamp', lib=None, urd=None,
     """The first lines of *Cat and *Ex."""
     d = f'ADFS::{disc}.'
     return [f'Dir. {of or d}{path}  Option {option}', f'CSD  {d}{csd}',
-            f'Lib. ADFS::{lib or disc}' + '.$' * ('$' not in (lib or disc)), f'URD  ADFS::{urd}' if urd else 'URD  "Unset"']
+            'Lib. "Unset"' if lib == 'Unset' else f'Lib. ADFS::{lib or disc}' + '.$' * ('$' not in (lib or disc)),
+            f'URD  ADFS::{urd}' if urd else 'URD  "Unset"']
 NOTE = 'Note        WR/     Text     00:00:00 01-Jan-1900     20 bytes'
 # What *Time prints; the clock must be running, so it is not checked further.
 ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20)\d\d\.\d\d:\d\d:\d\d')]
@@ -280,8 +281,8 @@ WRITE_CHECKS = [
     ('load Docs.Memo 9000',                              # *Append stamped it
      [re.compile(r'Memo        WR/     Text     \d\d:\d\d:\d\d \d\d-[A-Z][a-z]{2}-(19|20)\d\d     30 bytes')]),
     ('opt 1', []),
-    ('opt 4,2', []),
-    ('cat Docs.Sub', where('$.Docs.Sub', '02 (Run)') + ['Out        WR/']),
+    ('opt 4,2', []),                                    # FscWrite has shut the filing systems down
+    ('cat Docs.Sub', where('$.Docs.Sub', '02 (Run)', lib='Unset') + ['Out        WR/']),
     ('opt 4,0', []),
     ('rename ReadMe About', []),
     ('delete Data', []),
