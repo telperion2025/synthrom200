@@ -5,7 +5,7 @@
 #
 #   sh rom/c/build.sh [output]
 #
-# What need not be fast is made small (-Os): the ROM is almost full.
+# What need not be fast is made small: the ROM is almost full.
 #
 # Later compilers cannot make code for the ARM2 any more: compiler.sh gets the
 # right one.
@@ -28,10 +28,12 @@ cd "$here"
 flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
        -ffreestanding -fno-builtin -fno-strict-aliasing -fno-common
        -ffunction-sections -Wall -Wextra -Werror"
+small="-Os -fno-move-loop-invariants -fno-tree-loop-optimize -fno-tree-sra -fno-shrink-wrap
+       -frename-registers -fno-tree-sink -fno-caller-saves -fno-tree-dominator-opts"
 objects= jobs=
-for name in basicmod calls crt basic expr tokens assembler fp kernel config areas sprops path disc hard floppy newmap ramdisc \
+for name in basicmod calls crt basic expr call tokens assembler fp kernel vducodes teletext config areas sprops path disc hard floppy newmap ramdisc \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
-            printer serial redirect keys more hooks desktopmod manager filer \
+            printer serial redirect keys more hooks desktopmod manager palette filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \
@@ -43,7 +45,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config area
         # The functions of the C library keep the condition flags and r10.
         # shellcheck disable=SC2086
         {
-            case $name in clibmath) more= ;; *) more=-Os ;; esac
+            case $name in clibmath) more= ;; *) more=$small ;; esac
             $CC $flags $more -ffixed-r10 -fno-optimize-sibling-calls \
                 -S -o "$tmp/$name.s" "$name.c"
             sed -e 's/^\tmov\(..\)\{0,1\}\tpc, lr/\tmovs\1\tpc, lr/' \
@@ -53,7 +55,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config area
         } &
         jobs="$jobs $!"
     else
-        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 -Os" ;; basic|expr) more= ;; *) more=-Os ;; esac
+        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 $small" ;; basic|expr) more= ;; *) more=$small ;; esac
         # shellcheck disable=SC2086
         $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"

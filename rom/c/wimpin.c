@@ -508,11 +508,15 @@ err create_menu(const u32 *data, int x, int y, int level)
     if ((w = find_window((u32)data))) {
         box v = w->vis;
         v = moved(v, x - v.x0, y - v.y1);
+        if (v.x1 > W->width) v = moved(v, W->width - v.x1, 0);  /* all of it can be seen */
+        if (v.y0 < 0) v = moved(v, 0, 4 - v.y0);
         m->w = w;
         m->data = 0;
         m->over = -1;
         W->menus = level + 1;
+        w->menu = level + 1;                    /* so that it goes in front of them */
         open_window(w, v, w->sx, w->sy, ~0u);
+        w->menu = 0;
         return 0;
     }
     m->data = data;
@@ -870,6 +874,7 @@ void input_step(void)
                 press(w, new);
             }
         }
+        w = window_at(W->mx, W->my);            /* a menu can be gone now */
     }
     if (W->drag.type) drag_step();
     else {

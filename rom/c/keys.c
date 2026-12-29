@@ -10,6 +10,7 @@
  */
 #include "kernel.h"
 #include "hooks.h"
+#include "screen.h"
 
 #define HEAD     BYTE(0x1684)                   /* the next one to read */
 #define COUNT    BYTE(0x1688)
@@ -33,10 +34,6 @@ static struct {
 /* ---- cursor editing ---- */
 
 /* The text window at &780: left, bottom, right, top */
-#define W_LEFT   ((int)BLOCK(8))
-#define W_BOTTOM ((int)BLOCK(12))
-#define W_RIGHT  ((int)BLOCK(16))
-#define W_TOP    ((int)BLOCK(20))
 
 int copy_cursor(u32 *x, u32 *y)
 {
@@ -55,6 +52,7 @@ void k_copy_end(void)
 void k_scrolled(u32 down)
 {
     if (CHANGED[0]) k_changed(W_TOP, W_BOTTOM, -2);
+    if (TELETEXT) teletext_scroll(down);
     if (!down && C.y > W_TOP) C.y--;
     if (down && C.y < W_BOTTOM) C.y++;
 }
@@ -81,6 +79,7 @@ static u32 read_char(void)
     u8 shape[8];
     k_hide_cursor();
     if (x >= COLS || y >= ROWS) return 0;
+    if (TELETEXT) return teletext_char(x, y);
     const u8 *at = (const u8 *)SCREEN + y * h * BPR + x * bits;
     u32 back = VD(0x034);                       /* VD_TBW */
     for (row = 0; row < 8; row++, at += h == 16 ? BPR * 2 : BPR) {

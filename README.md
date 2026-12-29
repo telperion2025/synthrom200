@@ -20,7 +20,7 @@ it cannot ship with emulator code. A synthetic ROM is freely distributable.
 On Arculator (A3000, 1/2/4 MB) the ROM:
 
 - sizes RAM and programs MEMC with the matching page size;
-- boots in SVC mode and runs its kernel self-tests;
+- boots in SVC mode;
 - initialises the module chain, FileSwitch, ResourceFS and ADFS;
 - does what the battery-backed memory says (`*Configure`, `*Status`): runs the
   boot file of the disc and starts the desktop, or shows a `*` prompt;
@@ -58,7 +58,7 @@ It is far from a complete RISC OS 2.00: see
 ```text
 rom/          ROM generator (mksynthrom.c, oscalls.h), assembler helper
               (asm.h) and its unit tests, expected ROM hash
-scripts/      Arculator test driver and its expected self-test markers
+scripts/      Arculator test driver and its expected markers
 docs/         status, gap backlog, reconstruction rules, licence inventory
 .github/      CI: generator tests, ROM hash, Arculator boot/keyboard test
 LICENSE       Apache-2.0

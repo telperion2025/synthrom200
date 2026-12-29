@@ -258,7 +258,7 @@ static int element(array *a, int kind, lval *l)
     int i, n = 0;
     static const u8 size[] = { 4, 5, 8 };
     if (!a) error(14, "Undimensioned array");
-    for (i = 0; i < a->dims; i++) {
+    for (i = 0; i < DIMS(a); i++) {
         int k;
         if (i) { if (spaces() != ',') error(15, "Incorrect number of subscripts"); pc++; }
         k = expr_int();
@@ -543,7 +543,7 @@ static void sum(val *v)
     if (spaces() == T_LEN) { len = 1; pc++; }
     if (spaces() == '(') { pc++; expr(v); need(')'); } else factor(v);
     if (v->t != V_ARRAY) error(6, "Type mismatch: array needed");
-    a = v->u.a; d = ARRAY_DATA(a); n = a->total;
+    a = v->u.a; d = ARRAY_DATA(a); n = TOTAL(a);
     if (v->et == L_INTS) {
         int t = 0;
         for (i = 0; i < n; i++) t += ((int *)d)[i];
@@ -575,10 +575,10 @@ static void dim_function(val *v)        /* DIM(a()), DIM(a(), n) */
     if (!a) error(14, "Undimensioned array");
     if (comma()) {
         int n = expr_int();
-        if (n < 1 || n > a->dims) error(15, "Subscript out of range");
+        if (n < 1 || n > DIMS(a)) error(15, "Subscript out of range");
         set_int(v, a->size[n - 1] - 1);
     } else {
-        set_int(v, a->dims);
+        set_int(v, DIMS(a));
     }
     need(')');
 }
@@ -638,7 +638,7 @@ static u32 args(int reason, int h)
 static void call_usr(val *v)
 {
     u32 a = (u32)operand();
-    set_int(v, call_code(a, &vint[1]));
+    set_int(v, call(a, 0));
 }
 
 static void eval(val *v)

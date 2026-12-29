@@ -308,7 +308,7 @@ WRITE_CHECKS = [
 # "HardDisc4", and MANY files on :5, "Second".
 MANY = {f'F{i:02d}': bytes([i + 1]) * (i * 97) for i in range(70)}
 HARD_CHECKS = [
-    ('free :4', ['Bytes free &004AE800 =    4909056', 'Bytes used &00019800 =     104448']),
+    ('free :4', ['Bytes free &004AEA00 =    4909568', 'Bytes used &00019600 =     103936']),
     ('mount :4', []),
     ('cat Docs', where('$.Docs', csd='$', disc='HardDisc4', lib='BootCamp') + ['Note       WR/']),
     ('Hello', HELLO),
@@ -619,9 +619,15 @@ BASIC_CHECKS = [
             (1, 'Plain.Medium', 45, 24), (2, 'Plain.Medium', 90, 20), (3, 'Plain.Medium', 90, 40),
             (4, 'Plain.Medium', 90, 9), (5, 'Plain.Slanted', 90, 16), (6, 'Pixel.Medium', 90, 12),
             (7, 'Pixel.Medium', 90, 17))] + [re.compile(r'Font cache: \d+ Kbytes used of 32 Kbytes')]),
+    (['BASIC -quit BScreen', 'show BScreen$Result'], ['BScreen$Result : Screen passed 22'],
+     'show BScreen$Result'),
+    ('BASIC -quit BCall', ['Calls passed 18']),
     # The desktop ends when its program tells all tasks to quit.
     (['desktop BASIC -quit BWimp', 'show BWimp$Result'], ['BWimp$Result : Windows passed'],
      'show BWimp$Result'),
+    # Its commands are in a file: *Desktop -File.  A program moves the mouse.
+    (['desktop -file StartDesk', 'show BDesk$Result'], ['BDesk$Result : Desktop passed 17'],
+     'show BDesk$Result'),
     # typed: a program is entered, listed, run, changed, saved and run again
     (['BASIC', '10FOR I%=1TO3', '20P."Line ";I%', '30N.', 'LIST', 'RUN', '20', '25PRINT I%*I%',
       'RENUMBER', 'LISTO 1', 'LIST', 'SAVE "Prog"', 'PRINT 1/0', '*echo Hi', 'QUIT'],
@@ -952,6 +958,9 @@ def compiled(where):
 def basic_disc():
     d = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'basic')
     return {'!Fonts': mkfont.build(),
+            'StartDesk': (0xFEA, b'| for BDesk\nSet BDesk$File Yes\nBASIC -quit BDesk\n'),
+            'Desk': {'Alpha': (0xFFF, b'first\n'), 'Beta': (0xFFD, bytes(3000)),
+                     'Dir': {'One': (0xFFF, b'1\n')}, 'Gone': (0xFFF, b'not for long\n')},
             **{n[:-4]: (0xFFF, open(os.path.join(d, n), 'rb').read()) for n in sorted(os.listdir(d))}}
 
 def output(rows, cmd):
@@ -1003,7 +1012,7 @@ def type_line(s, line):
     return rows or [], ok, png
 
 CLEARS = ('desktop ', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat',
-          'BASIC -quit BColour', 'BASIC -quit BDraw')
+          'BASIC -quit BColour', 'BASIC -quit BDraw', 'BASIC -quit BScreen')
 
 def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None):
     """Runs the checks; returns the results."""

@@ -9,6 +9,7 @@
  */
 #include "kernel.h"
 #include "hooks.h"
+#include "screen.h"
 
 enum { SHAPES = 4, CLICKS = 8, PAGES = 256 };
 enum { ADJUST = 1, MENU = 2, SELECT = 4 };
@@ -320,7 +321,7 @@ static void show_pointer(void)
     if (height) {
         int x = (k.px >> VD_XEIG) - px, y;
         /* In modes 2, 4, 5, 6 and 10 a pixel is two of the hardware. */
-        if (VD_BPC != VD_BPP) x = (k.px >> (VD_XEIG - 1)) - px;
+        if (VD_BPC != VD_BPP && !TELETEXT) x = (k.px >> (VD_XEIG - 1)) - px;
         y = VD_YMAX - (k.py >> VD_YEIG) - py;
         if (VD_MONO) x = (k.px >> VD_XEIG >> 2) - px;   /* four of the screen */
         x += VD_POINTX;
@@ -341,7 +342,6 @@ static void show_pointer(void)
 static const u32 shown[4] = { 0x0103FFFF, 0x1F3FFFFF, 1u << 23, 0x1E000000 };
 #define MONITOR (BYTE(0xD85) >> 2 & 3)
 #define SHADOW  VD(0x110)                       /* VD_SHADOW: 128 + a mode was asked for */
-#define HOLD    VD(0x114)                       /* VD_HOLD: 1 = NoScroll */
 #define TIMES   ((const unsigned short (*)[12])0x038798C0)  /* VD_TIMES */
 
 /* Can VDU 22 select this mode?  Returns r0 and r1 of OS_CheckModeValid: 0 and
@@ -384,7 +384,7 @@ static void invert(u32 x, u32 y, u32 row, u32 last)
     if (x >= COLS || y >= ROWS) return;
     u8 *at = (u8 *)SCREEN + (y * h + row) * BPR + x * w;
     for (; row <= last && row < h; row++, at += BPR)
-        for (u32 i = 0; i < w; i++) at[i] ^= 0xFF;
+        for (u32 i = 0; i < w; i++) at[i] ^= TELETEXT ? 0x77 : 0xFF;
 }
 static void show_cursors(u32 want)
 {
@@ -500,14 +500,21 @@ const oserror *k_ecf_origin(swi_frame *f)
     return 0;
 }
 
-/* VDU 23, 0-5, 11-15 or 17, 4 on: b = the bytes after 23. */
+/* VDU 23, but for 6, 17, 0-3 and 5, and 32 on: b = the bytes after 23. */
 void k_vdu23(const u8 *b)
 {
-    if (b[0] == 16) {                           /* bit 0: no new line at the end of one */
-        HOLD = ((HOLD & b[2]) ^ b[1]) & 1;
+    if (b[0] == 25 || b[0] == 26) { font_code(b); return; }
+    if (b[0] > 17 && b[0] != 27) {
+        k_unknown_vdu(b);
         return;
     }
-    if ((u32)b[0] - 9 < 2) {                      /* how long flashing colours last */
+    if (b[0] == 7) { scroll_code(b + 1); return; }
+    if (b[0] == 8) { clear_block(b + 1); return; }
+    if (b[0] == 16) {                           /* how the cursor moves: vducodes.c */
+        HOLD = (HOLD & 0x100) | (((HOLD & b[2]) ^ b[1]) & 0x7F);
+        return;
+    }
+    if ((u32)b[0] - 9 < 2) {                    /* how long flashing colours last */
         BYTE(0x018006EA + 204 - b[0]) = b[1];
         return;
     }
@@ -524,6 +531,9 @@ void k_vdu23(const u8 *b)
         else if (b[1] == 4) k.ecf_native = b[2] & 1;
         else if (b[1] == 6) {
             set_ecf_origin(signed16(b + 2), signed16(b + 4));
+            return;
+        } else if (b[1] == 7) {
+            char_size(b + 2);
             return;
         }
         make_patterns();
@@ -616,7 +626,7 @@ void k_mode(void)
     VD_CURSOR = 0;                              /* it went with the old mode */
     k_copy_end();
     HOLD &= 1;
-    k_flash_default();
+    if (!TELETEXT) k_flash_default();
     adjust();
     k.left = k.bottom = 0;
     k.right = ((VD_XMAX + 1) << VD_XEIG) - 1;
@@ -648,6 +658,7 @@ void k_start(void)
      * DMA, refresh in the flyback and the page size.  OS_UpdateMEMC uses it. */
     WORD(0x114) = 0x036E1500 | (k.page_shift - 12) << 2;
     screen_first();
+    vdu_fonts_reset();
     sound_reset();
     font_reset();
     hourglass_reset();
