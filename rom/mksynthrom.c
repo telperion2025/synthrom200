@@ -416,24 +416,31 @@ static void emit_draw_char(uint32_t **cpp, uint32_t *pcp)
     *c++ = A_BNE(pc, 0);            pc += 4;
     *c++ = A_MOV_IMM(5, 0xFF);      pc += 4;
     *dc_mask_br = A_BNE(dc_mask_addr, pc);
-    /* Per-depth expansion table at ROM 0x03872400 + depth*2048 + glyph*8. */
+    /* VD_MASKS of vdu.h has all bits of each pixel; r3 leaves the lowest. */
     *c++ = A_MOV_IMM(6, 0x38);      pc += 4;
     *c++ = A_MOV_LSL(6, 6, 20);     pc += 4;
     *c++ = A_ADD_IMM(6, 6, 0x70000);pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x2400); pc += 4;
-    *c++ = A_MOV_LSL(3, 9, 11);     pc += 4;   /* depth * 2048 */
-    *c++ = A_ADD_REG(6, 6, 3);      pc += 4;
+    *c++ = A_ADD_IMM(6, 6, 0x9900); pc += 4;   /* VD_MASKS - 256 */
+    *c++ = A_MOV_IMM(3, 0x01000000); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x110000); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x5500); pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0xFF);   pc += 4;
+    *c++ = A_MOV_LSL(9, 9, 3);      pc += 4;
+    *c++ = 0xE1A00930u | 3u << 12 | 3u; pc += 4;    /* MOV r3, r3, LSR r9 */
+    *c++ = A_LSR_IMM(9, 9, 3);      pc += 4;
     *c++ = A_MOV_IMM(7, 1);         pc += 4;
     *c++ = A_MOV_LSL_REG(7, 7, 9);  pc += 4;   /* bytes per pixel */
+    *c++ = 0xE0866407u;             pc += 4;   /* ADD r6, r6, r7, LSL #8 */
     *c++ = A_MOV_IMM(10, 8);        pc += 4;   /* eight glyph rows */
     uint32_t dc_row_loop = pc;
     *c++ = A_LDRB_POST(0, 2, 1);    pc += 4;
     *c++ = A_EOR_REG(0, 0, 5);      pc += 4;
-    *c++ = A_MOV_LSL(0, 0, 3);      pc += 4;
-    *c++ = A_ADD_REG(0, 6, 0);      pc += 4;
+    *c++ = A_MUL(1, 0, 7);          pc += 4;
+    *c++ = A_ADD_REG(0, 6, 1);      pc += 4;
     *c++ = A_MOV_REG(9, 7);         pc += 4;
     uint32_t dc_copy_loop = pc;
     *c++ = A_LDRB_POST(1, 0, 1);    pc += 4;
+    *c++ = 0xE0011003u;             pc += 4;   /* AND r1, r1, r3 */
     *c++ = A_STRB_POST(1, 12, 1);   pc += 4;
     *c++ = A_SUBS_IMM(9, 9, 1);     pc += 4;
     *c++ = A_BNE(pc, dc_copy_loop); pc += 4;
@@ -619,6 +626,8 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
     { 0x1E,127,127} /* Backspace */,
     { 0x34,127,127} /* Delete */,
     { 0x26,9,9}     /* Tab */,
+    { 0x22,1,1},    /* Num Lock and Scroll Lock: only for c/keys.c */
+    { 0x0E,1,1},
     { 0x23,'/','/'} /* keypad */,
     { 0x24,'*','*'},
     { 0x25,'#','#'},
@@ -662,7 +671,6 @@ static const struct { uint8_t key, lo, hi; } r2_keymap[] = {
 #define R2_ACCENTS_OFF      0x74B80u       /* latin1_accents */
 #define R2_ALTMAP_OFF       0x74D00u       /* latin1_alt by key number, +&80 with Shift */
 #define R2_MODE_TABLE_OFF   0x71400u       /* 16 modes x 8 words (32 bytes) */
-#define R2_FONT_EXP_OFF     0x72400u       /* 4 depths x 256 glyph bytes x 8 */
 #define R2_ATDIR_OFF        0x71170u       /* @. name (fixture 1) */
 #define R2_ATDIR2_OFF       0x71180u       /* @. name (fixture 2) */
 #define R2_RAMFS_NAME_OFF   0x70CA0u
@@ -1317,19 +1325,21 @@ static void check_layout(void)
         { "rename result2",  0x1EA0u, 0x60u },
                 { "font cache",      0x7400u, 0x700u },
         { "mode table",      0x71400u, 0x200u },
-        { "font expansion",  0x72400u, 0x2000u },
         { "FS op table",     R2_FS_TABLE_OFF, R2_FS_TABLE_ENTRIES * 12u },
         { "pow10 table",     OC_POWERS, 0x28u },
         { "C code",          CI_HIGH, sizeof c_high },
         { "C code 1",        0x71800u, sizeof c_gap1 },
         { "C code 2",        0x77800u, sizeof c_gap2 },
         { "C code 3",        0x789C0u, sizeof c_gap3 },
+        { "C code 4",        0x72100u, sizeof c_gap4 },
+        { "C code 5",        VD_MASKS + 0xF00u, sizeof c_gap5 },
         { "SWI errors",      OC_ERRORS, E_COUNT * 36u },
-        { "default handler", OC_DEFAULT, 32u },     /* and C_CALLS */
+        { "default handler", OC_DEFAULT, 36u },     /* and C_CALLS */
         { "star commands",   CM_TABLE, CM_COUNT * 64u },
         { "SWI names",       MD_NAMES, 0x800u },
         { "names, dates",    CS_ROM, CS_ROMSIZE },
-        { "VDU tables",      VD_ROM, SP_ROMEND - VD_ROM },
+        { "VDU tables",      VD_ROM, VD_MASKS + 0xF00u - VD_ROM },
+        { "VDU tables 2",    VD_DOUBLE, SP_ROMEND - VD_DOUBLE },
         { "file types",      CM_TYPES, 0x100u },
         { "months, weekdays", CM_MONTHS, 0x4Cu },
         { "operators",       EV_OPS, sizeof ev_ops },
@@ -1390,7 +1400,7 @@ static void check_layout(void)
         { "line buffer",     0x4000u, 0x100u },
         { "open files",      OC_FILES, OC_HANDLES * 32u },
         { "file state",      OC_STATE, 12u },
-        { "variables",       OC_VARS, OC_NVARS * OC_VARSIZE },
+        { "variables",       OC_VARS, OC_VARSEND - OC_VARS },
         { "star commands",   CM_WORK, CM_SIZE },
         { "command texts",   OW_BASE, OW_SIZE },
         { "interrupts",      IQ_BASE, IQ_SIZE },
@@ -3143,6 +3153,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
             *c++ = A_MOV_REG(0, 13);           pc += 4;
             *c++ = A_MOV_IMM(1, fh[k].back);   pc += 4;
             oc_to(&ra, 0xEB000000u, "kc_keep_regs", rom, &c, &pc);
+            *c++ = A_MOV_REG(0, 13);           pc += 4;
+            *c++ = A_MOV_IMM(1, fh[k].kind);   pc += 4;
+            oc_to(&ra, 0xEB000000u, "kc_exception", rom, &c, &pc);
             *c++ = A_LDR(14, 13, 52);          pc += 4;
             *c++ = A_MOV_IMM(7, fh[k].kind);   pc += 4;
             *c++ = A_SUB_IMM(8, 14, fh[k].back); pc += 4;
@@ -3613,7 +3626,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     oc_to(&ra, 0x0A000000u, "iq_enteros", rom, &c, &pc);
     /* Handle OS_UpCall (SWI &33, slot 16). */
     *c++ = A_CMP_IMM(12, OS_UpCall); pc += 4;
-    oc_to(&ra, 0x0A000000u, "oc_ret", rom, &c, &pc);   /* nobody claims it */
+    oc_to(&ra, 0x0A000000u, "iq_upcall", rom, &c, &pc);
     *c++ = A_MOV_IMM(7, 0x38);       pc += 4;
     *c++ = A_MOV_LSL(7, 7, 20);      pc += 4;
     *c++ = A_ADD_IMM(7, 7, R2_SWI_TABLE_OFF & 0xFF0000u); pc += 4;
@@ -6158,12 +6171,12 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_TST_IMM(3, 2); pc += 4;
     uint32_t kf_esc_off_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     ra_branch(&ra, "i_kf_esc_off", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_ORR_IMM(3, 3, 1); pc += 4;
-    *c++ = A_STRB(3, 0, 0); pc += 4;
-    *c++ = A_MOV_IMM(0, RMA_BASE); pc += 4;
-    *c++ = A_ADD_IMM(0, 0, IQ_BASE - RMA_BASE); pc += 4;
-    *c++ = A_MOV_IMM(3, 1); pc += 4;
-    *c++ = A_STR(3, 0, IQ_ESCAPE); pc += 4;         /* call the handler */
+    *c++ = A_MOV_IMM(5, RMA_BASE); pc += 4;         /* the handler, or event 6 */
+    *c++ = A_ADD_IMM(5, 5, VD_BASE - RMA_BASE); pc += 4;
+    *c++ = A_LDRB(0, 5, BY(220)); pc += 4;
+    *c++ = A_STMDB(13, 0x1000u); pc += 4;
+    oc_to(&ra, 0xEB000000u, "kc_escape_char", rom, &c, &pc);
+    *c++ = A_LDMIA(13, 0x1000u); pc += 4;
     ra_branch(&ra, "i_kf_esc_done", 0xEA000000u, rom, &c, &pc);
     uint32_t kf_esc_ok_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_CMP_IMM(2, 0x5D); pc += 4;
@@ -6450,50 +6463,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_AND_IMM(0, 0, 1); pc += 4;
     *c++ = A_STRB(0, 3, 4); pc += 4;   /* carry mirror at 0x16C4 */
     ra_branch(&ra, "i_readesc_done", 0xEA000000u, rom, &c, &pc);
-    /* R200-A06: OS_ChangeEnvironment (SWI &40).  Environment table at
-     * 0x17A0, 13 slots (reason 0 memory limit, 1-12 handlers) x 12 bytes:
-     * +0 handler/limit, +4 workspace, +8 buffer/save block.  R1-R3 = 0
-     * means read-only; non-zero replaces and the old value is returned
-     * in the same register. */
-    uint32_t changeenv_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(0, 13);         pc += 4;
-    ra_branch(&ra, "i_ce_bad", 0xAA000000u, rom, &c, &pc);
-    *c++ = A_MOV_LSL(4, 0, 2);       pc += 4;   /* reason * 4 */
-    *c++ = A_MOV_LSL(5, 0, 3);       pc += 4;   /* reason * 8 */
-    *c++ = A_ADD_REG(5, 5, 4);       pc += 4;   /* reason * 12 */
-    *c++ = A_MOV_IMM(6, 0x17);       pc += 4;
-    *c++ = A_MOV_LSL(6, 6, 8);       pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0xA0);    pc += 4;   /* 0x17A0 */
-    *c++ = A_ADD_REG(6, 6, 5);       pc += 4;   /* slot base */
-    *c++ = A_CMP_IMM(1, 0);          pc += 4;
-    ra_branch(&ra, "i_ce_r1r", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_LDR(7, 6, 0);           pc += 4;
-    *c++ = A_STR(1, 6, 0);           pc += 4;
-    *c++ = A_MOV_REG(1, 7);          pc += 4;   /* old value -> R1 */
-    ra_branch(&ra, "i_ce_r2", 0xEA000000u, rom, &c, &pc);
-    uint32_t ce_r1_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDR(1, 6, 0);           pc += 4;
-    uint32_t ce_r2_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(2, 0);          pc += 4;
-    ra_branch(&ra, "i_ce_r2r", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_LDR(7, 6, 4);           pc += 4;
-    *c++ = A_STR(2, 6, 4);           pc += 4;
-    *c++ = A_MOV_REG(2, 7);          pc += 4;
-    ra_branch(&ra, "i_ce_r3", 0xEA000000u, rom, &c, &pc);
-    uint32_t ce_r2_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDR(2, 6, 4);           pc += 4;
-    uint32_t ce_r3_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_CMP_IMM(3, 0);          pc += 4;
-    ra_branch(&ra, "i_ce_r3r", 0x0A000000u, rom, &c, &pc);
-    *c++ = A_LDR(7, 6, 8);           pc += 4;
-    *c++ = A_STR(3, 6, 8);           pc += 4;
-    *c++ = A_MOV_REG(3, 7);          pc += 4;
-    ra_branch(&ra, "i_ce_done", 0xEA000000u, rom, &c, &pc);
-    uint32_t ce_r3_read_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_LDR(3, 6, 8);           pc += 4;
-    ra_branch(&ra, "i_ce_done2", 0xEA000000u, rom, &c, &pc);
-    uint32_t ce_bad_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    ra_branch(&ra, "i_ce_exit", 0xEA000000u, rom, &c, &pc);
     /* Default CallAfter stub: count fires at marker 0x168, record the
      * R12 value at 0x108.  By then the page of the markers has moved. */
     uint32_t ca_stub_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
@@ -9316,6 +9285,8 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_sym(&ra, "swi_ret_nostop_x", "swi_ret");
     *c++ = A_BIC_IMM(11, 14, 0xFC000003u); pc += 4;
     *c++ = A_CMP_IMM(11, ROM_BASE_ADDR); pc += 4;
+    oc_to(&ra, 0x3B000000u, "oc_error_tell", rom, &c, &pc);
+    *c++ = A_CMP_IMM(11, ROM_BASE_ADDR); pc += 4;
     oc_to(&ra, 0x3A000000u, "sup_prog_err", rom, &c, &pc);
     ra_branch(&ra, "swi_ret_nostop", 0xEA000000u, rom, &c, &pc);
     ra_patch_sym(&ra, "swi_ret_nostop", "swi_ret");
@@ -9451,7 +9422,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_sym(&ra, "i_swi_claim", "iq_claim");
     ra_patch_sym(&ra, "i_swi_release", "iq_release");
     ra_patch_sym(&ra, "i_swi_addvec", "iq_add_swi");
-    ra_patch_val(&ra, "i_swi_cenv", changeenv_pc);
+    ra_patch_sym(&ra, "i_swi_cenv", "ks_more");
     ra_patch_sym(&ra, "i_swi_ca", "iq_after");
     ra_patch_sym(&ra, "i_swi_ce", "iq_every");
     ra_patch_sym(&ra, "i_swi_rt", "iq_remove");
@@ -9463,15 +9434,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     ra_patch_val(&ra, "i_a02_rw", relocate_ws_pc);
     ra_patch_val(&ra, "i_a06_raise", raise_err_pc);
     ra_patch_sym(&ra, "i_readesc_done", "oc_readesc_end");
-    ra_patch_val(&ra, "i_ce_bad", ce_bad_pc);
-    ra_patch_val(&ra, "i_ce_r1r", ce_r1_read_pc);
-    ra_patch_val(&ra, "i_ce_r2", ce_r2_pc);
-    ra_patch_val(&ra, "i_ce_r2r", ce_r2_read_pc);
-    ra_patch_val(&ra, "i_ce_r3", ce_r3_pc);
-    ra_patch_val(&ra, "i_ce_r3r", ce_r3_read_pc);
-    ra_patch_val(&ra, "i_ce_done", done_pc);
-    ra_patch_val(&ra, "i_ce_done2", done_pc);
-    ra_patch_val(&ra, "i_ce_exit", done_pc);
     ra_patch_val(&ra, "i_swi_notwi", swi_wi_ok_pc);
     ra_patch_val(&ra, "i_swi_notwi2", swi_wi_ok_pc);
     ra_patch_val(&ra, "i_swi_wid", done_pc);
@@ -9627,25 +9589,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
         for (unsigned k = 0; k < 4; k++) {
             if (strlen(fm[k]) >= 32) enc_fail("fault message length", k, 32);
             memcpy(&rombytes[R2_FAULT_MSG_OFF + k * 32], fm[k], strlen(fm[k]) + 1);
-        }
-    }
-    /* Per-depth glyph expansion cache.  Entry [depth][g] holds eight bytes;
-     * only the first (1<<depth) bytes are meaningful.  Each source font bit
-     * becomes a pen value of 1 in its packed position, so the text driver can
-     * blit the same glyph into 1/2/4/8bpp screens without runtime bit work. */
-    for (int depth = 0; depth < 4; depth++) {
-        for (int g = 0; g < 256; g++) {
-            uint8_t *row = &rombytes[R2_FONT_EXP_OFF + depth * 0x800 + g * 8];
-            for (int i = 0; i < 8; i++) {
-                /* Glyph bit 7 is the leftmost pixel; VIDC shows the least
-                 * significant pixel of each byte leftmost, so reverse here. */
-                int bit = (g >> (7 - i)) & 1;
-                if (!bit) continue;
-                if (depth == 0) row[0] |= (uint8_t)(1u << i);
-                else if (depth == 1) row[i >> 2] |= (uint8_t)(1u << ((i & 3) * 2));
-                else if (depth == 2) row[i >> 1] |= (uint8_t)(1u << ((i & 1) * 4));
-                else row[i] = 1;
-            }
         }
     }
     for (unsigned i = 0; i < sizeof r2_mode_table; i++)
@@ -10013,6 +9956,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     rom[C_CALLS / 4 + 4] = ra_sym_get(&ra, "ks_file_command");
     rom[C_CALLS / 4 + 5] = ra_sym_get(&ra, "ks_command");
     rom[C_CALLS / 4 + 6] = ra_sym_get(&ra, "oc_env_start");
+    rom[C_CALLS / 4 + 7] = ra_sym_get(&ra, "iq_vector");
 
     /* Single resolution pass for every symbolic fixup in the image. */
     ra_resolve(&ra, rom);

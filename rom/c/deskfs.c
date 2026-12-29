@@ -13,8 +13,8 @@
 const fsystem desk_device = { .info = 21 | NULL_NAMES, .start = ~0u, .name = "DeskFS" };
 u32 desk_directory __attribute__((section(".kernel_bss")));
 
-static ERR(read_only, 0xC9, "DeskFS can only be read");
-static ERR(no_file, 0xD6, "File not found");
+ROM_ERROR(read_only, 0xC9, "DeskFS can only be read");
+ROM_ERROR(no_file, 0xD6, "File not found");
 
 /* ---- the files ---- */
 
@@ -158,10 +158,10 @@ static err func(u32 *r)
 {
     u32 why = r[0], o;
     if (why == 7 || why == 10 || why == 16) return 0;
-    if (why == 8 || why == 9) return E(read_only);
+    if (why == 8 || why == 9) return read_only;
     if (why > 6 && why != 14 && why != 15 && why != 19) return fs_bad_reason;
     o = object((const char *)r[1]);
-    if (o >= NONE || (o >= FILES && why != 6)) return E(no_file);
+    if (o >= NONE || (o >= FILES && why != 6)) return no_file;
     switch (why) {
     case 0: desk_directory = o; break;
     case 1: break;                              /* there is nothing to run */
@@ -183,7 +183,7 @@ err desk_call(u32 which, u32 *r)
         o = object((const char *)r[1]);
         r[1] = 0;
         if (o < FILES || o >= NONE) return 0;
-        if (r[0]) return E(read_only);
+        if (r[0]) return read_only;
         r[0] = 1u << 30;                        /* it can be read */
         r[1] = o;
         r[2] = 256;
@@ -199,20 +199,20 @@ err desk_call(u32 which, u32 *r)
         return 0;
     case ARGS:
         if (r[0] == 9) r[2] = LOAD, r[3] = EXEC;
-        return r[0] == 3 || r[0] == 7 || r[0] == 8 ? E(read_only) : 0;
+        return r[0] == 3 || r[0] == 7 || r[0] == 8 ? read_only : 0;
     case CLOSE: return 0;
     case WHOLE:
-        if (r[0] != 5 && r[0] != 255) return E(read_only);
+        if (r[0] != 5 && r[0] != 255) return read_only;
         o = object((const char *)r[1]);
         n = r[0];
-        if (n == 255 && (o < FILES || o >= NONE)) return E(no_file);
+        if (n == 255 && (o < FILES || o >= NONE)) return no_file;
         if (n == 255) mem_copy((void *)r[2], files[o - FILES].data, files[o - FILES].length);
         about(o, r);
         if (n == 255) r[6] = (u32)names[o];
         return 0;
     case FUNC: return func(r);
     }
-    return E(read_only);
+    return read_only;
 }
 
 err deskfs_command(void)

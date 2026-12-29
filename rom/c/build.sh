@@ -29,9 +29,9 @@ flags="-mcpu=arm2 -marm -mno-thumb-interwork -mfloat-abi=soft -O2 -std=gnu11
        -ffreestanding -fno-builtin -fno-strict-aliasing -fno-common
        -ffunction-sections -Wall -Wextra -Werror"
 objects= jobs=
-for name in basicmod calls crt basic expr tokens assembler fp kernel config areas path disc hard floppy newmap ramdisc \
+for name in basicmod calls crt basic expr tokens assembler fp kernel config areas sprops path disc hard floppy newmap ramdisc \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
-            printer serial redirect keys desktopmod manager filer \
+            printer serial redirect keys more hooks desktopmod manager filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \
@@ -53,7 +53,7 @@ for name in basicmod calls crt basic expr tokens assembler fp kernel config area
         } &
         jobs="$jobs $!"
     else
-        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 -Os" ;; expr) more="-fno-inline-functions-called-once" ;; basic) more="-Os -fno-inline-functions-called-once" ;; *) more=-Os ;; esac
+        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 -Os" ;; basic|expr) more= ;; *) more=-Os ;; esac
         # shellcheck disable=SC2086
         $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"
@@ -65,14 +65,14 @@ for job in $jobs; do wait "$job"; done
 # shellcheck disable=SC2086
 ${TOOLS}ld -T link.ld --gc-sections --no-warn-mismatch -Map "$tmp/map" \
     -o "$tmp/image.elf" $objects
-for part in image low high gap1 gap2 gap3; do
+for part in image low high gap1 gap2 gap3 gap4 gap5; do
     ${TOOLS}objcopy -O binary -j ".$part" "$tmp/image.elf" "$tmp/$part.bin"
 done
 [ -z "${KEEP:-}" ] || cp "$tmp/image.elf" "$tmp/image.bin" "$tmp"/[lhg]*.bin "$tmp/map" "$KEEP"
 {
     echo '/* SPDX-License-Identifier: Apache-2.0'
     echo ' * Made by build.sh from the C sources here.  Do not edit. */'
-    for part in image low high gap1 gap2 gap3; do
+    for part in image low high gap1 gap2 gap3 gap4 gap5; do
         echo "static const uint32_t c_$part[] = {"
         od -An -v -tx4 -w32 "$tmp/$part.bin" | sed 's/ \([0-9a-f]\{8\}\)/0x\1,/g'
         echo '};'

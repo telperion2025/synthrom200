@@ -9,6 +9,7 @@
  * on; a character above that was made with Alt, and has a bit in LITERAL.
  */
 #include "kernel.h"
+#include "hooks.h"
 
 #define HEAD     BYTE(0x1684)                   /* the next one to read */
 #define COUNT    BYTE(0x1688)
@@ -53,6 +54,7 @@ void k_copy_end(void)
 /* The text has moved up by a row, or down.  The input cursor goes with it. */
 void k_scrolled(u32 down)
 {
+    if (CHANGED[0]) k_changed(W_TOP, W_BOTTOM, -2);
     if (!down && C.y > W_TOP) C.y--;
     if (down && C.y < W_BOTTOM) C.y++;
 }
@@ -119,7 +121,20 @@ void desktop_keys(int on)
  * IRQs off, on any stack */
 void k_typed(u32 c, u32 key, u32 literal)
 {
-    u32 at, shifts = SHIFTS;
+    static const u8 keypad[11] = { 0xCD, COPY, DOWN, 0x9E, LEFT, 0, RIGHT, 30, UP, 0x9F, 127 };
+    u32 at, shifts = SHIFTS, from_pad, r[11];
+    if (key == 0x22 || key == 0x0E) {           /* Num Lock, Scroll Lock */
+        SHIFTS = shifts ^ (key == 0x22 ? 32 : 64);
+        return;
+    }
+    if (BY(201)) return;
+    from_pad = key - 0x23 < 3 || key - 0x37 < 4 || key - 0x48 < 4 || key - 0x5A < 3 || key - 0x65 < 3;
+    if (from_pad && !literal) {
+        at = c == '.' ? 10 : c - '0';
+        if (shifts & 32 && at < 11) {
+            if (!(c = keypad[at])) return;
+        } else c = (c - 48 + BY(238)) & 0xFF;
+    }
     if (!literal) {
         if (key == TAB_KEY) c = BY(219);
         else if (shifts & 4 && c < 0x80) {
@@ -128,22 +143,29 @@ void k_typed(u32 c, u32 key, u32 literal)
         }
         if (c - 0xA3 < 2) literal = 1;          /* the pound and currency signs */
         else if (c >= 0x80 && !(c - COPY < 5 && BY(237) != 2)) {
+            if (from_pad && BY(254)) shifts = 0;
             if (shifts & 1) c ^= 0x10;
             if (shifts & 4) c ^= 0x20;
         }
     }
-    if (COUNT >= ROOM) return;
+    r[0] = c;
+    r[1] = r[10] = 0;
+    if (hook(0x14, r)) goto entered;
+    c = r[0] & 0xFF;
+    if (COUNT >= ROOM) { os_event(1, 0, c); return; }
     at = (HEAD + COUNT) % ROOM;
     BUFFER[at] = c;
     LITERAL = (LITERAL & ~(1u << at)) | literal << at;
     COUNT++;
+entered:
+    os_event(2, 0, c);
 }
 
 /* The next character of the buffer; NONE, or SOFT + n: the text of key n */
 u32 k_next_key(void)
 {
     for (;;) {
-        u32 c, literal, value, i;
+        u32 c, literal, value, i, r[11];
         if (C.pending) {
             c = C.pending - 1;
             C.pending = 0;
@@ -153,12 +175,20 @@ u32 k_next_key(void)
             if ((c = k_serial_next()) == NONE) return NONE;
             LAST = literal = BY(181) != 0;
         } else {
+            r[1] = r[10] = 0;
+            if (hook(0x15, r)) {
+                if (r[10] & CARRY) return NONE;
+                c = r[2] & 0xFF;
+                LAST = literal = 0;
+                goto got;
+            }
             if (!COUNT) return NONE;
             c = BUFFER[HEAD];
             LAST = literal = LITERAL >> HEAD & 1;
             HEAD = (HEAD + 1) % ROOM;
             COUNT--;
         }
+    got:
         if (literal) return c;
         if (c < 0x80) {
             if (!c) for (i = 221; i < 229; i++) if (BY(i) == 2) C.pending = 1;
@@ -189,7 +219,7 @@ void k_byte(u32 *r, u32 code)
     u32 flags = VD_FLAGS, left;
     switch (code) {
     case 117:                                   /* how the screen is used */
-        r[0] = (flags & 4) >> 2 | (flags & 1) << 5 | (flags & 2) << 6 | (C.on ? 0x40 : 0);
+        r[0] = (flags & 4) >> 2 | (flags & 16) >> 2 | (flags & 1) << 5 | (flags & 2) << 6 | (C.on ? 0x40 : 0);
         if (W_LEFT || W_TOP || W_RIGHT != (int)COLS - 1 || W_BOTTOM != (int)ROWS - 1) r[0] |= 8;
         break;
     case 134: case 165:                         /* the input cursor, the output cursor */

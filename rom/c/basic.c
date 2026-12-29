@@ -6,7 +6,6 @@
 #include "basic2.h"
 
 /* What is not done often, or takes long anyway, is made small. */
-#define COLD __attribute__((cold, noinline))
 
 /* ---- workspace ---- */
 int      vint[27];
@@ -106,7 +105,7 @@ static void unwind(frame *to);
 static const u8 *here;                  /* the statement */
 
 static void raise(int number) __attribute__((noreturn));
-static void raise(int number)
+static COLD void raise(int number)
 {
     err = number;
     erl = line_of(pc);
@@ -463,7 +462,7 @@ static void do_while(void)
 
 /* ---- procedures and functions ---- */
 
-static proc *search(const u8 *l, const u8 *name, int len, int kind)
+static COLD proc *search(const u8 *l, const u8 *name, int len, int kind)
 {
     for (; l[1] != 0xFF; l += l[3]) {
         const u8 *p = l + 4;
@@ -611,7 +610,7 @@ static void tab(void)
 }
 
 /* The ' TAB( and SPC that PRINT and INPUT have; 0: something else. */
-static int layout(void)
+static COLD int layout(void)
 {
     int c = spaces();
     if (c == '\'') { pc++; newline(); return 1; }
@@ -668,7 +667,7 @@ static void print_file(void)
     }
 }
 
-static void input_file(void)
+static COLD void input_file(void)
 {
     int h = expr_int(), i;
     while (comma()) {
@@ -732,7 +731,7 @@ static void do_print(void)
     if (more || right) { if (more) newline(); }
 }
 
-static int read_line(int max)
+static COLD int read_line(int max)
 {
     u32 r[11];
     r[0] = (u32)line; r[1] = (u32)max; r[2] = 0; r[3] = 255;
@@ -991,7 +990,7 @@ static void array_operand(val *v)       /* a() or something that is no array */
     factor_only(v);
 }
 
-static void same_shape(const array *a, const val *v, int k)
+static COLD void same_shape(const array *a, const val *v, int k)
 {
     int i;
     const array *b = v->u.a;
@@ -1599,7 +1598,7 @@ static void load_at(const char *name, u8 *to, u32 room)
 
 static COLD void insert(int n, const u8 *t, int len);
 
-static void load_text(const char *name)
+static COLD void load_text(const char *name)
 {
     u32 r[11];
     int h, n = 0, number_ = 0, end = 0;
@@ -1646,7 +1645,7 @@ static COLD void load_program(const char *name)
     clear();
 }
 
-static void library(int keep)
+static COLD void library(int keep)
 {
     char *name = expr_name();
     u32 type, size = file_info(name, &type);
@@ -1658,7 +1657,7 @@ static void library(int keep)
     libraries = p;
 }
 
-static void save_program(void)
+static COLD void save_program(void)
 {
     u32 r[11];
     const char *name;
@@ -1688,7 +1687,7 @@ static COLD void start(void)                 /* RUN */
 }
 
 /* A new line n, or none if len is 1. */
-static void insert(int n, const u8 *t, int len)
+static COLD void insert(int n, const u8 *t, int len)
 {
     u8 *l = page;
     int old = 0, new = 0;
@@ -1751,7 +1750,7 @@ static COLD void do_list(void)
     }
 }
 
-static void renumber(void)
+static COLD void renumber(void)
 {
     int from = 10, step = 10, n;
     u8 *l, *p;
@@ -1778,7 +1777,7 @@ static void renumber(void)
     }
 }
 
-static void list_variables(void)
+static COLD void list_variables(void)
 {
     int i;
     var *v;
@@ -2043,7 +2042,8 @@ static void do_bput(void)
     }
 }
 
-static void extended(int c)
+/* Not a part of run(), as every PROC would take its variables on the stack. */
+static __attribute__((noinline)) void extended(int c)
 {
     int x, y;
     switch (c) {
@@ -2416,7 +2416,7 @@ static int word_is(const char **s, const char *w)
     return 1;
 }
 
-static void file_name(const char **s)   /* the next word -> line */
+static COLD void file_name(const char **s)   /* the next word -> line */
 {
     int n = 0, quote = **s == '"';
     if (quote) (*s)++;

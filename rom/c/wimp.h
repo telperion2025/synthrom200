@@ -74,7 +74,7 @@ typedef struct event {
     u32 data[1];
 } event;
 
-enum { ENV_WORDS = 39, MAX_PAGES = 256 };
+enum { ENV_WORDS = 51, MAX_PAGES = 256 };
 struct task {
     task *next;
     u32 handle;

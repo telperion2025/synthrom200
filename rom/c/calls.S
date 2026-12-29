@@ -27,6 +27,11 @@
         .word   k_typed, k_next_key, k_byte, k_readline, k_copy_end, k_scrolled
         .word   k_serial_go, k_serial_op, k_serial_byte, k_serial_out, k_escape_char
         .word   k_heap_back, k_heap_grow, k_transient
+        .word   k_more, k_env_start, k_env_clear, k_exception
+        .word   k_set_var, k_read_var, k_make_vars
+        .word   k_buffer, k_unhooked, k_unknown_vdu, k_unknown_plot, k_error, k_new_mode, k_mode_set
+        .word   k_flash_colour, k_paged, k_claim_screen, k_more_byte, k_more_word
+        .word   k_sprite_op, k_changed, k_dictionary
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
 @ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags
@@ -188,6 +193,36 @@ hdc_out:
         subs    r2, r2, #1
         bne     3b
         ldmfd   sp!, {r4, r5, pc}
+
+@ hooks.h: u32 vector(u32 v, u32 *r): iq_vector, which is at C_CALLS + 28
+        .global vector
+vector: stmfd   sp!, {r1, r4-r11, lr}
+        mov     r12, r0
+        mov     r11, r1
+        ldmia   r11, {r0-r9}
+        ldr     r10, =0x03875A10
+        mov     lr, pc
+        ldr     pc, [r10]
+        ldr     r11, [sp], #4
+        stmia   r11!, {r0-r9}
+        mov     r0, pc
+        str     r0, [r11]
+        mov     r0, r12
+        ldmfd   sp!, {r4-r11, pc}
+        .ltorg
+
+@ more.h: the handlers of a program
+        .global handler_enter, exception_enter
+handler_enter:
+        ldr     sp, =0x01C02000         @ SVC_STACK in ../mksynthrom.c
+        mov     r12, r1
+        teqp    pc, #0x08000003         @ SVC mode, IRQs off
+        mov     pc, r0
+exception_enter:
+        mov     sp, r0
+        str     r1, [sp, #-4]
+        ldmfd   sp!, {r0-r12, lr}
+        ldr     pc, [sp, #-60]
 
         .global irqs_off, irqs_back
 irqs_off:

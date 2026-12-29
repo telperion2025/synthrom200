@@ -8,8 +8,8 @@
  * the edges of what is to be painted.
  */
 #include "kernel.h"
+#include "hooks.h"
 
-typedef const oserror *err;
 err   problem(u32 number, const char *text);    /* wimp.c */
 void *get_room(u32 n);
 void  give_back(void *p);
@@ -699,7 +699,19 @@ static err process(u32 *r)
     return 0;
 }
 
+static err draw(u32 *r, u32 number);
+/* Through DrawV, whose claimants get the number in r8 */
 err draw_swi(u32 *r, u32 number)
+{
+    u32 q[11];
+    mem_copy(q, r, 40);
+    q[8] = number;
+    q[10] = 0;
+    if (!hook(0x20, q)) return draw(r, number);
+    mem_copy(r, q, 32);
+    return q[10] & OVERFLOW ? (err)q[0] : 0;
+}
+static err draw(u32 *r, u32 number)
 {
     u32 q[8] = { r[0], 0, 0, 0, 0, 0, 0, 0 };
     err e;

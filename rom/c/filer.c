@@ -4,6 +4,7 @@
  */
 #include "kernel.h"
 #include "desktop.h"
+#include "hooks.h"
 
 enum { LARGE, SMALL, FULL };
 enum { BY_NAME, BY_TYPE, BY_SIZE, BY_DATE };
@@ -922,6 +923,12 @@ void filer_task(void)
         if (!i || (i < 4 ? i < (int)(cmos[2] & 7) : hard_present(i))) F->drive_icons[i] = wimp(2, 0, icon, 0, 0);
     }
     show_ram_disc();
+    for (;;) {                                  /* Service_StartFiler: tasks of its own */
+        u32 r[11] = { filer_handle };
+        if (!service(0x4B, r)) break;
+        start_task((const char *)r[0], 0);
+    }
+    tell(0x4C, 0, 0, 0);
     b = F->block;
     for (;;) {
         switch (wait_event(1, b, 0)) {
@@ -946,6 +953,7 @@ void filer_task(void)
                 while (F->dirs) close_dir(F->dirs);
                 give_back(F);
                 F = 0;
+                tell(0x4F, 0, 0, 0);            /* Service_FilerDying */
                 return;
             }
             message(b);

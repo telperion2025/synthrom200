@@ -37,7 +37,7 @@ xf r_get_single(u32 w)
 {
     return get((u64)w << 41, w >> 23 & 0xFF, w >> 31, 0xFF, 127);
 }
-xf r_get_extended(const u32 *w)
+COLD xf r_get_extended(const u32 *w)
 {
     int e = w[0] & 0x7FFF, s = w[0] >> 31;
     u64 m = (u64)w[1] << 32 | w[2];
@@ -141,7 +141,7 @@ int r_put_single(xf a, int mode, u32 *w)
     if (r_is_nan(a)) w[0] |= 0x400000;
     return what;
 }
-void r_put_extended(xf a, u32 *w)
+COLD void r_put_extended(xf a, u32 *w)
 {
     w[0] = (u32)a.s << 31 | (a.e == R_INF ? 0x7FFF : a.m ? a.e + 16382 : 0);
     w[1] = (u32)(a.m >> 32);
@@ -305,7 +305,7 @@ xf r_div(xf a, xf b, int *what)
     return r;
 }
 /* a - b * n, with n = a / b to 0 or to the nearest */
-xf r_rem(xf a, xf b, int nearest, int *what)
+COLD xf r_rem(xf a, xf b, int nearest, int *what)
 {
     xf r;
     u64 m;
@@ -341,7 +341,7 @@ xf r_rem(xf a, xf b, int nearest, int *what)
     if (!r.m) r.s = a.s;
     return r;
 }
-xf r_sqrt(xf a, int *what)
+COLD xf r_sqrt(xf a, int *what)
 {
     u64 rem = 0, root = 0, m = a.m;
     int i;
@@ -399,7 +399,7 @@ static xf power(xf a, int n)
     }
     return a;
 }
-xf r_scale10(u64 m, int more, int exp10)        /* more: m is a little more */
+COLD xf r_scale10(u64 m, int more, int exp10)        /* more: m is a little more */
 {
     xf r = xnorm(m, 64, 0);
     if (!m) return r;
@@ -410,7 +410,7 @@ xf r_scale10(u64 m, int more, int exp10)        /* more: m is a little more */
 }
 /* n digits, or with fixed, those down to n after the point: at most 18.
  * -> how many; exp10 = the power of ten of the first.  0: rounds to 0 */
-int r_digits(xf a, int n, int fixed, char *out, int *exp10)
+COLD int r_digits(xf a, int n, int fixed, char *out, int *exp10)
 {
     u64 v, limit = 1;
     int e, i, k, want, up, lost;

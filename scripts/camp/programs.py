@@ -21,6 +21,7 @@ FDISC = f'{camp.OUT}/format.adf'
 ODISC = f'{camp.OUT}/commands.adl'
 RDISC = f'{camp.OUT}/redirect.adl'
 ZDISC = f'{camp.OUT}/serial.adl'
+YDISC = f'{camp.OUT}/system.adl'
 SPARE = f'{camp.OUT}/spare1.adl', f'{camp.OUT}/spare2.adf'
 HELP = ['*Help <subject> tells about a command or a module, or:', '  *Help Commands',
         '  *Help FileCommands', '  *Help Modules', '  *Help Syntax']
@@ -905,6 +906,12 @@ NO_SERIAL_CHECKS = [
     ('echo on', ['on']),
 ]
 
+# OsTest clears the screen, says which of its lines were wrong, and how many.
+SYSTEM_CHECKS = [
+    ('OsTest', ['System: 456 right, 0 wrong'], None),
+    # a key, and Escape, while it watches the events
+    ('OsTest keys<Enter><Wait>a<Wait><Escape><Stop>', ['System: 16 right, 0 wrong'], None),
+]
 def serial():
     """The serial port, and a machine that has none."""
     mkadfs.build(ZDISC, {'SeTest': compiled('fs')['SeTest'], 'Ask': (0xFFD, b'\xfeL\x64')})
@@ -1376,8 +1383,14 @@ def commands():
     return (session('a3000_1m', ODISC, 'commands', COMMAND_CHECKS)
             + session('a3000_1m', ODISC, 'configure', CONFIGURE_CHECKS))
 
+def system():
+    """System calls, vectors, events and service calls, as OsTest sees them."""
+    made = progs.build()
+    mkadfs.build(YDISC, {'OsTest': compiled('fs')['OsTest'], **{n: made[n] for n in ('Docs', 'Fault') if n in made}})
+    return session('a3000_1m', YDISC, 'system', SYSTEM_CHECKS)
+
 PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
-             lowlevel=lowlevel, serial=serial)
+             lowlevel=lowlevel, serial=serial, system=system)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

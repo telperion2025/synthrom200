@@ -27,6 +27,7 @@ typedef struct {
 ERROR(no_room, 0x101, "Memory full"); ERROR(not_found, 0xD6, "Not found in memory");
 ERROR(outside, 0xB7, "Outside memory file"); ERROR(is_locked, 0xC3, "Locked in memory");
 ERROR(bad, 2, "MemFS cannot do that"); ERROR(not_empty, 0xB4, "Memory directory not empty");
+#undef E
 #define E(name) ((err)&name)
 
 static void say(const char *s) { os(OS_Write0, (u32)s, 0, 0, 0); }

@@ -18,6 +18,7 @@
  */
 #include "kernel.h"
 #include "wimp.h"
+#include "hooks.h"
 
 #define RAM_DISC    0x1000000u
 #define HEAP        0x1840000u                  /* the module area's blocks */
@@ -300,7 +301,8 @@ const oserror *k_ram_area(swi_frame *f)
     if (!by) return 0;
     if ((f->r0 < 1 || f->r0 > 3) && f->r0 != 5) return no_move;
     if (!W && RUNNING && by > 0 && f->r0 != 3) {              /* it may agree */
-        u32 r[11] = { 257, f->r1 };
+        u32 r[11] = { 257, f->r1 }, q[11] = { by, 0, ENV[3 * 15] ? ENV[3 * 15] : 0x8000 };
+        if (service(0x11, q)) return in_use;             /* Service_Memory */
         if (swi(0x33, r) || r[0]) return in_use;
     }
     bytes = by < 0 ? -(u32)by : (u32)by;

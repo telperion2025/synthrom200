@@ -8,6 +8,7 @@
  */
 #include "kernel.h"
 #include "command.h"
+#include "more.h"
 
 extern u32 *IN_ROM[];                           /* all in the ROM, 0 at the end */
 #define ROM     0x03800000u
@@ -136,6 +137,26 @@ err rommodules_command(void)
         say_name(AT(IN_ROM[i], TITLE), 17);
         say_line(unplugged(i) ? "Unplugged" : loaded(IN_ROM[i]) ? "Active" : "Dormant");
     }
+    return 0;
+}
+/* OS_Module 19 and 20: r1 = number in section r2, -1: the ROM.  There are no
+ * other ones. */
+err module_in_rom(swi_frame *f)
+{
+    u32 i = f->r1, v = 0;
+    const char *s;
+    for (v = 0; IN_ROM[v]; v++) ;
+    if (f->r2 != ~0u || i >= v) return problem(0x107, "No more modules");
+    f->r1++;
+    f->r3 = (u32)AT(IN_ROM[i], TITLE);
+    module *m = loaded(IN_ROM[i]);
+    f->r4 = unplugged(i) ? ~0u : m ? 1 : 0;
+    if (f->r0 == 19) return 0;
+    f->r5 = 0;
+    for (s = AT(IN_ROM[i], HELP); *s && *s != '\t'; s++) ;
+    for (v = 0; *s && *s != '('; s++)
+        if ((u8)(*s - '0') < 10) v = v << 4 | (*s - '0');
+    f->r6 = v << 8;
     return 0;
 }
 err unplug_command(const char *s)

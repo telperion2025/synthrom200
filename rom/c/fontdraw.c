@@ -9,6 +9,7 @@
  * sizes) and paths that are only stroked are not used.
  */
 #include "font.h"
+#include "hooks.h"
 
 enum { LINES = 4, BAND = 16, CROSS = 24 };      /* a band: rows done at a time */
 enum { CACHED = 8192, WIDEST = 2000 };          /* larger ones go straight to the screen */
@@ -237,6 +238,7 @@ static void put_row(const target *t, const u8 *level, int packed, int n, int x, 
     if (y < t->y0 || y > t->y1) return;
     if (x < t->x0) i = t->x0 - x;
     if (x + n > t->x1 + 1) n = t->x1 + 1 - x;
+    if (CHANGED[0]) k_changed(x + i, x + n - 1, y);
     for (; i < n; i++) {
         int k, v = packed ? level[i >> 1] : level[i];
         if (!v) { if (packed) i |= 1; continue; }
@@ -260,6 +262,7 @@ void block(int x0, int y0, int x1, int y1, u32 value, int invert)
     value &= mask;
     if (t.twice && !invert) value |= value << t.twice;
     for (; y0 <= y1; y0++) {
+        if (CHANGED[0]) k_changed(x0, x1, y0);
         u8 *row = t.screen - y0 * t.row;
         for (x = x0; x <= x1; x++) {
             int k = x << t.bits;

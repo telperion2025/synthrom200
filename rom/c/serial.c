@@ -39,8 +39,8 @@ static struct {
     u8 status, command;
 } S __attribute__((section(".kernel_bss")));
 
-static ERR(no_serial, 0x1C6, "There is no serial port");
-static ERR(escape, 0x11, "Escape");
+ROM_ERROR(no_serial, 0x1C6, "There is no serial port");
+ROM_ERROR(escape, 0x11, "Escape");
 
 /* For each code of OS_Byte 7 and 8: the 6551's, 1 MHz / 16 / the rate, and what
  * OS_Byte 242 calls it */
@@ -51,7 +51,6 @@ static const struct { unsigned short divisor; u8 rate, old; } rates[16] = {
 /* *Configure Data -> the format of OS_SerialOp 1 */
 static const u8 formats[8] = { 0x1D, 0x0D, 0x19, 0x09, 0x04, 0x00, 0x18, 0x08 };
 
-static void event(u32 n, u32 a, u32 b) { os(0x22, n, a, b, 0); }
 static int receiving(void) { return S.receive || S.opened; }
 
 /* Hardware handshaking, and this end is to wait */
@@ -72,7 +71,7 @@ static u32 next_out(void)
     if (!S.count_out) return k_print_next(1);
     c = S.out[S.first_out];
     S.first_out = (S.first_out + 1) % (OUT + 1);
-    if (!--S.count_out) event(0, 2, 0);
+    if (!--S.count_out) os_event(0, 2, 0);
     return c;
 }
 /* RTS is high while the 6551 has bits 2 and 3 clear, and then it cannot send. */
@@ -90,7 +89,7 @@ u32 k_escape_char(u32 c)
     if (c != BY(220) || BY(229)) return 0;
     if (!(ESCAPES & 2)) return 1;               /* OS_Byte 200: it is ignored */
     ESCAPES |= 1;
-    if (EVENTS & 1 << 6) event(6, 0, 0);
+    if (EVENTS & 1 << 6) os_event(6, 0, 0);
     else HANDLER = 1;
     return 1;
 }
@@ -117,7 +116,7 @@ static void received(u32 c, u32 status)
     if (!receiving()) return;
     if (lost || status & (PARITY | FRAMING | OVERRUN)) {
         /* the status as that of a 6850, moved down by a bit */
-        event(7, (status & NO_CARRIER) >> 4 | (status & FRAMING) << 2 | (status & OVERRUN) << 2
+        os_event(7, (status & NO_CARRIER) >> 4 | (status & FRAMING) << 2 | (status & OVERRUN) << 2
                  | (status & PARITY) << 5, c);
         if (lost || status & (PARITY | FRAMING)) return;    /* it is not what was sent */
     }
@@ -128,9 +127,9 @@ static void received(u32 c, u32 status)
     if (BY(204)) return;
     if (!BY(181)) {                             /* as from the keyboard */
         if (k_escape_char(c)) return;
-        event(2, 1, c);
+        os_event(2, 1, c);
     }
-    if (!store(c) && !BY(181)) event(1, 1, c);
+    if (!store(c) && !BY(181)) os_event(1, 1, c);
 }
 /* Does what there is to do.  With IRQs off */
 void k_serial_go(void)
@@ -142,7 +141,7 @@ void k_serial_go(void)
         S.status = status = ACIA(STATUS);
         if (status & RECEIVED) received(ACIA(DATA), status);
         else if (status & ~was & NO_CARRIER && !(S.flags & ANY_CARRIER) && receiving())
-            event(7, 2, 0);
+            os_event(7, 2, 0);
         if (status & EMPTY && to_send()) ACIA(DATA) = next_out();
         else if (!(status & RECEIVED)) break;
     } while (--n);
@@ -300,11 +299,11 @@ void k_serial_out(u32 c)
 {
     if (S.in) send(c & 0xFF);
 }
-err serial_none(void) { return E(no_serial); }
+err serial_none(void) { return no_serial; }
 static err escaped(void)
 {
     os(OS_Byte, 126, 0, 0, 0);
-    return E(escape);
+    return escape;
 }
 /* As a routine of a filing system in a module: from redirect.c.  Files that can
  * be read have the handle 2 there. */
@@ -315,7 +314,7 @@ err serial_call(u32 which, u32 *r)
     r[8] = 0;
     switch (which) {
     case OPEN:
-        if (!S.in) return E(no_serial);
+        if (!S.in) return no_serial;
         c = r[0] != 1;
         r[1] = 1 + c;
         r[0] = (c ? 3u << 30 : 1u << 31) | 1u << 27;
@@ -343,7 +342,7 @@ err serial_call(u32 which, u32 *r)
     case WHOLE:
         if (r[0] == 5) r[0] = 0;                /* there never is a file */
         else if (!r[0]) {
-            if (!S.in) return E(no_serial);
+            if (!S.in) return no_serial;
             for (p = (const u8 *)r[4]; p < (const u8 *)r[5]; p++)
                 if (!send(*p)) return escaped();
         }

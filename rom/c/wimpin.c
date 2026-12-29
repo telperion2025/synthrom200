@@ -4,6 +4,7 @@
  */
 #include "kernel.h"
 #include "wimp.h"
+#include "hooks.h"
 
 enum { D_MOVE = 1, D_SIZE, D_HSLIDER, D_VSLIDER, D_BOX, D_RUBBER, D_POINT };
 enum { LATER = 30, DOUBLE = 100, NEAR = 16 };   /* 1/100 s, OS units */
@@ -851,7 +852,8 @@ void input_step(void)
     w = window_at(W->mx, W->my);
     new = b & ~W->mb;
     if (b != W->mb) {
-        u32 old = W->mb;
+        u32 old = W->mb, q[11] = { W->mx, 0, b, TICKS, W->my };
+        service(0x52, q);                       /* Service_MouseTrap */
         W->mb = b;
         if (old && !(b & old)) released();
         if (new) {
@@ -997,7 +999,9 @@ int report_error(const oserror *e, u32 flags, const char *name)
         result = (flags & 3) == 2 ? 2 : 1;
     } else {
         if (was) command_window(~0u);
+        tell(0x57, 0, 0, 0);                    /* Service_WimpReportError */
         result = error_box(e, flags, name);
+        tell(0x57, 1, 0, 0);
         if (was) command_window((u32)W->text_title);
     }
     redirect_set(mine);

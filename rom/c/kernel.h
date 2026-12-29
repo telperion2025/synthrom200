@@ -174,4 +174,5 @@ u32 k_serial_buffer(u32 n, u32 why, u32 c);
 void k_serial_out(u32 c);
 const oserror *serial_none(void);
 void k_flush(u32 n);
+void os_event(u32 n, u32 a, u32 b);                /* hooks.c: if it is enabled */
 #endif

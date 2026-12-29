@@ -218,7 +218,10 @@ static void advance(void)
     u32 t = TICKS;
     S.now += (t - S.ticks) * S.tempo;
     S.ticks = t;
-    if (S.bar) while (S.now - S.bar_start >= S.bar << 12) S.bar_start += S.bar << 12;
+    if (S.bar && S.now - S.bar_start >= S.bar << 12) {
+        do S.bar_start += S.bar << 12; while (S.now - S.bar_start >= S.bar << 12);
+        os_event(12, 2, 0);                        /* a new bar */
+    }
 }
 /* busy: a SWI may not call others now */
 static void dispatch(u32 busy)
