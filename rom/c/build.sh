@@ -55,7 +55,9 @@ for name in basicmod calls crt basic expr call tokens assembler fp kernel vducod
         } &
         jobs="$jobs $!"
     else
-        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 $small" ;; basic|expr) more= ;; *) more=$small ;; esac
+        # BASIC is fast, but a statement in a function in a statement needs little
+        # of the stack.
+        case $name in fp|real) more=-ffixed-r10 ;; realfn) more="-ffixed-r10 $small" ;; basic|expr) more=-fno-inline-functions-called-once ;; *) more=$small ;; esac
         # shellcheck disable=SC2086
         $CC $flags -ffixed-r9 $more -c -o "$tmp/$name.o" "$name.c" &
         jobs="$jobs $!"
