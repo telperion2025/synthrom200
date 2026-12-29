@@ -33,7 +33,7 @@ small="-Os -fno-move-loop-invariants -fno-tree-loop-optimize -fno-tree-sra -fno-
 objects= jobs=
 for name in basicmod calls crt basic expr call tokens assembler fp kernel vducodes teletext config areas sprops path disc hard floppy newmap ramdisc \
             wimpmod wimp wimpwin wimpdraw wimpin wimpart \
-            printer serial redirect keys more hooks desktopmod manager filer \
+            printer serial redirect keys more hooks desktopmod manager palette filer \
             soundmod sound voices \
             real realfn fpemod fpe clibmod clibkern clibtext clibio clibfmt clibtime clibmath \
             fontmod font fontdraw \

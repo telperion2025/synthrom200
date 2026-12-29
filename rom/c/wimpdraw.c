@@ -14,7 +14,7 @@ static int variable(int n)
 
 /* ---- colours ---- */
 
-static const u32 desktop_palette[20] = {        /* &BBGGRR00 */
+const u32 desktop_palette[20] = {               /* &BBGGRR00 */
     0xFFFFFF00, 0xDDDDDD00, 0xBBBBBB00, 0x99999900, 0x77777700, 0x55555500, 0x33333300, 0,
     0x99440000, 0x00EEEE00, 0x00CC0000, 0x0000DD00, 0xBBEEEE00, 0x00885500, 0x00BBFF00, 0xFFBB0000,
     0x77777700, 0xFFFF0000, 0x99000000, 0x0000FF00
