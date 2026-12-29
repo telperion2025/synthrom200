@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Compiles the filing system module MemFS, the program FsTest, which uses it,
-# PrTest, RdTest, SeTest, OsTest and PoTest with the compiler of rom/c/compiler.sh.  The results are kept,
+# PrTest, RdTest, SeTest, DiscTest, OsTest, PoTest and the module CoreFS with the compiler of rom/c/compiler.sh.  The results are kept,
 # so that the tests need no compiler.
 #
 #   sh scripts/camp/fs/build.sh [directory for them]
@@ -16,9 +16,10 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$here"
 arm-none-eabi-as -mcpu=arm2 -o "$tmp/crt.o" "$root/rom/c/crt.S"
-for name in MemFS FsTest PrTest RdTest SeTest OsTest PoTest; do
+for name in MemFS FsTest PrTest RdTest SeTest DiscTest CoreFS OsTest PoTest; do
     start=start at=0x8000 type=ff8 more=
     [ $name != MemFS ] || { start=module at=0 type=ffa more=-fpic; }
+    [ $name != CoreFS ] || { start=core at=0 type=ffa more=-fpic; }
     arm-none-eabi-as -mcpu=arm2 -o "$tmp/$start.o" $start.S
     # shellcheck disable=SC2086
     "$gcc/bin/arm-none-eabi-gcc" -B/usr/bin/arm-none-eabi- -mcpu=arm2 -marm \

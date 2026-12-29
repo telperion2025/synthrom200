@@ -8,11 +8,10 @@ typedef unsigned int u32;
 typedef unsigned char u8;
 
 typedef struct { u32 number; char text[252]; } oserror;
-
-/* An error takes only as much room as its text. */
-#define ERR(name, number, text) \
-    const struct { u32 n; char t[sizeof text]; } name##_ = { number, text }
-#define E(name) ((const oserror *)&name##_)
+/* const oserror *name, an error in the ROM: no longer than its text needs */
+#define ROM_ERROR(name, n, words) \
+    static const struct { u32 number; char text[sizeof(words)]; } name##_error = { n, words }; \
+    static const oserror *const name = (const oserror *)&name##_error
 
 /* Calls a SWI in its X form with r[0-9]; they come back changed, and r[10] =
  * the flags.  Returns 0 or the error. */
@@ -42,7 +41,7 @@ enum {
     OS_FSControl = 0x29,
     OS_GenerateError = 0x2B, OS_ReadEscapeState = 0x2C, OS_SpriteOp = 0x2E,
     OS_ServiceCall = 0x30, OS_ReadVduVariables = 0x31, OS_ReadPoint = 0x32,
-    OS_ReadModeVariable = 0x35, OS_SWINumberFromString = 0x39,
+    OS_UpCall = 0x33, OS_ReadModeVariable = 0x35, OS_SWINumberFromString = 0x39,
     OS_ChangeEnvironment = 0x40, OS_ReadMonotonicTime = 0x42, OS_Plot = 0x45,
     OS_WriteN = 0x46,
     Font_FindFont = 0x40081, Font_ReadInfo = 0x40084, Font_StringWidth, Font_Paint,

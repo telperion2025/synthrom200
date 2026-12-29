@@ -11,9 +11,10 @@
 #define RAM_DISC   0x1000000u
 #define DISC_SIZE  WORD(0x01807F24)             /* RS_DISC: bytes */
 #define CSD        WORD(0x1F90)
+#define LIBRARY    WORD(0x1FB0)
 
 /* The current directory of the filing system that is not the current one. */
-static u32 other __attribute__((section(".kernel_bss")));
+static u32 others[3] __attribute__((section(".kernel_bss")));
 /* No filing system is selected while CSD is 0 and this is not: 1 + CSD then. */
 static u32 none __attribute__((section(".kernel_bss")));
 
@@ -30,13 +31,16 @@ u32 ram_disc_sectors(u32 write, u32 sector, u8 *p, u32 n)
 }
 
 /* At a reset: the current directory is on another disc. */
-void ram_disc_forget(void) { other = none = 0; }
+void ram_disc_forget(void)
+{
+    mem_set(others, 0, sizeof others);
+    none = 0;
+}
 /* It has no memory any more. */
 void ram_disc_gone(void)
 {
     disc_reset();
-    if (CSD >> 29 == 7) CSD = other ? other : 2;
-    other = 0;
+    fs_forget(1);
 }
 
 /* *RAM and *ADFS: the current directory is on the RAM disc, or not -> 0 if
@@ -44,14 +48,14 @@ void ram_disc_gone(void)
 u32 k_filing_system(u32 ram)
 {
     u32 was;
-    if (ram && !DISC_SIZE) return 0;
+    if (ram && !hard_ready(8 - ram)) return 0;
     if (fs_is_none()) CSD = none - 1;
     none = 0;
     was = CSD;
     fs_selected();
-    if ((was >> 29 == 7) == ram) return 1;
+    if (fs_group(was) == ram) return 1;
+    others[fs_group(was)] = was;
     CSD = other_directory(ram);
-    other = was;
     return 1;
 }
 /* OS_FSControl 14 with 0: names without a filing system are errors until one
@@ -65,6 +69,12 @@ int fs_is_none(void) { return none && !CSD; }
 /* Where names of that filing system start if it is not the current one. */
 u32 other_directory(u32 ram)
 {
-    if (other && (other >> 29 == 7) == ram) return other;
-    return ram ? 7u << 29 | 2 : 2;
+    return others[ram] ? others[ram] : ram ? (8 - ram) << 29 | 2 : 2;
+}
+/* That filing system is not there any more. */
+void fs_forget(u32 ram)
+{
+    if (fs_group(CSD) == ram) CSD = other_directory(0);
+    if (fs_group(LIBRARY) == ram) LIBRARY = 0;
+    others[ram] = 0;
 }

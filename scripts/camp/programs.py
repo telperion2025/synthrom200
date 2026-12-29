@@ -45,7 +45,7 @@ ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20
 MODULE_NAMES = ('UtilityModule', 'FileSwitch', 'Desktop', 'BASIC', 'WindowManager', 'Filer', 'TaskManager',
                 'SoundDMA', 'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary',
                 'FontManager', 'ColourTrans', 'Draw', 'Hourglass', 'ADFS', 'International',
-                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS')
+                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS', 'FileCore', 'RamFS')
 ROM_MODULES = ['No. Position Workspace Name'] + [
     re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} 00000000  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
 # command (or the lines to type), expected output lines[, the first line as shown]
@@ -338,7 +338,7 @@ HARD_CHECKS = [
     ('cat In', where('$.In', csd='$', disc='Second', lib='BootCamp') + ['Fifty      WR/']),
     ('dismount :4', []),
     ('dir :6', ['Disc not found']),
-    ('dir ::Nowhere', ['Disc not found']),
+    ('dir ::Nowhere', ['Disc not known']),
     ('mount :1', []),
     ('cat', where('$', disc='Other', lib='BootCamp') + ['Copied     WR/      Data       WR/      Docs       DL/      Hello      WR/',
                                        'ReadMe     WR/      Untyped    WR/']),
@@ -556,7 +556,7 @@ def format_result(others):
           and all(mkadfs.read_file(two, 'Many.' + n) == SOME[n] for n in kept)
           and mkadfs.read_file(two, 'Last') == SOME['F15']
           and mkadfs.read_file(one, 'F09') == SOME['F09']
-          and mkadfs.find_file(open(two, 'rb').read(), 'Many.Memory')['len'] == 0x5432
+          and mkadfs.find_file(mkadfs.read_image(two), 'Many.Memory')['len'] == 0x5432
           and all(mkadfs.read_file(f, n) == made for f, n in ((one, 'Sprites'), (two, 'In.Sprites'))))
     return ok, [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
 
@@ -580,7 +580,7 @@ def hard_result(floppy, others):
           and mkadfs.read_file(five, 'In.Fifty') == MANY['F50']
           and all(mkadfs.read_file(f, n) == MANY['F69']
                   for f, n in ((floppy, 'F69'), (one, 'Copied'), (five, 'Copied')))
-          and mkadfs.find_file(open(five, 'rb').read(), 'Memory')['len'] == 0x25432)
+          and mkadfs.find_file(mkadfs.read_image(five), 'Memory')['len'] == 0x25432)
     return ok, [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
 
 # On a disc with the programs in basic/, as text files.
@@ -704,6 +704,13 @@ FS_CHECKS = [
     ('count *', [re.compile(r'6 files counted, total \d+ bytes')]),
     ('wipe Twin r~c~v', []),
     ('cat Twin', ['Not found in memory']),
+    # a command for another filing system, by its name, or for a module
+    ('adfs:cat Docs', where('$.Docs') + ['Note       WR/']),
+    ('-adfs-cat Docs', where('$.Docs') + ['Note       WR/']),
+    ('adfs:cat Nope', ['File not found']),
+    ('cat %', ['Dir. Mem:Dir', 'LongNameHere SwiTest']),
+    ('adfs:checkmap :0', ['The map is good']),
+    ('-Module#UtilityModule-echo Hello', ['Hello']),
     # programs, by their name, from the library and from another filing system
     ('SwiTest one', ['==', '== SWI tests passed SwiTest one']),
     ('copy adfs:!App !App r~c~v', []),
@@ -903,7 +910,7 @@ NO_SERIAL_CHECKS = [
 
 # OsTest clears the screen, says which of its lines were wrong, and how many.
 SYSTEM_CHECKS = [
-    ('OsTest', ['System: 455 right, 0 wrong'], None),
+    ('OsTest', ['System: 457 right, 0 wrong'], None),
     # a key, and Escape, while it watches the events
     ('OsTest keys<Enter><Wait>a<Wait><Escape><Stop>', ['System: 16 right, 0 wrong'], None),
 ]
@@ -1377,6 +1384,71 @@ def discs():
 
     return res
 
+SWAP = 'Insert the disc to copy to in drive 0 and press Space'
+SAME = 'This may be the disc to copy from. Write to it (Y/N)? '
+
+CORE = ['Dir. Core::Memory.$  Option 00 (Off)', 'CSD  Core::Memory.$', 'Lib. ADFS::LowLevel.$', 'URD  "Unset"']
+# A filing system that FileCore makes
+CORE_CHECKS = [
+    ('rmload CoreFS', []),
+    ('corecheck', [re.compile(r'4 0 1 \d+ Disc error 10 at :4/00020000 0 done')]),
+    ('copy Docs Core:Docs r~c~v', []),
+    ('copy DiscTest Core::4.$.Prog ~c~v', []),
+    ('core', []),
+    ('cat', CORE + ['Docs       D/       Prog       WR/']),
+    ('checkmap', ['The map is good']),
+    ('dir Docs', []),
+    ('type Note', ['A note inside Docs.']),
+    ('copy Note adfs::0.$.Back ~c~v', []),
+    ('adfs:info Back', [re.compile('Back .* 20 bytes')]),
+    ('cat core:', ['Dir. Core::Memory.$.Docs  Option 00 (Off)', 'CSD  Core::Memory.$.Docs'] + CORE[2:] + ['Note       WR/']),
+    ('free', ['Bytes free &00016A00 =      92672', 'Bytes used &00009600 =      38400']),
+    ('adfs', []),
+    ('cat', where('$', disc='LowLevel') + [re.compile('Back .*'), re.compile('Docs .*')]),
+    ('cat Core::Nope', ['Disc not known']),
+    ('rmload CoreFS', []),
+    ('rmkill CoreFS', []),
+    ('cat core:', ['Disc not found']),
+    ('rmload CoreFS', []),
+    ('core', []),
+    ('cat', CORE),
+    ('rmkill CoreFS', []),                      # ADFS is the current filing system again
+    ('cat', where('$', disc='LowLevel') + [re.compile('Back .*'), re.compile('Docs .*')]),
+]
+def lowlevel():
+    """The SWIs of ADFS, FileCore and RamFS."""
+    names = [f'{camp.OUT}/low{n}.adl' for n in (1, 4, 5)] + [f'{camp.OUT}/low{n}.adf' for n in (0, 2)]
+    one, four, five, zero, two = names
+    mkadfs.build(zero, {'DiscTest': compiled('fs')['DiscTest']}, 'LowLevel', new=True)
+    mkadfs.build(one, {}, 'Other')
+    mkadfs.build(two, {}, 'Big', big=True)
+    mkadfs.build(four, MANY, 'Damaged', 40)
+    mkadfs.build(five, {}, 'Second', 60)
+    free = [mkadfs.check_disc(n)['free'] * 256 for n in (zero, one, two, four, five)]
+    others = (1, one, 0), (2, two, 0), (4, four, mkadfs.damage(four, [0x100, 0x101, 0x250])), (5, five, 60)
+    res = session('a4401_4m', zero, 'lowlevel', [
+        ('DiscTest', ['Free: ' + ' '.join(map(str, free)), re.compile(r'Discs: \d+ right, 0 wrong')]),
+        ('cat :1', ['Dir. ADFS::MadeL.$  Option 00 (Off)'] + where('$', disc='LowLevel')[1:]),
+        ('copy :4.F69 :2.F69 ~c~v', []),
+        ('checkmap :2', ['The map is good']),
+        ('backup 0 1', ['The two discs have different formats']),
+        ('backup 0 4', ['Only the discs in drives 0 to 3 can be copied']),
+        ('backup 0 2', ['The disc is copied']),
+        ('checkmap :2', ['The map is good']),
+        ('cat :2', where('$', disc='LowLevel') + [
+            'Data       WR/      DiscTest   WR/      Docs       DL/      Hello      WR/',
+            'ReadMe     WR/      Untyped    WR/']),
+        ('backup 2 0 q', ['The disc is copied']),
+        ('mount 0', []),
+        # The disc is not changed between the two, and it asks because of that.
+        (['backup 0 0', ' <Stop>', 'n<Stop>', '<Escape><Stop>'], [SWAP, SAME + 'N', SWAP, 'Escape'], 'backup 0 0'),
+        (['backup 0 0', ' <Stop>', 'y<Stop>'], [SWAP, SAME + 'Y', 'The disc is copied'], 'backup 0 0'),
+        ('checkmap :0', ['The map is good']),
+    ], others, cmos={**camp.PROMPT, 144: 2, 135: 3})
+    programs = compiled('fs')
+    mkadfs.build(zero, {n: programs[n] for n in ('DiscTest', 'CoreFS')}, 'LowLevel', new=True)
+    return res + session('a3000_4m', zero, 'filecore', CORE_CHECKS)
+
 def commands():
     """The commands of the other modules and the options of *Configure."""
     all_ = progs.build()
@@ -1401,7 +1473,7 @@ def expansion_cards():
     return res + session('a3000_1m', PDISC, 'nocards', NO_CARD_CHECKS)
 
 PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
-             serial=serial, system=system, cards=expansion_cards)
+             lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

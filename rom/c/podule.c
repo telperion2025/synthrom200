@@ -23,15 +23,15 @@ enum { DIRECTORY = 1, POINTERS = 2 };           /* bits of byte 1 of the identit
 #define IOC_MASK    BYTE(0x03200028)
 #define MODULES_AT  0x01800000u
 
-static ERR(bad_slot, 0x500, "Bad podule number");
-static ERR(no_card, 0x502, "No installed podule");
-static ERR(not_extended, 0x503, "Podule identity is not extended");
-static ERR(not_acorn, 0x504, "Podule is not 'Acorn'");
-static ERR(no_loader, 0x505, "No loader to call");
+ROM_ERROR(bad_slot, 0x500, "Bad podule number");
+ROM_ERROR(no_card, 0x502, "No installed podule");
+ROM_ERROR(not_extended, 0x503, "Podule identity is not extended");
+ROM_ERROR(not_acorn, 0x504, "Podule is not 'Acorn'");
+ROM_ERROR(no_loader, 0x505, "No loader to call");
 const struct { u32 n; char t[24]; } loader_error = { 0x506, "Unknown error in loader" };
-static ERR(bad_chunk, 0x507, "Bad chunk number");
-static ERR(out_of_range, 0x581, "Address out of range for podule");
-static ERR(no_memory, 0x101, "No room in module area");
+ROM_ERROR(bad_chunk, 0x507, "Bad chunk number");
+ROM_ERROR(out_of_range, 0x581, "Address out of range for podule");
+ROM_ERROR(no_memory, 0x101, "No room in module area");
 
 static struct cards {                           /* in the module area, or 0 */
     struct { u32 *loader, private, moved; } card[CARDS];        /* moved: reset it first */
@@ -45,7 +45,7 @@ typedef struct { u32 type, size, at, in_code; } chunk;
 static err room(void)
 {
     if (W) return 0;
-    if (!(W = get_room(sizeof *W))) return E(no_memory);
+    if (!(W = get_room(sizeof *W))) return no_memory;
     mem_set(W, 0, sizeof *W);
     return 0;
 }
@@ -58,13 +58,13 @@ static err which(u32 given, u32 *slot)
     u32 at = given & 0x03FF0000;
     *slot = given < CARDS ? given : given >> 14 & 3;
     if (given < CARDS || (at & ~0x00180000u) == 0x03240000 || at == 0x03000000) return 0;
-    return E(bad_slot);
+    return bad_slot;
 }
 static u32 raw(u32 slot, u32 at) { return BYTE(BASE(slot) + 4 * at); }
 /* The loader of a card, with r[0-2].  entry: 0 read, 4 write, 8 reset, 12 any */
 static err enter_loader(u32 slot, u32 entry, u32 *r)
 {
-    if (!W || !W->card[slot].loader) return E(no_loader);
+    if (!W || !W->card[slot].loader) return no_loader;
     W->card[slot].moved = entry != 8;
     return loader_enter((u32)W->card[slot].loader + entry, r, COMBINED(slot), &W->card[slot].private);
 }
@@ -98,7 +98,7 @@ static err fetch(u32 slot, u32 in_code, u32 at, u32 n, void *to)
     u8 *p = to;
     err e;
     if (in_code) return code_bytes(slot, 0, at, n, p);
-    if (at > SPACE || n > SPACE - at) return E(out_of_range);
+    if (at > SPACE || n > SPACE - at) return out_of_range;
     if ((e = settle(slot))) return e;
     while (n--) *p++ = raw(slot, at++);
     return 0;
@@ -110,7 +110,7 @@ static err extended(u32 slot, u32 *has)
     err e = identity(slot, &id);
     if (e) return e;
     *has = raw(slot, 1);
-    return id & 2 ? E(no_card) : id & 0x78 ? E(not_extended) : id & 0x80 ? E(not_acorn) : 0;
+    return id & 2 ? no_card : id & 0x78 ? not_extended : id & 0x80 ? not_acorn : 0;
 }
 /* Chunk n of a card; its type is 0 if there are not that many. */
 static err find_chunk(u32 slot, u32 n, chunk *c)
@@ -144,7 +144,7 @@ static err enumerate(u32 slot, u32 n, chunk *c)
     u32 *code;
     if (e || c->type != LOADER || c->in_code || (W && W->card[slot].loader)) return e;
     if ((e = room())) return e;
-    if (!(code = get_room(c->size + 4))) return E(no_memory);
+    if (!(code = get_room(c->size + 4))) return no_memory;
     if ((e = fetch(slot, 0, c->at, c->size, code))) give_back(code);
     else W->card[slot].loader = code;
     return e;
@@ -226,7 +226,7 @@ static err load_module(u32 slot, u32 at, u32 **code)
     err e = enumerate(slot, at, &c);
     u32 r[11] = { 6, 0, 0, 0 };
     if (e || (e = room())) return e;
-    if (c.type != MODULE || c.size < 32) return E(bad_chunk);
+    if (c.type != MODULE || c.size < 32) return bad_chunk;
     r[3] = c.size;
     if ((e = swi(OS_Module, r))) return e;
     if ((e = fetch(slot, c.in_code, c.at, c.size, (void *)r[2]))) {
@@ -291,12 +291,12 @@ void podules_reset(u32 hard)
 
 err podule_swi(u32 *r, u32 n)
 {
-    static ERR(unknown, 0x1E6, "Unknown Podule operation");
+    ROM_ERROR(unknown, 0x1E6, "Unknown Podule operation");
     u32 slot, has, i;
     u8 *p = (u8 *)r[2];
     chunk c;
     err e;
-    if (n > 9) return E(unknown);
+    if (n > 9) return unknown;
     if ((e = which(r[3], &slot))) return e;
     switch (n) {
     case 0:                                     /* ReadID */
@@ -317,16 +317,16 @@ err podule_swi(u32 *r, u32 n)
         return 0;
     case 3:                                     /* ReadChunk */
         if ((e = find_chunk(slot, r[0], &c))) return e;
-        return c.type ? fetch(slot, c.in_code, c.at, c.size, p) : E(bad_chunk);
+        return c.type ? fetch(slot, c.in_code, c.at, c.size, p) : bad_chunk;
     case 4:                                     /* ReadBytes, WriteBytes */
     case 5:
-        if (!W || !W->card[slot].loader) return E(no_loader);
+        if (!W || !W->card[slot].loader) return no_loader;
         return code_bytes(slot, 4 * (n - 4), r[0], r[1], p);
     case 6:                                     /* CallLoader */
         return enter_loader(slot, 12, r);
     case 7:                                     /* RawRead, RawWrite */
     case 8:
-        if (r[0] > SPACE || r[1] > SPACE - r[0]) return E(out_of_range);
+        if (r[0] > SPACE || r[1] > SPACE - r[0]) return out_of_range;
         for (i = 0; i < r[1]; i++) {
             if (n == 7) p[i] = raw(slot, r[0] + i);
             else BYTE(BASE(slot) + 4 * (r[0] + i)) = p[i];
@@ -376,7 +376,7 @@ static err transfer(const char *s, u32 save)
     u32 slot, size = ~0u, at = 0, n, r[11], file[11];
     err e, end;
     if (!number_at(&s, &slot, ~0u)) goto bad;
-    if (slot >= CARDS) return E(bad_slot);
+    if (slot >= CARDS) return bad_slot;
     n = length_of(s);
     if (!n || n >= sizeof name) goto bad;
     mem_copy(name, s, n);
@@ -385,8 +385,8 @@ static err transfer(const char *s, u32 save)
     if (save && !number_at(&s, &size, ~0u)) goto bad;
     if (length_of(s) && (!number_at(&s, &at, ~0u) || length_of(s))) goto bad;
     n = raw(slot, 0);
-    if (n & 2) return E(no_card);
-    if (!W || !W->card[slot].loader) return E(no_loader);
+    if (n & 2) return no_card;
+    if (!W || !W->card[slot].loader) return no_loader;
     file[0] = save ? 0x8F : 0x4F;               /* an error if it is not there */
     file[1] = (u32)name;
     if ((e = swi(OS_Find, file))) return e;
@@ -429,7 +429,7 @@ static void drop(u32 i)
  * for the others, r3 = where its interrupt shows and r4 = the bits there */
 err k_card_claim(swi_frame *f)
 {
-    static ERR(not_claimed, 0x1A1, "Bad vector release");
+    ROM_ERROR(not_claimed, 0x1A1, "Bad vector release");
     struct claim new = { f->r0 & 15, f->r1, f->r2, f->r3, f->r4 };
     int release = (f->number & 0xFF) == 0x4C;
     u32 i;
@@ -440,8 +440,8 @@ err k_card_claim(swi_frame *f)
         drop(i);
         if (release) return 0;
     }
-    if (release) return E(not_claimed);
-    if (W->count == CLAIMS) return E(no_memory);
+    if (release) return not_claimed;
+    if (W->count == CLAIMS) return no_memory;
     W->claims[W->count++] = new;
     DEVICES |= 1u << new.device;
     return 0;

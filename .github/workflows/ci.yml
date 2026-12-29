@@ -76,6 +76,9 @@ jobs:
         run: sh scripts/arculator-test.sh
       - name: Write to floppy and hard discs and format them
         run: python3 scripts/camp/programs.py discs
+      - name: Read and write sectors and tracks, and copy discs
+        if: success() || failure()
+        run: python3 scripts/camp/programs.py lowlevel
       - name: Look at the modes that need other monitors
         if: success() || failure()
         run: python3 scripts/camp/programs.py modes
@@ -117,6 +120,9 @@ jobs:
       - name: Make system calls and watch vectors, events and service calls
         if: success() || failure()
         run: python3 scripts/camp/programs.py system
+      - name: Use expansion cards
+        if: success() || failure()
+        run: python3 scripts/camp/programs.py cards
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

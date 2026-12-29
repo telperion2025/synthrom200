@@ -15,9 +15,9 @@ typedef struct {
     u32 words, rows, left, right, image, mask, mode, palette[];     /* words, rows - 1 */
 } sprite;
 
-static ERR(bad_size, 0x8B, "Bad size or place of a sprite");
-static ERR(no_room, 0x83, "Not enough room for sprites");
-static ERR(no_sprite, 0x86, "Sprite doesn't exist");
+ROM_ERROR(bad_size, 0x8B, "Bad size or place of a sprite");
+ROM_ERROR(no_room, 0x83, "Not enough room for sprites");
+ROM_ERROR(no_sprite, 0x86, "Sprite doesn't exist");
 
 static u32 mode_variable(u32 mode, u32 n)
 {
@@ -57,9 +57,9 @@ static const oserror *columns(area *a, sprite *s, u32 at, int by, u32 left)
     u32 planes = s->mask != s->image ? 2 : 1, first = s->left, i, x;
     int more = (int)((now - was) * rows * planes), wider = by > 0;
     u8 *data = (u8 *)s + (s->mask < s->image ? s->mask : s->image);
-    if (at > old || (int)width <= 0 || (by < 0 && at - by > old)) return E(bad_size);
+    if (at > old || (int)width <= 0 || (by < 0 && at - by > old)) return bad_size;
     if (more > 0) {
-        if (!gap(a, (u8 *)s + s->next, more)) return E(no_room);
+        if (!gap(a, (u8 *)s + s->next, more)) return no_room;
         s->next += more;
     }
     for (i = 0; i < rows * planes; i++) {       /* never over what is still needed */
@@ -92,8 +92,8 @@ static const oserror *rows(area *a, sprite *s, u32 at, int n)
     u32 size = row_size(s), masked = s->mask != s->image;
     u32 *plane[2] = { &s->image, &s->mask };
     int more = n * (int)size, i, last = s->mask > s->image;
-    if (n < 0 ? at - n > s->rows + 1 || s->rows + 1 + n < 1 : at > s->rows + 1) return E(bad_size);
-    if (n > 0 && a->free + more * (masked + 1) > a->size) return E(no_room);
+    if (n < 0 ? at - n > s->rows + 1 || s->rows + 1 + n < 1 : at > s->rows + 1) return bad_size;
+    if (n > 0 && a->free + more * (masked + 1) > a->size) return no_room;
     for (i = 0; i <= (int)masked; i++) {        /* the one behind first */
         u8 *p = (u8 *)s + *plane[masked ? i ^ last : 0] + at * size;
         gap(a, p, more);
@@ -118,7 +118,7 @@ static const oserror *append(area *a, sprite *s, sprite *t, u32 below)
 {
     const oserror *e;
     u32 size, width = width_of(s), other = width_of(t), high = s->rows + 1, more = t->rows + 1, bits, x, y, n;
-    if (s == t || s->mode != t->mode || (below ? width != other : high != more)) return E(bad_size);
+    if (s == t || s->mode != t->mode || (below ? width != other : high != more)) return bad_size;
     if ((s->mask != s->image) != (t->mask != t->image)) {
         sprite *p = s->mask == s->image ? s : t;
         size = p->next;
@@ -154,7 +154,7 @@ static const oserror *pointer(const sprite *s, const u32 *r)
         scale[2] = 1u << VD_XEIG;
         scale[3] = 1u << VD_YEIG;
     }
-    if (!scale[0] || !scale[1]) return E(bad_size);
+    if (!scale[0] || !scale[1]) return bad_size;
     if (!(flags & 16)) {
         u32 ax = r[4], ay = r[5], high = 0, found = mask == image || s->left;
         mem_set(picture, 0, sizeof picture);
@@ -203,7 +203,7 @@ static const oserror *character(u32 c, int x, int y, const u32 *scale)
     u32 cursor[6], i, row, from, to;
     u8 b[9] = { c };
     if (!scale) scale = same;
-    if (!scale[2] || !scale[3]) return E(bad_size);
+    if (!scale[2] || !scale[3]) return bad_size;
     os(OS_Word, 10, (u32)b, 0, 0);
     for (i = 0; i < 6; i++) cursor[i] = VD(0x68 + 4 * i);
     x >>= VD_XEIG;
@@ -250,14 +250,14 @@ const oserror *k_sprite_op(u32 *r, sprite *s, area *a)
     sprite *t;
     mem_copy(keep, r, sizeof keep);
     switch (n) {
-    case 31: e = keep[3] > s->rows + 1 ? E(bad_size) : rows(a, s, s->rows + 1 - keep[3], 1); break;
-    case 32: e = keep[3] > s->rows ? E(bad_size) : rows(a, s, s->rows - keep[3], -1); break;
+    case 31: e = keep[3] > s->rows + 1 ? bad_size : rows(a, s, s->rows + 1 - keep[3], 1); break;
+    case 32: e = keep[3] > s->rows ? bad_size : rows(a, s, s->rows - keep[3], -1); break;
     case 45: e = columns(a, s, keep[3], 1, s->left); break;
     case 46: e = columns(a, s, keep[3], -1, s->left); break;
     case 54: if (s->left) e = columns(a, s, 0, 0, 0); break;
     case 35:
         t = second(a, keep[3], (keep[0] & 0x300) == 0x200);
-        e = t ? append(a, s, t, keep[4]) : E(no_sprite);
+        e = t ? append(a, s, t, keep[4]) : no_sprite;
         break;
     case 36: e = pointer(s, keep); break;
     case 51: e = character(keep[1], keep[3], keep[4], (const u32 *)keep[6]); break;

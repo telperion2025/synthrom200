@@ -46,6 +46,7 @@ SECTIONS
     . = HIGH;
     .high : {
         */config.o(.text .text.* .rodata .rodata.*)
+        */created.o(.text .text.* .rodata .rodata.*)
         */debug.o(.text .text.* .rodata .rodata.*)
         */disasm.o(.text .text.* .rodata .rodata.*)
         . = ALIGN(4);
@@ -57,6 +58,7 @@ SECTIONS
         KEEP(*/desktopmod.o(.modules.first))
         KEEP(*/basicmod.o(.modules))
         KEEP(*(.modules))
+        KEEP(*(.modules.last))
         LONG(0)
         . = 0x80;
         KEEP(*(.kernel))

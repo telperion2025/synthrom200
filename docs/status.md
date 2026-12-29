@@ -98,7 +98,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `Shell_Destroy` are named in the index of the manuals, but have no public
   description. `Font_MakeBitmap` gives an error. `Sound_QRemove`,
   `Sound_QSDispatch` and `Sound_QInterface` are for the scheduler itself and
-  do nothing. `OS_Module` 17 is for expansion cards.
+  do nothing.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
   information and make directories, with paths. Files are looked for along
   `File$Path`, a path or a variable given to `OS_File` 12 to 15 or
@@ -179,8 +179,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   all handlers of `OS_ChangeEnvironment` work. Memory areas cannot change their size.
 - **Service calls:** the ROM issues those of RISC OS 2 for errors, unknown
   `OS_Byte`, `OS_Word`, `*Help`, `*Configure` and `*Status`, changes of mode, resets, FIQs,
-  filing systems, the desktop and the filer. It does not issue the ones for Econet
-  and expansion cards, `Service_Sound`, `Service_FSRedeclare`, `Service_Print` or
+  filing systems, the desktop and the filer. It does not issue the ones for Econet,
+  `Service_Sound`, `Service_FSRedeclare`, `Service_Print` or
   `Service_ClaimFIQinBackground`.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
@@ -195,11 +195,15 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   only reads the disc in drive 0; it does not write to it.
 - **Floppy discs** (`rom/c/floppy.c`): 640K (L, 16 sectors of 256 bytes on a
   track) and 800K (D and E, 5 sectors of 1024). The driver finds out by reading
-  which of them a disc is. `*Format <drive> [L|D|E [<name>]] [Y]` writes all
+  which of them a disc is. The sectors of a 640K disc are in the order that
+  ADFS uses: all of the first side, then the second. (Until now they were in the
+  order of the other formats, so that such discs from a real machine could not
+  be read, and 640K discs that this ROM formatted earlier cannot be now.) `*Format <drive> [L|D|E [<name>]] [Y]` writes all
   tracks of a disc anew, reads each again and gives it an empty root directory;
   without a format it is E, without a name the time is its name, and without
   `Y` it asks first. `*Verify` reads all of a disc, floppy or hard, and
-  lists the places that are damaged. None of this has been tried on a real
+  lists the places that are damaged. `*Backup <drive> <drive> [Q]` copies a disc,
+  with one drive in turns. None of this has been tried on a real
   machine.
 - **E format** (`rom/c/newmap.c`), with the new kind of map, written from the
   RISC OS 3 Programmer's Reference Manual: files can be in several pieces, and
@@ -243,10 +247,31 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Hard discs** (`rom/c/hard.c`): those on the ST506 controller of the A400
   machines, an HD63463, written from its data sheet. The number of heads,
   sectors and cylinders comes from the disc record in the boot block. A read
-  or write that fails is tried again. Limits: 256-byte sectors, 8 heads,
-  1024 cylinders; a disc must be formatted already, as `*Format` is for floppies
-  (`scripts/camp/mkadfs.py` makes images); the defect list is not used;
-  write precompensation is off. It has not been tried on a real machine.
+  or write that fails is tried again. The defect list in the boot block is
+  used: damaged sectors are passed over. So are its values for the controller.
+  Limits: 256-byte sectors; 8 heads and 1024 cylinders, which are limits of
+  the controller, too. A disc must be formatted already, as `*Format` is for
+  floppies (`scripts/camp/mkadfs.py` makes images), but a program can format
+  tracks with `ADFS_DiscOp`. It has not been tried on a real machine.
+- **Low-level disc calls** (`rom/c/discop.c`): the SWIs of ADFS (&40240: `DiscOp`,
+  `HDC`, `Drives`, `FreeSpace`, `Retries`, `DescribeDisc`), FileCore (&40540) and RamFS
+  (&40780). `DiscOp` verifies, reads and writes sectors and tracks, seeks and formats,
+  with a disc record, a scatter list or neither; after an error r2 to r4 tell
+  how far it came, and the error gives the address on the disc.
+  `FloppyStructure` makes the map and the root directory. The operation
+  that reads the numbers of the sectors of a hard disc's track has not been
+  tried, as Arculator does not know it.
+- **Filing systems made with FileCore** (`rom/c/created.c`): `FileCore_Create` makes
+  one for the discs of a module, as that of an expansion card, which has only to
+  read and write sectors. It ends when the module kills the instance
+  `FileCore%<name>`. Differences: there can be one of them, with one drive, the
+  first hard disc or else drive 0; nothing is transferred in the background;
+  floppy discs in E format do not work there; there is no icon for it, but the
+  RISC OS 2 filing systems bring their own. Tried only with a module of the
+  tests, as Arculator's cards need ROMs that are not part of this project.
+- **Discs by name**: if a disc with that name has been used but is not in a
+  drive, programs get `OS_UpCall` 1 or 2 and may ask for it. If they do not, the
+  desktop does: "Please insert disc". On the command line it is an error.
 - **Sound** (`rom/c/sound.c`, `rom/c/voices.c`): the modules `SoundDMA`,
   `SoundChannels` and `SoundScheduler` with their SWIs (&40140, &40180 and
   &401C0) and commands (`*Audio`, `*Speaker`, `*Stereo`, `*Volume`, `*Voices`,
@@ -337,10 +362,12 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `*FileInfo`, `*Format`, `*Free`, `*Info`, `*Lib`, `*List`, `*Load`, `*Map`, `*Mount`, `*Print`,
   `*Remove`, `*Rename`, `*Save`, `*SetType`, `*Shut`, `*ShutDown`, `*Stamp`, `*Type`,
   `*Up`, `*Verify`, `*Wipe`, `*Back`, `*URD`, `*NoURD`, `*NoLib`, `*NoDir`, `*LCat`, `*LEx`,
-  `*Title`, `*NameDisc`, `*Bye`, `*CheckMap`, `*Defect` (discs in E format; a file
+  `*Title`, `*NameDisc`, `*Backup`, `*Bye`, `*CheckMap`, `*Defect` (discs in E format; a file
   that is there has to be deleted first), and `*Exec`, `*Obey`, `*Spool`, `*SpoolOn`. They take paths, abbreviations with `.` and, where RISC OS
   2 does, wildcards in the last name; mistakes print the syntax. New files
   get the time of the clock.
+- **Commands for another filing system or module**: `*adfs:Cat`, `*-ram-Cat` and
+  `*SpriteUtils:SList`. For a module it is not checked that the command is its own.
 - **Kernel commands** (`rom/oscommands.h`): `*Echo`, `*Error`, `*Eval`,
   `*Configure`, `*Status`, `*FX`, `*Ignore`, `*If ... Then ... Else`, `*Key`, `*Opt` 1 and 4, `*Set`,
   `*SetEval`, `*SetMacro`, `*Show`, `*Time`, `*Unset`.
@@ -356,11 +383,38 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Debugger** (`rom/c/debug.c`, `disasm.c`): `*Memory`, `*MemoryA`, `*MemoryI`,
   `*BreakSet`, `*BreakClr`, `*BreakList`, `*Continue`, `*ShowRegs`, `*InitStore`,
   `*Debug`, and the SWI `Debugger_Disassemble`.
+- **Expansion cards** (`rom/c/podule.c`): `*Podules`, `*PoduleLoad`,
+  `*PoduleSave`; see below.
 - **DeskFS** (`rom/c/deskfs.c`): `*DeskFS` and the files
   `DeskFS:Templates.Filer`, `Palette`, `Switcher` and `Wimp`, to be copied and
   changed. `Wimp$Path` is `DeskFS:` after a reset. Their windows are those of this
   ROM, not Acorn's. The desktop itself does not read them, so a changed copy
   in `Wimp$Path` does not change its own windows.
+
+## Expansion cards
+
+The module `Podule` (`rom/c/podule.c`, SWIs &40280 to &40289) knows the cards in
+the four slots:
+
+- **What is there:** simple and extended identities, the list of chunks in the
+  card and, once its loader has been read, the one in its code space. All chunks are
+  looked at after each reset, which reads the loaders.
+- **Modules on cards** start after a hard reset, after those of the ROM, and get the
+  address of the card in r11, also from `*RMReInit` and `*RMTidy`. `*ROMModules`
+  lists them, `*Unplug` keeps the first 8 of a card from starting, and `OS_Module` 17,
+  19 and 20 know them.
+- **Interrupts:** `OS_ClaimDeviceVector` 8 and 13 take up to 12 routines, each with the
+  place and the bits that show its interrupt, and the latest one that fits is called.
+  If none fits and nobody has IrqV, the interrupt is masked.
+- **Before a reset without the switch** the loaders are told to reset, because the
+  cards do not hear of it and their identities have to be readable.
+
+A guess, or not done: the offset of `Podule_RawRead` and `RawWrite` counts the bytes
+of the card, one in each word, up to &FFF, as the manual of RISC OS 3 has it; that of
+RISC OS 2 says &3FFF, and larger ones give an error here. Only the 8 bit wide mode is
+there, as in RISC OS 2. What `*Podules` prints for a card with an extended identity
+and no description is this project's own. No real card, and no ROM of one, has been
+tried: the tests use the cards of `scripts/testcard.c` and `scripts/camp/cards.py`.
 
 ## Real software tried
 
@@ -575,7 +629,7 @@ behaviour no real Archimedes has:
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
 - There is only one layout of the keyboard.
-- `*Backup`, the podule commands and the commands of the network are missing.
+- The commands of the network are missing.
 - The boot path still runs the self-test probes that write the marker
   words at physical 0x100-0x1FF and 0x540-0x67F; later that memory moves up, to
   make room for the screen.
