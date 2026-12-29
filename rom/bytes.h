@@ -201,13 +201,9 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("by_font");
     ROMADDR(4, R2_FONT_OFF);
     I(A_MOV_IMM(5, 0x7400));
-    I(A_ADD_IMM(6, 5, 96 * 8));
     I(A_ADD_IMM(7, 5, 224 * 8));
-    I(A_MOV_IMM(0, 0));
     L("by_font_word");
-    I(A_CMP_R(5, 6));
-    I(COND_LO(A_LDR_POST(0, 4, 4)));
-    I(COND_CS(A_MOV_IMM(0, 0)));
+    I(A_LDR_POST(0, 4, 4));
     I(A_STR_POST(0, 5, 4));
     I(A_CMP_R(5, 7));
     BLO("by_font_word");
@@ -384,6 +380,11 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(3, 4, 4));
     I(A_ADD_REG(3, 3, 5));
     I(A_AND_IMM(3, 3, 31));
+    I(A_LDR(6, 4, KA_LITERAL));
+    I(A_MOV_IMM(7, 1));
+    I(A_LSL_BY(7, 7, 3));
+    I(A_BIC_REG(6, 6, 7));
+    I(A_STR(6, 4, KA_LITERAL));
     I(A_ADD_REG(3, 3, 4));
     I(A_STRB(2, 3, 0x10));
     I(A_ADD_IMM(5, 5, 1));

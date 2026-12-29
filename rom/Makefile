@@ -23,7 +23,7 @@ test: asm_test
 	./asm_test
 
 
-mksynthrom: mksynthrom.c asm.h oscalls.h commands.h irq.h \
+mksynthrom: mksynthrom.c asm.h latin1.h oscalls.h commands.h irq.h \
 		oscommands.h start.h reset.h modules.h calls.h vdu.h bytes.h sprites.h gstrans.h clock.h input.h c/image.inc
 	$(CC) $(ROM_CFLAGS) -o $@ $<
 

@@ -22,6 +22,9 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("in_get");
     PUSH(0x4000u);
     L("in_again");
+    I(A_MOV_IMM(3, 0x1680));
+    I(A_MOV_IMM(0, 1));
+    I(A_STRB(0, 3, KA_LAST));
     OW(5, 0);
     I(A_LDR(0, 5, OW_KEYPOS));
     I(A_LDR(1, 5, OW_KEYLEN));
@@ -52,9 +55,15 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(2, 3, 4));
     I(A_ADD_IMM(4, 3, 0x10));
     I(A_LDRB_REG(0, 4, 2));
+    I(A_LDR(4, 3, KA_LITERAL));
+    I(A_LSR_REG(4, 4, 2));
+    I(A_AND_IMM(4, 4, 1));
+    I(A_STRB(4, 3, KA_LAST));
     I(A_ADD_IMM(2, 2, 1));
     I(A_AND_IMM(2, 2, 31));
     I(A_STRB(2, 3, 4));
+    I(A_CMP_IMM(4, 0));
+    BNE("in_got");
     I(A_SUB_IMM(1, 0, KEY_F0));
     I(A_CMP_IMM(1, 16));
     BHS("in_got");
@@ -68,6 +77,89 @@ static void emit_input(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("in_got");
     I(A_MOV_IMM(1, 1));
     POP(0x8000u);
+
+    /* Key r2 was pressed and gives character r1, 255 for none: what do Alt,
+     * now or with the key before, make of it?  r4 = &1680, r10 not 0 if the key
+     * repeats.  -> r6 = 0: nothing, 1: r1 is another character, 2: there is no
+     * character.  The tables are in latin1.h.  Uses r0, r3, r5-r9. */
+    L("in_alt");
+    I(A_MOV_IMM(6, 0));
+    I(A_CMP_IMM(1, 32));
+    I(COND_LO(A_MOV_REG(15, 14)));
+    I(A_CMP_IMM(1, 127));
+    I(COND_NE(A_CMP_IMM(1, 0xFF)));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    I(A_SUB_IMM(0, 1, KEY_COPY));               /* cursor and function keys */
+    I(A_CMP_IMM(0, KEY_F0 + 13 - KEY_COPY));
+    I(COND_LO(A_MOV_REG(15, 14)));
+    I(A_LDRB(3, 4, 12));
+    I(A_TST_IMM(3, 4));                         /* Ctrl */
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_LDRB(5, 4, KA_ACCENT));
+    I(A_CMP_IMM(5, 0));
+    BEQ("in_alt_no_accent");
+    ROMADDR(0, R2_ACCENTS_OFF);
+    L("in_alt_accent");
+    I(A_LDRB_POST(7, 0, 1));
+    I(A_LDRB_POST(8, 0, 1));
+    I(A_LDRB_POST(9, 0, 1));
+    I(A_CMP_IMM(7, 0));
+    BEQ("in_alt_no_accent");
+    I(A_CMP_R(7, 5));
+    I(COND_EQ(A_CMP_R(8, 1)));
+    BNE("in_alt_accent");
+    I(A_MOV_REG(1, 9));
+    B("in_alt_take");
+    L("in_alt_no_accent");
+    I(A_MOV_IMM(7, 0));
+    I(A_STRB(7, 4, KA_ACCENT));
+    I(A_TST_IMM(3, 8));
+    I(COND_EQ(A_MOV_REG(15, 14)));
+    I(A_MOV_IMM(6, 2));
+    I(A_SUB_IMM(0, 1, '0'));
+    I(A_CMP_IMM(0, 10));
+    BHS("in_alt_symbol");
+    I(A_CMP_IMM(2, 0x20));                      /* a digit above the letters? */
+    BLO("in_alt_symbol");
+    I(A_CMP_IMM(10, 0));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_LDRB(5, 4, KA_NUMBER));
+    I(A_ADD_REG_LSL(5, 5, 5, 2));
+    I(A_ADD_REG_LSL(5, 0, 5, 1));               /* modulo 256 */
+    I(A_STRB(5, 4, KA_NUMBER));
+    I(A_MOV_IMM(5, 1));
+    I(A_STRB(5, 4, KA_DIGITS));
+    RET();
+    L("in_alt_symbol");
+    ROMADDR(0, R2_ALTMAP_OFF);
+    I(A_TST_IMM(3, 1));
+    I(COND_NE(A_ADD_IMM(0, 0, 0x80)));
+    I(A_LDRB_REG(1, 0, 2));
+    I(A_CMP_IMM(1, CEDILLA));
+    I(COND(9, A_STRB(1, 4, KA_ACCENT)));        /* LS: an accent, or none */
+    I(COND(9, A_MOV_REG(15, 14)));
+    I(A_AND_IMM(3, 3, 3));
+    I(A_CMP_IMM(3, 2));                         /* only Caps Lock */
+    BNE("in_alt_take");
+    I(A_CMP_IMM(1, 0xE0));
+    I(COND_CS(A_SUB_IMM(1, 1, 0x20)));
+    I(A_CMP_IMM(1, 0x9B));
+    I(COND_EQ(A_MOV_IMM(1, 0x9A)));
+    L("in_alt_take");
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 4, KA_ACCENT));
+    I(A_MOV_IMM(6, 1));
+    RET();
+    /* Alt was released: r6 = 1 if a number was typed, r1 = its character. */
+    L("in_alt_end");
+    I(A_LDRB(1, 4, KA_NUMBER));
+    I(A_LDRB(6, 4, KA_DIGITS));
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 4, KA_NUMBER));
+    I(A_STRB(0, 4, KA_DIGITS));
+    I(A_CMP_IMM(1, 0));
+    I(COND_EQ(A_MOV_IMM(6, 0)));
+    RET();
 
     /* Function key r1 was pressed: its text, Key$n, is typed next. */
     L("in_soft");

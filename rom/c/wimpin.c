@@ -212,7 +212,8 @@ static void key_pressed(u32 key)
 {
     window *w = W->caret;
     W->hot = 0;
-    if (key == 9) key = 0x18A;
+    if (BYTE(0x16F7)) ;                         /* typed with Alt: KA_LAST in ../irq.h */
+    else if (key == 9) key = 0x18A;
     else if (key >= 0xC0 && key < 0xD0) key += key < 0xCA ? 0xC0 : 0x100;     /* F10-F12: &1CA */
     else if (key >= 0x87 && key < 0x8C) key += 0x104;
     if (key >= 0x180) {

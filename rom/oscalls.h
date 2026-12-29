@@ -2179,9 +2179,16 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
         { 8, "oc_line_delete" }, { 21, "oc_line_clear" },
         { KEY_LEFT, "oc_line_left" }, { KEY_RIGHT, "oc_line_right" } };
     for (unsigned i = 0; i < sizeof key / sizeof key[0]; i++) {
+        if (key[i].key == KEY_LEFT) {
+            I(A_MOV_IMM(1, 0x1680));
+            I(A_LDRB(1, 1, KA_LAST));
+            I(A_CMP_IMM(1, 0));
+            BNE("oc_line_plain");
+        }
         I(A_CMP_IMM(0, key[i].key));
         BEQ(key[i].to);
     }
+    L("oc_line_plain");
     I(A_CMP_R(0, 8));
     BLO("oc_line_reject");
     I(A_CMP_R(0, 9));

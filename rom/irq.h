@@ -73,6 +73,14 @@
 #define KEY_STATE  0x16E0u  /* of key_scan in mksynthrom.c, and: */
 #define KEY_HELD   2u       /* the key that repeats, or 0 */
 #define KEY_DUE    4u       /* when it does */
+/* From &1680, the state of the keyboard buffer: */
+#define KA_LITERAL 0x70u    /* a bit for each place: a character made with Alt,
+                             * not a cursor or function key with that code */
+#define KA_ACCENT  0x74u    /* for the next letter, or 0 */
+#define KA_NUMBER  0x75u    /* typed on the keypad with Alt, */
+#define KA_DIGITS  0x76u    /* if this is 1 */
+#define KA_LAST    0x77u    /* 1: OS_ReadC's last character was no key's code;
+                             * c/wimpin.c looks here */
 #define PSR_I      0x08000000u
 #define PSR_F      0x04000000u
 #define USR_ON     0x00000000u              /* USR mode, IRQs enabled */
@@ -149,6 +157,9 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDR(0, 4, IQ_ON));
     I(A_CMP_IMM(0, 0));
     BNE("iq_restarted");
+    I(A_MOV_IMM(3, 0x1680));
+    I(A_STR(0, 3, KA_LITERAL));
+    I(A_STR(0, 3, KA_ACCENT));
     I(A_MOV_IMM(0, 1));
     I(A_STR(0, 4, IQ_ON));
     CALL("vd_start");
