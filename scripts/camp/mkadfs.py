@@ -15,6 +15,8 @@ A hard disc has new directories instead: 2048 bytes, "Nick", 77 entries with
 an attribute byte, the root at sector 4, and a boot block at sector 12.  An 800K
 floppy disc (D) has them too, and files in blocks of 1024 bytes.
 
+Discs of 800K (E) and hard discs can also have the new kind of map, see Shape.
+
 Also reads images back (list_dir, check_disc) so tests can inspect what the
 ROM wrote.  Usage: mkadfs.py [out.adl]
 """
@@ -57,47 +59,108 @@ def put3(buf, off, v):
 next_free = 2  # sector allocator
 block = 1      # what a file starts at a multiple of, in sectors
 
-# An E disc has a new map: objects of blocks of 1024 bytes, in up to several
-# fragments.  An address is then the id of an object << 8 and, if files share
-# it, the block in it, from 1 on.
-objects = None  # of an E disc: {id: [(first block, count), ...]}
-holder = None   # [id, blocks in use] of the object that small files share now
+class Shape:
+    """A new map, as a disc record says: `zones` sectors, each with a header of 32
+    bits and a bit for each 1 << shift bytes of its part of the disc; the first
+    has the record, too.  Offsets in the map are in bits, places on the disc and
+    lengths in blocks of `unit` bytes."""
+    def __init__(self, size, bits, shift, zones, spare, total):
+        self.size, self.bits, self.shift, self.zones, self.spare, self.total = size, bits, shift, zones, spare, total
+        self.unit = max(size, 1 << shift)
+        self.per = self.unit >> shift                       # bits for a block
+        self.zone = size * 8
+        self.use = self.zone - spare
+        self.least = -(-(bits + 1) // self.per)             # blocks of the smallest fragment
+        self.each = self.use // (bits + 1)                  # ids that begin in a zone
+        self.start = self.place(self.first(zones // 2)) * self.unit if zones > 1 else 0
+        self.blocks = total // self.unit
+    @classmethod
+    def read(cls, r):
+        return cls(1 << r[0], r[4], r[5], r[9], r[10] | r[11] << 8, int.from_bytes(r[16:20], 'little'))
+    def first(self, z):
+        return z * self.zone + (32 if z else 512)
+    def end(self, z):
+        return z * self.zone + 32 + self.use
+    def place(self, at):
+        z = at // self.zone
+        return (z * self.use + at % self.zone - 512) // self.per
+    def after(self, z):
+        """The first block after a zone"""
+        return self.place(self.end(z) - self.per) + 1
+    def limit(self, block):
+        """The end of the zone that a block is in"""
+        return self.after((block * self.per + 480) // self.use)
+    def home(self, i):
+        """The zone where the search for the pieces of an object begins"""
+        return 0 if self.zones == 1 else self.zones // 2 if i == 2 else i // self.each
+    def in_order(self, i, pieces):
+        begin = self.place(self.first(self.home(i)))
+        return sorted(pieces, key=lambda p: (p[0] < begin, p[0]))
+
+FLOPPY = Shape(1024, 15, 7, 1, 1312, BIG * SECT)
+shape = None    # of the disc made here
+
+# With a new map a file is an object, in up to several fragments.  An address is
+# then the id of an object << 8 and, if files share it, the sector in it, from 1 on.
+objects = None  # {id: [(first block, count), ...]}
+holder = None   # [id, sectors in use] of the object that small files share now
 
 def new_object(blocks):
-    """Every third long one is in two pieces, with a free one between."""
+    """Every third long one is in two pieces, with a free one between.  No piece
+    goes from one zone into the next."""
     global next_free
-    n = max(blocks, 2)
-    i = len(objects) + 2        # 1 is for defects, 2 there from the start
-    cut = [n // 2, n - n // 2] if n >= 6 and i % 3 == 0 else [n]
-    objects[i] = []
-    for c in cut:
-        if objects[i]:
-            next_free += 2 * 4
-        objects[i].append((next_free // 4, c))
-        next_free += c * 4
+    least, k = shape.least, shape.unit // SECT
+    n = max(blocks, least)
+    cut = [n // 2, n - n // 2] if n >= 3 * least and len(objects) % 3 == 1 else [n]
+    pieces, at = [], next_free // k
+    taken = sorted(objects[2] + objects.get(1, []))         # the map and bad places
+    for i, c in enumerate(cut):
+        if i:
+            at = min(at + least, shape.limit(at))
+        while c > 0:
+            for b, m in taken:
+                if at < b + m and b < at + least:
+                    at = b + m
+            stop = min([shape.limit(at)] + [b for b, m in taken if b > at])
+            if stop - at < least:                           # the end of a zone
+                at = stop
+                continue
+            m = max(min(c, stop - at), least)
+            if stop - at - m < least:
+                m = stop - at
+            pieces.append((at, m))
+            at += m
+            c -= m
+    next_free = at * k
+    if shape.zones == 1:
+        i = len(objects) + 2    # 1 is for defects, 2 there from the start
+    else:
+        z = (pieces[0][0] * shape.per + 480) // shape.use
+        i = next(i for i in range(max(z * shape.each, 3), 1 << shape.bits) if i not in objects)
+    objects[i] = pieces
     return i
-
-def blocks_of(address):
-    """The blocks of the disc from that address to the end of the object."""
-    found = [b for at, n in objects[address >> 8 & 0x7FFF] for b in range(at, at + n)]
-    return found[max(address & 255, 1) - 1:]
 
 def store(sector, data):
     if objects is None:
         img[sector * SECT:sector * SECT + len(data)] = data
-        return
-    for b, i in zip(blocks_of(sector) if data else [], range(0, len(data), 1024)):
-        img[b * 1024:b * 1024 + len(data[i:i + 1024])] = data[i:i + 1024]
+    elif data:
+        u, at = shape.unit, (max(sector & 255, 1) - 1) * shape.size
+        for b, n in shape.in_order(sector >> 8, objects[sector >> 8]):
+            part = data[:max(n * u - at, 0)]
+            img[b * u + at:b * u + at + len(part)] = part
+            data, at = data[len(part):], max(at - n * u, 0)
+        assert not data
 
 def alloc(nbytes, small=False):
     global next_free, holder
     if objects is not None:
         if small and 0 < nbytes <= 1024:
-            if not holder or holder[1] == 8:
-                holder = [new_object(8), 0]
-            holder[1] += 1
-            return holder[0] << 8 | holder[1]
-        return new_object((nbytes + 1023) // 1024) << 8 if nbytes else 0
+            n = -(-nbytes // shape.size)
+            if not holder or holder[1] + n > 8:
+                holder = [new_object(-(-8 * shape.size // shape.unit)), 0]
+            holder[1] += n
+            return holder[0] << 8 | holder[1] - n + 1
+        return new_object(-(-nbytes // shape.unit)) << 8 if nbytes else 0
     n = (nbytes + SECT - 1) // SECT or 1
     n = (n + block - 1) // block * block
     s = next_free
@@ -176,10 +239,12 @@ def file_entry(name, data, filetype=None, load=None, exe=None):
         load, exe = typed(filetype)
     return dict(name=name, load=load, exec=exe, len=len(data), sector=s)
 
-def boot_block(cylinders):
-    """No defects, and how the disc is divided."""
+def boot_block(cylinders, bad=(), record=b''):
+    """The bad sectors, and how the disc is divided."""
     b = bytearray(512)
-    struct.pack_into('<I', b, 0, 0x20000000)
+    for i, n in enumerate(list(bad) + [0x200000]):
+        struct.pack_into('<I', b, 4 * i, n * SECT)
+    b[0x1C0:0x1C0 + len(record)] = record
     b[0x1C0:0x1C4] = bytes([8, SPT, HEADS, 0])  # log2 sector size, sectors, heads
     struct.pack_into('<I', b, 0x1C0 + 16, cylinders * HEADS * SPT * SECT)
     s = 0
@@ -207,59 +272,95 @@ def damage(path, bad):
     write_image(path, data)
     return len(data) // per
 
-BITS, FIRST_BIT, END_BIT = 15, 64 * 8, 64 * 8 + 800 * 8       # a bit: 128 bytes
-
 def zone_check(m):
     """The sum of all words but the byte itself, from the last on, with the carry
     of each going into the next, one byte."""
     s = carry = 0
-    for i in range(1020, -4, -4):
+    for i in range(len(m) - 4, -4, -4):
         s += int.from_bytes(m[i:i + 4], 'little') - (0 if i else m[0]) + carry
         s, carry = s & 0xFFFFFFFF, s >> 32
     return (s ^ s >> 8 ^ s >> 16 ^ s >> 24) & 255
 
+def disc_record(disc='', option=0):
+    """Of a disc with a new map: 60 bytes"""
+    hard = shape.zones > 1
+    root = 0x201 + (2 * shape.zones if hard else 2)
+    r = bytes([shape.size.bit_length() - 1, *((SPT, HEADS, 0) if hard else (5, 2, 2)), shape.bits, shape.shift,
+               0 if hard else 1, option, 0, shape.zones])
+    r += struct.pack('<HII', shape.spare, root, shape.total) + b'\x34\x12' + disc.encode().ljust(10, b'\0')
+    return r.ljust(60, b'\0')
+
 def new_map(disc, option):
-    """Writes both copies of the map of an E disc."""
-    m = bytearray(1024)
-    m[4:24] = bytes([10, 5, 2, 2, BITS, 7, 1, option, 0, 1]) + struct.pack('<HII', 1312, 0x203, BIG * SECT)
-    m[24:26], m[26:36] = b'\x34\x12', disc.encode().ljust(10, b'\0')
-    pieces = sorted((at, n, i) for i, o in objects.items() for at, n in o)
-    at, free = 0, []
-    for p in pieces + [(800, 0, 0)]:
-        if p[0] > at:
-            free.append((at, p[0] - at))
-        at = p[0] + p[1]
+    """Writes both copies of the map."""
+    m = bytearray(shape.zones * shape.size)
     bits = 0
-    def fragment(at, n, i):
-        nonlocal bits
-        at = FIRST_BIT + at * 8
-        bits |= i << at | 1 << at + n * 8 - 1
-    for at, n, i in pieces:
-        fragment(at, n, i)
-    for (at, n), (after, _) in zip(free, free[1:] + [(None, 0)]):
-        fragment(at, n, (after - at) * 8 if after else 0)
-    bits |= (FIRST_BIT + free[0][0] * 8 - 8 | 0x8000) << 8 if free else 0x800000
-    for i, v in enumerate(bits.to_bytes(1024, 'little')):
-        m[i] |= v
-    m[3] = 0xFF
-    m[0] = zone_check(m)
-    img[0:1024] = img[1024:2048] = m
+    pieces = sorted((at, n, i) for i, o in objects.items() for at, n in o)
+    for z in range(shape.zones):
+        at, end = shape.place(shape.first(z)), shape.after(z)
+        link = z * shape.zone + 8                           # where the way to the next free one is
+        def fragment(at, n, i):
+            nonlocal bits
+            at = (at - shape.place(shape.first(z))) * shape.per + shape.first(z)
+            bits |= i << at | 1 << at + n * shape.per - 1
+            return at
+        def free(at, n):
+            nonlocal bits, link
+            assert n >= shape.least
+            here = fragment(at, n, 0)
+            bits |= here - link << link
+            link = here
+        for b, n, i in pieces:
+            if at <= b < end:
+                if b > at:
+                    free(at, b - at)
+                fragment(b, n, i)
+                at = b + n
+        assert at <= end
+        if at < end:
+            free(at, end - at)
+        bits |= 1 << z * shape.zone + 23
+    m[:] = bits.to_bytes(len(m), 'little')
+    m[4:64] = disc_record(disc, option)
+    cross = 0xFF
+    for z in range(shape.zones):
+        i = z * shape.size
+        m[i + 3] = cross if z == shape.zones - 1 else z * 37 & 255
+        cross ^= m[i + 3]
+        m[i] = zone_check(m[i:i + shape.size])
+    img[shape.start:shape.start + 2 * len(m)] = m + m
 
 README = b'This disc was made for the synthrom200 boot camp.\nSecond line.\n'
 
-def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False, new=False):
+def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False, new=False,
+          bits=15, shift=9, bad=()):
     """programs: extra Absolute files for the root directory, {name: bytes}, or
     (type, bytes), or a directory of such things.
     cylinders: of a hard disc.  big: an 800K floppy disc.
-    new: that, in E format.  option: what to do with !Boot, as *Opt 4."""
-    global next_free, new_dirs, block, objects, holder
-    big = big or new
+    new: with a new map; without cylinders, an 800K disc in E format.  bits, shift:
+    of an id, and bytes for a bit, of that on a hard disc; bad: damaged sectors.
+    option: what to do with !Boot, as *Opt 4."""
+    global next_free, new_dirs, block, objects, holder, shape
+    big = big or (new and not cylinders)
     objects, holder = {2: [(0, 4)]} if new else None, None
+    shape = FLOPPY
     new_dirs = cylinders > 0 or big
     total = cylinders * HEADS * SPT or (BIG if big else TOTAL)
     block = 4 if big else 1
     img[:] = bytes(total * SECT)
-    if new:
+    if new and cylinders:
+        zones = -(-((total * SECT >> shift) + 480) // (2048 - 32))
+        shape = Shape(SECT, bits, shift, zones, 32, total * SECT)
+        u, end = shape.unit, shape.after(zones - 1)
+        first = max(-(-14 * SECT // u), shape.least)        # the boot block
+        objects = {2: [(shape.start // u, max(-(-(2 * zones + 8) * SECT // u), shape.least)), (0, first)],
+                   1: [(n * SECT // u - n * SECT // u % shape.least, shape.least) for n in bad]}
+        if end > shape.blocks:
+            assert end - shape.blocks >= shape.least
+            objects[1].append((shape.blocks, end - shape.blocks))
+        img[12 * SECT:14 * SECT] = boot_block(cylinders, bad, disc_record())
+        next_free = first * u // SECT
+        root = 0x201 + 2 * zones
+    elif new:
         next_free = 16
         root = 0x203
     elif big:
@@ -332,48 +433,65 @@ def build(path, programs=None, disc='BootCamp', cylinders=0, option=0, big=False
 def get3(b, off):
     return int.from_bytes(b[off:off + 3], 'little')
 
-def read_new_map(data):
-    """An E disc -> its objects, {id: [(block, count)]}, and what is free."""
-    m = data[:1024]
-    bits = int.from_bytes(m, 'little')
-    bit = lambda a, n: bits >> a & (1 << n) - 1
-    free, at = [], 8
-    while bit(at, BITS):
-        at += bit(at, BITS)
-        free.append(at)
-    found, spaces, at = {}, [], FIRST_BIT
-    while at < END_BIT:
-        n = BITS + 1
-        while not bit(at + n - 1, 1):
-            n += 1
-        assert at % 8 == n % 8 == 0 and at + n <= END_BIT
-        piece = (at - FIRST_BIT) // 8, n // 8
-        if at in free:
-            spaces.append(piece)
-        else:
-            found.setdefault(bit(at, BITS), []).append(piece)
-        at += n
-    assert len(spaces) == len(free)
-    return found, spaces
-
+def map_of(data):
+    """The shape of a disc with a new map, or None"""
+    if len(data) == BIG * SECT and data[3:6] == b'\xff\x0a\x05':
+        return Shape.read(data[4:64])
+    if len(data) > BIG * SECT and data[0xDC4] and len(data) % (SECT * SPT) == 0:
+        s = Shape.read(data[0xDC0:0xDFC])
+        return Shape.read(data[s.start + 4:s.start + 64])
 def is_new(data):
-    return len(data) == BIG * SECT and data[3:6] == b'\xff\x0a\x05'
+    return map_of(data) is not None
+
+def read_new_map(data):
+    """The objects of a disc with a new map, {id: [(block, count)]}, and what is free."""
+    s = map_of(data)
+    found, spaces = {}, []
+    for z in range(s.zones):
+        i = s.start + z * s.size
+        bits = int.from_bytes(data[i:i + s.size], 'little')
+        bit = lambda a, n: bits >> a & (1 << n) - 1
+        free, at = [], 8
+        while bit(at, s.bits):
+            at += bit(at, s.bits)
+            free.append(at)
+        at, end, spare = s.first(z) - z * s.zone, 32 + s.use, 0
+        while at < end:
+            n = s.bits + 1
+            while not bit(at + n - 1, 1):
+                n += 1
+            assert n % s.per == 0 and at + n <= end
+            piece = s.place(at + z * s.zone), n // s.per
+            if at in free:
+                assert not spare                            # two in a row would be one
+                spaces.append(piece)
+            else:
+                found.setdefault(bit(at, s.bits), []).append(piece)
+            spare = at in free
+            at += n
+        assert len([p for p in spaces if s.place(s.first(z)) <= p[0] < s.after(z)]) == len(free)
+    return {i: s.in_order(i, o) for i, o in found.items()}, spaces
 
 def contents(data, sector, length):
     """What is at that address of any disc."""
-    if is_new(data):
+    s = map_of(data)
+    if s:
         if not length:
             return b''
-        found = [b for at, n in read_new_map(data)[0][sector >> 8] for b in range(at, at + n)]
-        found = found[max(sector & 255, 1) - 1:][:(length + 1023) // 1024]
-        assert len(found) == (length + 1023) // 1024
-        return b''.join(data[b * 1024:b * 1024 + 1024] for b in found)[:length]
+        found = b''.join(data[at * s.unit:(at + n) * s.unit] for at, n in read_new_map(data)[0][sector >> 8])
+        found = found[(max(sector & 255, 1) - 1) * s.size:][:length]
+        assert len(found) == length
+        return found
     return data[sector * SECT:sector * SECT + length]
+
+def root_of(data):
+    s = map_of(data)
+    return get3(data, s.start + 4 + 12)
 
 def dir_bytes(data, sector):
     """The directory at `sector`; 2 is any root."""
     if is_new(data):
-        return contents(data, 0x203 if sector == 2 else sector, 2048)
+        return contents(data, root_of(data) if sector == 2 else sector, 2048)
     if sector == 2 and data[0x201:0x205] not in (b'Hugo', b'Nick'):
         sector = 4
     d = data[sector * SECT:sector * SECT + 2048]
@@ -412,14 +530,24 @@ def file_type(path, name):
     return find_file(read_image(path), name)['load'] >> 8 & 0xFFF
 
 def check_new(data):
-    """check_disc for an E disc; all in sectors of 256 bytes, as there."""
+    """check_disc for a disc with a new map; all in sectors of 256 bytes, as there."""
+    s = map_of(data)
     objects, spaces = read_new_map(data)
-    broken = [] if data[0] == zone_check(data[:1024]) and data[:1024] == data[1024:2048] else ['map']
-    names, unsorted, users, shared = {}, [], {2: [(0, 4, '$', False)]}, []
+    size = s.zones * s.size
+    m, cross = data[s.start:s.start + size], 0
+    broken = [] if m == data[s.start + size:s.start + 2 * size] else ['copy']
+    for z in range(0, size, s.size):
+        cross ^= m[z + 3]
+        if m[z] != zone_check(m[z:z + s.size]):
+            broken.append('zone')
+    if cross != 0xFF:
+        broken.append('map')
+    bad, root = objects.pop(1, []), root_of(data)
+    names, unsorted, users, shared = {}, [], {2: [(0, 1, '$', False)]}, []
     def use(e, path):
         if e['len']:
             i, k = e['sector'] >> 8, e['sector'] & 255
-            users.setdefault(i, []).append((max(k, 1) - 1, (e['len'] + 1023) // 1024, path, k > 0))
+            users.setdefault(i, []).append((max(k, 1) - 1, -(-e['len'] // s.size), path, k > 0))
     def walk(sector, path, parent):
         d = dir_bytes(data, sector)
         name = d[2032:2042].split(b'\r')[0].split(b'\0')[0].decode('latin-1')
@@ -436,16 +564,16 @@ def check_new(data):
             use(e, path + '.' + e['name'])
             if 'D' in e['attrs']:
                 walk(e['sector'], path + '.' + e['name'], sector)
-    walk(0x203, '$', 0x203)
+    walk(root, '$', root)
     for i, u in users.items():
-        size = sum(n for _, n in objects.get(i, []))
+        size = sum(n for _, n in objects.get(i, [])) * s.unit // s.size
         end = 0
         for at, n, path, share in sorted(u):
             if at < end or at + n > size or (len(u) > 1 and not share):
                 shared.append(path)
             end = at + n
-    count = lambda pieces: sum(n for _, n in pieces) * 4
-    return dict(names=names, unsorted=unsorted, broken=broken, total=BIG, free=count(spaces),
+    count = lambda pieces: sum(n for _, n in pieces) * s.unit // SECT
+    return dict(names=names, unsorted=unsorted, broken=broken, total=s.total // SECT, bad=bad, free=count(spaces),
                 used=sum(count(objects.get(i, [])) for i in users), overlap=len(shared),
                 lost=sum(count(o) for i, o in objects.items() if i not in users),
                 pieces=max(len(o) for o in objects.values()), spaces=len(spaces))

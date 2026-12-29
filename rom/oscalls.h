@@ -490,24 +490,12 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     ABORT_IF(IF_EQ, E_FULL);
     L("oc_grow_got");
     I(A_STR(0, 13, 0));
-    I(A_MOV_IMM(10, 0));
-    L("oc_grow_copy");
-    I(A_LDR(0, 13, 12));
-    I(A_CMP_R(10, 0));
-    BHS("oc_grow_copied");
-    static const char *const io[] = { "x_read", "x_write" };
-    for (unsigned i = 0; i < 2; i++) {
-        I(A_LDR(5, 13, i ? 0 : 8));
-        I(A_ADD_REG(5, 5, 10));
-        I(A_MOV_IMM(7, OC_BUF));
-        PUSH(0x0400u);
-        CALL(io[i]);
-        POP(0x0400u);
-        I(A_CMP_IMM(0, 0));
-        BEQ("oc_grow_bad");
-    }
-    I(A_ADD_IMM(10, 10, 1));
-    B("oc_grow_copy");
+    I(A_MOV_REG(1, 0));                         /* r0 = to */
+    I(A_LDR(0, 13, 8));
+    I(A_LDR(2, 13, 12));
+    CALL("kc_move");
+    I(A_CMP_IMM(0, 0));
+    BNE("oc_grow_copied");
     L("oc_grow_bad");
     I(A_LDR(0, 13, 0));
     I(A_LDR(1, 13, 4));
@@ -1202,6 +1190,25 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     }
     RET();
 
+    /* Whole sectors go straight between memory at r8 and the file of slot r4, as
+     * many of the r10 bytes as can.  r0 = 0 reads, 1 writes.  Changes r0-r3. */
+    L("oc_run");
+    I(A_LDR(1, 4, 12));
+    I(A_TST_IMM(1, 0xFF));
+    I(COND_NE(A_MOV_REG(15, 14)));
+    I(A_CMP_IMM(10, 0x200));
+    I(COND_LO(A_MOV_REG(15, 14)));
+    PUSH(0x4000u);
+    CALL("oc_flush");
+    I(A_MOV_REG(1, 4));
+    I(A_MOV_REG(2, 8));
+    I(A_MOV_REG(3, 10));
+    CALL("kc_run");
+    I(A_ADD_REG(8, 8, 0));
+    I(A_SUB_REG(10, 10, 0));
+    POP(0x4000u);
+    RET();
+
     /* ---- OS_GBPB ---- */
     L("oc_gbpb");
     CALL("oc_try_module");
@@ -1230,6 +1237,10 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_MOV_IMM(6, 1));
     I(A_STR(6, 4, 0));
     L("oc_gbpb_block");
+    I(A_STR(2, 4, 12));
+    I(A_MOV_IMM(0, 0));
+    CALL("oc_run");
+    I(A_LDR(2, 4, 12));
     I(A_CMP_IMM(10, 0));
     BEQ("oc_gbpb_end");
     I(A_LDR(3, 4, 8));
@@ -1258,6 +1269,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_extend");
     I(A_STR(2, 4, 12));
     L("oc_gbpb_byte");
+    I(A_MOV_IMM(0, 1));
+    CALL("oc_run");
     I(A_CMP_IMM(10, 0));
     BEQ("oc_gbpb_put_end");
     I(A_LDRB_POST(0, 8, 1));

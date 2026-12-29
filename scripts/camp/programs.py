@@ -1094,8 +1094,8 @@ def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None, roms=
         s.boot(wait=18)
         for cmd, want, *shown in checks:
             lines = [cmd] if isinstance(cmd, str) else cmd
-            # a long program takes a while to load, and all of a disc longer
-            end = time.time() + (300 if lines[0].startswith(('format', 'verify')) else 90)
+            # a long program takes a while to load, all of a disc and many files longer
+            end = time.time() + (300 if lines[0].startswith(('format', 'verify', 'copy Many ')) else 90)
             for line in lines:
                 rows, _, _ = type_line(s, line)
                 while (not rows or rows[-1] == '* ' + line) and time.time() < end:
@@ -1458,6 +1458,74 @@ def lowlevel():
     mkadfs.build(zero, {n: programs[n] for n in ('DiscTest', 'CoreFS')}, 'LowLevel', new=True)
     return res + session('a3000_4m', zero, 'filecore', CORE_CHECKS)
 
+# Two hard discs with new maps of several zones, each with a damaged sector: of
+# 256 bytes to a bit, and of 512.  The second has a file of more than 1 MB.
+HUGE = bytes(i * i >> 9 & 255 for i in range(0x130000))
+NEWMAP_CHECKS = [
+    ('cat :4', where('$', disc='BootCamp', of='ADFS::Zones.') + [
+        'Data       WR/      Docs       DL/      F68        WR/      Hello      WR/',
+        'Many       DL/      ReadMe     WR/      Untyped    WR/']),
+    ('checkmap :4', ['The map is good']),
+    ('checkmap :5', ['The map is good']),
+    ('drive 4', []),
+    ('type Docs.Note', ['A note inside Docs.']),
+    ('Hello', HELLO),
+    ('copy :5.Huge Copied ~c~v', []),                   # between the two
+    ('copy Many.F6* :5.* ~c~v', []),
+    ('cdir In', []),
+    ('copy Many In.Many ~cr~v', []),
+    ('wipe Many.F1# ~cf~v', []),
+    ('copy Copied In.Again ~c~v', []),
+    ('delete Copied', []),
+    ('rename In.Again Huge', []),
+    ('checkmap', ['The map is good']),
+    ('save Memory 3800000 +23456', []),                 # goes where files were
+    ('copy Data :0.FromHard ~c~v', []),
+    ('opt 4 3', []),
+    ('nameDisc :4 Renamed', []),
+    ('drive 5', []),
+    # From less than 1 MB to more, in place
+    ('save Grows 3800000 +FF000', []),
+    (['BASIC', 'A%=OPENUP"Grows":PTR#A%=&7FFFF:BPUT#A%,1:PTR#A%=&1013FF:BPUT#A%,2:CLOSE#A%:QUIT'],
+     ['BBC BASIC V for synthrom200', re.compile('Starting with .*'), re.compile('>A%=.*QUIT')]),
+    ('delete F68', []),
+    ('defect 5 200000', ['This place is marked already']),
+    ('defect 5 300000', []),
+    ('checkmap', ['The map is good']),
+    ('dismount 4', []),
+    ('dismount 5', []),
+    ('cat :4.In', ['Dir. ADFS::Renamed.$.In  Option 03 (Exec)', 'CSD  ADFS::BootCamp.$',
+                   'Lib. ADFS::BootCamp.$', 'URD  "Unset"', 'Many       D/']),
+    ('checkmap :4', ['The map is good']),
+    ('checkmap :5', ['The map is good']),
+]
+def newmap():
+    """Hard discs with maps of several zones."""
+    floppy, four, five = (f'{camp.OUT}/zones{n}.adf' for n in (0, 4, 5))
+    mkadfs.build(floppy, {}, new=True)
+    mkadfs.build(four, {'F68': MANY['F68'], 'Many': MANY}, 'Zones', 153, new=True, bits=15, shift=8, bad=[0x700, 0x3000])
+    mkadfs.build(five, {'Huge': HUGE}, 'Second', 615, new=True, bits=13, shift=9, bad=[0x2000])
+    res = session('a4401_4m', floppy, 'newmap', NEWMAP_CHECKS, [(4, four, 153), (5, five, 615)])
+    d = [mkadfs.check_disc(f) for f in (floppy, four, five)]
+    kept = [n for n in MANY if n[1] != '1']
+    with open(camp.ROM, 'rb') as f:
+        rom = f.read()
+    grown = mkadfs.read_file(five, 'Grows')
+    ok = (all(sound(x) for x in d) and len(d[2]['bad']) == 3
+          and mkadfs.read_file(four, 'Huge') == mkadfs.read_file(five, 'Huge') == HUGE
+          and d[1]['names']['$.Many'] == kept and d[1]['names']['$.In.Many'] == list(MANY)
+          and all(mkadfs.read_file(four, 'Many.' + n) == MANY[n] for n in kept)
+          and all(mkadfs.read_file(four, 'In.Many.' + n) == MANY[n] for n in MANY)
+          and [n for n in d[2]['names']['$'] if n < 'G' and n > 'F'] == [f'F6{i}' for i in range(10) if i != 8]
+          and mkadfs.read_file(four, 'Memory') == rom[:0x23456]
+          and mkadfs.read_file(floppy, 'FromHard') == bytes(range(256)) * 4
+          and len(grown) == 0x101400 and grown[:0x7FFFF] == rom[:0x7FFFF]
+          and grown[0x7FFFF] == 1 and grown[0xFF000:] == bytes(0x23FF) + b'\2')
+    out = [{**x, 'names': {k: len(v) for k, v in x['names'].items()}} for x in d]
+    res.append(dict(cmd='discs with several zones', ok=ok, out=out))
+    print(f'{"PASS" if ok else "FAIL"}  {res[-1]["cmd"]}: {out}')
+    return res
+
 def commands():
     """The commands of the other modules and the options of *Configure."""
     all_ = progs.build()
@@ -1482,7 +1550,7 @@ def expansion_cards():
     return res + session('a3000_1m', PDISC, 'nocards', NO_CARD_CHECKS)
 
 PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
-             lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards)
+             lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards, newmap=newmap)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

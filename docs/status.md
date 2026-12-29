@@ -107,7 +107,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   input, output and update; `OS_BPut`, `OS_GBPB` 1 and 2 and `OS_Args` 1 and
   3 extend a file, moving it when the space after it is used. Up to
   16 files can be open. Discs in ADFS L, D and E format and
-  old-map hard discs are understood.
+  hard discs with either kind of map are understood.
 - **Filing system control** (`rom/c/fscontrol.c`): all calls of `OS_FSControl`
   that RISC OS 2 documents, 0 to 33: directories, lists, options, the current
   and the temporary filing system, file types and their names
@@ -209,13 +209,21 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   RISC OS 3 Programmer's Reference Manual: files can be in several pieces, and
   small ones can share a block. The second copy of the map is used if the first
   is damaged. Not done: formatting a disc that has damaged places, sharing by
-  the files that this ROM makes (each takes 2K at least), `*Compact` (it does
-  nothing there), and hard discs with such a map. Tried with images of five
+  the files that this ROM makes (each takes 2K at least on a floppy), and
+  `*Compact` (it does nothing there). Tried with images of five
   real floppies of 1990 to 1994 (they are not in this repository): the ROM
   copied all 108 files right, and wrote to copies of the discs. They showed
   that the check byte of a directory leaves out the byte before the tail,
   which the book does not say; until then a real machine would have called
   directories of D, E and hard discs from this ROM broken.
+- **Hard discs with the new kind of map** (`rom/c/newmap.c`): the map has a zone
+  for each part of the disc; only the zones that change are written. The
+  damaged sectors that it lists are left alone, and `*Defect` adds to them.
+  Up to 128 files over 1 MB can be in use on each disc between two starts of
+  the machine or `*Dismount`s. Tried only with images that
+  `scripts/camp/mkadfs.py` makes and checks, not with a disc from a real machine.
+- **Large files**: `OS_GBPB` moves whole sectors straight between memory and the
+  disc, and `*Copy` gives a new file all its space at once.
 - **Printing** (`rom/c/printer.c`): `OS_PrintChar`, VDU 1, 2 and 3 (Ctrl-B and
   Ctrl-C at the prompt), `OS_Byte` 3, 5, 6, 182, 236, 245 and 246 and VDUXV. The
   characters go through a buffer of 1023 (buffer 3 of `OS_Byte` 15, 21, 128,

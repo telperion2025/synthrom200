@@ -44,7 +44,8 @@ static const char *const kernel_calls[] = {
     "kc_sprite_op", "kc_changed", "kc_dictionary",
     "kc_cursor", "kc_draw_graphic", "kc_teletext", "kc_teletext_blank",
     "kc_font_plot", "kc_font_text",
-    "kc_card_module", "kc_card_of", "kc_card_claim", "kc_card_irq", "kc_card_drop", "kc_card_settle" };
+    "kc_card_module", "kc_card_of", "kc_card_claim", "kc_card_irq", "kc_card_drop", "kc_card_settle",
+    "kc_run", "kc_move" };
 
 static void emit_kernel(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
 {
