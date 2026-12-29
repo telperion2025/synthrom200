@@ -812,21 +812,6 @@ static void check_layout(void)
     }
 }
 
-/* Emit OS_CLI("s"): copy the string to [R5+0x40] (NUL-terminated). */
-static void emit_cli_oscli(uint32_t **cpp, uint32_t *pcp, const char *s)
-{
-    uint32_t *c = *cpp;
-    uint32_t pc = *pcp;
-    unsigned n = (unsigned)strlen(s);
-    for (unsigned k = 0; k <= n; k++) {
-        *c++ = A_MOV_IMM(0, (uint8_t)s[k]); pc += 4;
-        *c++ = A_STRB(0, 5, (int)(0x40 + k)); pc += 4;
-    }
-    *c++ = A_ADD_IMM(0, 5, 0x40); pc += 4;
-    *c++ = A_SWI(OS_CLI); pc += 4;
-    *cpp = c;
-    *pcp = pc;
-}
 /* Emit the OS_CLI variable-expansion pass (R200-G01).  It copies the command
  * string (R4) to R2_EXPAND, replacing each <Name> with the value of that
  * system variable, and sets R4 to the copy, so the command matcher sees it.  An unknown <Name> is copied as it stands and |
@@ -1600,8 +1585,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     oc_to(&ra, 0xEB000000u, "ob_clear", rom, &c, &pc);
     *c++ = A_MOV_IMM(1, 0);         pc += 4;
     oc_to(&ra, 0xEB000000u, "oc_env_clear", rom, &c, &pc);
-    /* The first time, the banner follows, and no variables are left from
-     * before a reset. */
+    /* The first time, the banner follows. */
     *c++ = A_MOV_IMM(7, RMA_BASE);  pc += 4;
     *c++ = A_ADD_IMM(7, 7, IQ_BASE - RMA_BASE); pc += 4;
     *c++ = A_LDR(7, 7, IQ_ON);      pc += 4;
@@ -1615,8 +1599,6 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_ADD_IMM(0, 0, R2_BANNER_OFF & 0xFF00u); pc += 4;
     *c++ = A_SWI(OS_Write0);        pc += 4;
     *c++ = A_SWI(OS_NewLine);       pc += 4;
-    *c++ = A_MOV_IMM(5, 0x5000);    pc += 4;
-    emit_cli_oscli(&c, &pc, "UNSET *");
     ra_label(&ra, "sup_no_banner", ROM_BASE_ADDR + (uint32_t)(c - rom) * 4);
     *c++ = A_MOV_IMM(1, 0);         pc += 4;
     *c++ = A_MOV_IMM(12, R2_IOC_BASE); pc += 4;
