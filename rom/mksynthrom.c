@@ -155,10 +155,14 @@ enum {
 
 #define ROM_BASE_ADDR 0x03800000u
 
-/* Video memory lives 256K into DRAM so multi-bank/large modes never overlap
- * the logical pages the ROM maps at physical 0x8000 (stack, font cache). */
-#define R2_SCREEN_OFF   0x00040000u
-#define VIDEO_SIZE      0x00028000u     /* 160K: the largest mode, or two of 80K */
+/* Video memory lives 192K into DRAM: MEMC can only show the first 512K, and
+ * the largest mode takes 320K.  The module area is before it, as the shapes of
+ * the pointer have to be in there, too. */
+#define RMA_PHYSICAL    0x00028000u
+#define R2_SCREEN_OFF   0x00030000u
+#define VIDEO_SIZE      0x00028000u     /* 160K up to 1 MB of RAM, */
+#define VIDEO_MORE      0x00028000u     /* and as much again with more */
+#define VIDEO(code)     (VIDEO_SIZE + ((code) > 1 ? VIDEO_MORE : 0))
 /* Logical memory above application space, where RISC OS 2 puts it.  See
  * r2_logical_of() for the physical pages behind it. */
 #define RMA_BASE      0x01800000u     /* module headers and variables, 32K */
@@ -167,9 +171,9 @@ enum {
 /* Its size depends on the page size: 128K up to 1 MB of RAM, 256K with 2 MB,
  * 512K with 4 MB or more.  MEMORY_LIMIT is the run-time counterpart. */
 #define HEAP_SIZE(code) (0x10000u << (code))
-#define SCREEN_LOGICAL (0x02000000u - VIDEO_SIZE)
 #define SYSTEM_RAM    (0x8000u + VIDEO_SIZE + RMA_SIZE)
-                    /* and the heap; the rest is 0-APP_BASE + programs */
+                    /* and VIDEO_MORE and the heap; the rest is 0-APP_BASE +
+                     * programs */
 #define ROM_WORDS     0x400u   /* 4KB dummy ROM image */
 
 #include "asm.h"
@@ -1160,25 +1164,25 @@ static void emit_adfs_names(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
 
 /* The logical address of a physical RAM page.  From the bottom of RAM:
  *   32K unused, kernel workspace and the start of application space (with
- *   8K pages, the end of the heap after it), screen memory, module area,
+ *   8K pages, the end of the heap after it), module area, screen memory,
  *   heap, the rest of application space.
  * So all of the heap is there on a machine with 512K, too.  Application space
- * is contiguous from &8000 to RAM size - SYSTEM_RAM - heap size. */
+ * is contiguous from &8000 to RAM size - system RAM - heap size. */
 static uint32_t r2_logical_of(int code, uint32_t phys)
 {
-    uint32_t rma = R2_SCREEN_OFF + VIDEO_SIZE, heap = rma + RMA_SIZE;
+    uint32_t video = VIDEO(code), heap = R2_SCREEN_OFF + video;
     uint32_t size = HEAP_SIZE(code), low = code == 1 ? 0x10000u : 0;
-    if (phys < R2_SCREEN_OFF - low)
+    if (phys < RMA_PHYSICAL - low)
         return phys - 0x8000u;
+    if (phys < RMA_PHYSICAL)
+        return phys - RMA_PHYSICAL + HEAP_BASE + size;
     if (phys < R2_SCREEN_OFF)
-        return phys - R2_SCREEN_OFF + HEAP_BASE + size;
-    if (phys < rma)
-        return phys - R2_SCREEN_OFF + SCREEN_LOGICAL;
+        return phys - RMA_PHYSICAL + RMA_BASE;
     if (phys < heap)
-        return phys - rma + RMA_BASE;
+        return phys - heap + 0x02000000u;
     if (phys < heap + size - low)
         return phys - heap + HEAP_BASE;
-    return phys - SYSTEM_RAM - size;
+    return phys - SYSTEM_RAM - (video - VIDEO_SIZE) - size;
 }
 static uint32_t A_ADDHI_IMM(int rd, int rn, uint32_t imm)
 { return 0x82800000u | ((uint32_t)rn << 16) | ((uint32_t)rd << 12) | A_IMM12(imm); }
@@ -1355,10 +1359,11 @@ static void check_layout(void)
         { "interrupts",      IQ_BASE, IQ_SIZE },
         { "other calls",     CS_BASE, CS_SIZE },
         { "VDU",             VD_BASE, VD_SIZE },
+        { "rows of pixels",  ROW_BUF, 2 * ROW_SIZE },
         { "C kernel",        K_BASE, K_SIZE },
         { "sprites",         SP_BASE, SP_SIZE },
         { "reset",           RS_BASE + RS_MARK, RS_SIZE - RS_MARK },
-        { "application",     APP_BASE, R2_SCREEN_OFF - 0x8000u - APP_BASE },
+        { "application",     APP_BASE, RMA_PHYSICAL - 0x8000u - APP_BASE },
         
         
     };
@@ -2605,7 +2610,7 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_SWI(OS_WriteC); pc += 4;
     *c++ = A_MOV_IMM(6, 2);          pc += 4;
     *c++ = A_MOV_LSL(6, 6, 24);      pc += 4;
-    *c++ = A_ADD_IMM(6, 6, 0x4A000); pc += 4;   /* bank 2 base */
+    *c++ = A_ADD_IMM(6, 6, 0x3A000); pc += 4;   /* bank 2 base */
     *c++ = A_LDR(0, 6, 0);           pc += 4;
     *c++ = A_STR(0, 10, 48);         pc += 4;   /* marker[570] = glyph row */
     /* An out-of-range bank is rejected and leaves the selection alone. */

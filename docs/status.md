@@ -36,10 +36,11 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Memory:** probes RAM through the physical window with 8 KB pages, then
   selects the MEMC page size from the result (8 KB for 1 MB, 16 KB for
   2 MB, 32 KB for 4 MB and up). Programs get one block from &8000: 640 KB
-  on a 1 MB machine, 1.5 MB with 2 MB and 3.25 MB with 4 MB. The kernel's
+  on a 1 MB machine, 1376 KB with 2 MB and 3168 KB with 4 MB. The kernel's
   module area is at &1800000, the heap for loaded modules at &1840000
   (128 KB, 256 KB with 2 MB, 512 KB with 4 MB) and the screen just below
-  &2000000.
+  &2000000. The screen has 160 KB with 1 MB and 320 KB with more, always:
+  `*Configure ScreenSize` and `OS_ChangeDynamicArea` for it are missing.
   512 KB machines are not supported (Arculator has no 4 KB CAM decode).
 - **Exceptions:** the ARM2 vector table is complete: undefined instruction,
   prefetch abort, data abort and address exception print a RISC OS-style
@@ -53,7 +54,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   number the desktop, which is the default (3). `*` of the keypad held down
   during the reset, or `*Opt 4,3`, gives the prompt. Exit in the task manager's
   menu leads to the prompt too. `*Configure` knows `Boot`, `NoBoot`, `FontSize`,
-  `Caps`, `NoCaps`, `Delay`, `Drive`, `Floppies`, `Language`, `RamFsSize` and `Repeat`;
+  `Caps`, `NoCaps`, `Delay`, `Drive`, `Floppies`, `Language`, `MonitorType`, `RamFsSize` and `Repeat`;
   other options are missing. If the memory is blank it gets the defaults.
 - **Break:** Break is the same as Escape; with Shift or Ctrl it starts the ROM
   again. `OS_Byte` 247 changes that.
@@ -151,9 +152,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Other calls** (`rom/calls.h`): `OS_Heap` 0-6, `OS_HeapSort`,
   `OS_ReadArgs`, `OS_PrettyPrint` (no built-in dictionary),
   `OS_ConvertDateAndTime` and the number and file size conversions,
-  `OS_BinaryToDecimal`, `OS_CheckModeValid` for modes 0-15,
-  `OS_ReadModeVariable` for modes 0-28 (so sprites made for those that cannot
-  be shown have the right size), `OS_ReadPalette`, `OS_Mouse`, `OS_ValidateAddress`, `OS_UpdateMEMC`.
+  `OS_BinaryToDecimal`, `OS_CheckModeValid`, which
+  knows the kind of monitor and the memory, `OS_ReadModeVariable` for modes 0-28
+  (so sprites made for those that cannot be shown have the right size), `OS_ReadPalette`, `OS_Mouse`, `OS_ValidateAddress`, `OS_UpdateMEMC`.
   Memory areas cannot change their size, and key handlers are not called.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
@@ -225,7 +226,16 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
   RAM module area at &1800000 with the built-in modules' list head at 0x564; module
   init routines run (silently) before ADFS is registered.
-- **Display** (`rom/vdu.h`): modes 0-15 with their real sizes and colours,
+- **Display** (`rom/vdu.h`): the modes of RISC OS 2, 0-21 and 23-28, with their
+  real sizes and colours. As there, `*Configure MonitorType` says which of them
+  can be used: 0, the default, a 50 Hz monitor, has 0-17 and 24; 1, multisync,
+  all but 23; 2, high resolution mono, only 23; 3, VGA, 25-28. Another mode is
+  replaced by one that the monitor has, with as many colours. It works from the
+  next change of mode on. Modes 21, 24 and 28 need more than 1 MB of memory; without
+  it `VDU 22` does nothing. The pulses and porches are those that Acorn published,
+  except that modes 25-28 use the 24 MHz clock of the older machines. They
+  were seen in Arculator only, not on a real monitor. The self-tests at boot
+  still use mode 0, for some seconds, whatever the monitor. There are
   the VDU codes 0-31 and 127, text and graphics windows, 256 colours with
   tints, palettes and screen banks. `PLOT` draws lines, points, rectangles,
   triangles, parallelograms, circles and their arcs, segments and sectors, and

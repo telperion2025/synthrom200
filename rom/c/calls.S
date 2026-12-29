@@ -20,6 +20,7 @@
         .word   k_disc_map, k_address, k_set_option
         .word   k_fs_call, k_fs_command, k_fs_look, k_fs_whole, k_fs_base
         .word   k_print, k_print_char, k_print_type, k_print_buffer, k_print_flush, k_print_go
+        .word   k_mode_check
 
 @ const oserror *fs_enter(u32 routine, u32 private, u32 *r): a routine of a
 @ filing system module, with r[0-7] and r12 = private -> r[0-7], r[8] = flags

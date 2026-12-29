@@ -20,7 +20,6 @@
 #define CS_GS      0x100u       /* text made by OS_GSInit */
 #define CS_FORMAT  0x200u       /* Sys$DateFormat; OS_ReadArgs: a number */
 #define CS_SIZE    0x300u
-#define SCREEN_SIZE 163840u     /* OS_ReadVduVariables 150 */
 #define CS_ROM     0x79000u     /* ROM offset of the tables below */
 #define CS_NAMES   CS_ROM       /* weekdays and months, 10 bytes each */
 #define CS_CODES   (CS_ROM + 0x100u)    /* of dates: {letters, kind, part} */
@@ -269,7 +268,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("cs_sysinfo");
     I(A_CMP_IMM(0, 0));
     FAIL_IF(IF_NE, E_REASON);
-    I(A_MOV_IMM(0, SCREEN_SIZE));
+    VIDEO_LIMIT(0);
     I(A_STR(0, 13, F_R0));
     B("oc_ret");
     /* OS_Confirm: r0 = a key in lower case; Z: it was Y, C: Escape */
@@ -360,7 +359,7 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("cs_dynamic_screen");
     I(A_MOV_IMM(4, 0x2000000));
     I(A_ADD_IMM(4, 4, R2_SCREEN_OFF));
-    I(A_MOV_IMM(1, SCREEN_SIZE));
+    VIDEO_LIMIT(1);
     L("cs_dynamic_set");
     I(A_STR(4, 13, F_R0));
     I(A_STR(1, 13, F_R1));
@@ -392,23 +391,22 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_LDR(0, 4, 36)));
     I(A_BIC_IMM(0, 0, 0x80));                   /* shadow modes */
     B("vd_mode_entry");
-    /* OS_CheckModeValid: C set and r0 = -1 if it is not. */
+    /* OS_CheckModeValid: C set if it is not: r0 = -1, or -2 for not enough
+     * memory, r1 = the mode that VDU 22 would use, or -2 for none. */
     L("cs_mode");
     CALL("cs_mode_entry");
-    BLO("cs_carry_clear");
+    CALL("kc_mode_check");
+    I(A_CMP_IMM(0, 0));
+    BEQ("cs_carry_clear");
+    I(A_STR(0, 13, F_R0));
+    I(A_STR(1, 13, F_R1));
     CARRY_SET();
-    I(A_MOV_IMM(0, 0));
-    I(A_STR(0, 13, F_R1));
-    I(A_SUB_IMM(0, 0, 1));
-    B("cs_ret_r0");
+    B("oc_ret");
     /* OS_ReadModeVariable: r0 = mode, r1 = variable -> r2; C set if it is not
      * known. */
     L("cs_modevar");
     CALL("cs_mode_entry");
-    BLO("cs_modevar_found");
-    CALL("vd_more_entry");
     BHS("cs_modevar_none");
-    L("cs_modevar_found");
     I(A_CMP_IMM(1, 13));
     BHS("cs_modevar_none");
     static const uint8_t field[13] = { 0, 0, 4, 0, 32, 36, 16, 28, 0, 20, 24, 8, 12 };
@@ -426,8 +424,8 @@ static void emit_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(COND_EQ(A_MOV_IMM(2, 5)));
     I(A_CMP_IMM(0, 7));
     I(COND_EQ(A_MOV_IMM(2, 7)));
-    I(A_CMP_IMM(0, 23));                        /* high resolution, mono */
-    I(COND_EQ(A_MOV_IMM(2, 16)));
+    I(A_CMP_IMM(0, 23));                        /* high resolution, mono, high */
+    I(COND_EQ(A_MOV_IMM(2, 48)));               /* characters */
     B("cs_mv_ret");
     L("cs_mv_colours");
     I(A_LDR(1, 4, 20));

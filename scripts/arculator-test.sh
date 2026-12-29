@@ -25,7 +25,7 @@
 #      scripts/arculator-markers.expected.  Marker 0x194 (the address of an
 #      installed handler, which moves as code changes) must only be non-zero.
 #   4. checks that the displayed picture matches screen memory (physical
-#      0x40000, 640x256 1bpp) line for line, so nothing overlays the text;
+#      0x30000, 640x256 1bpp) line for line, so nothing overlays the text;
 #   5. types HEAP (Shift held) + Return: the line buffer must hold "HEAP" and
 #      the error number must be 6 (Unknown command); then types help +
 #      Return: *HELP must list its 4 command names.
@@ -48,7 +48,7 @@ mkdir -p "$out"
 
 make -s rom
 
-HOOK_VERSION=6
+HOOK_VERSION=7
 if [ ! -x "$arc/arculator" ] || [ "$(cat "$arc/.synthrom200-hook" 2>/dev/null)" != "$HOOK_VERSION" ]; then
     rm -rf "$arc"
     git clone -q "$ARC_REPO" "$arc"
@@ -70,7 +70,7 @@ hook = '''	frameco++;
 			for (o = 0x540; o < 0x680; o += 4) fprintf(stderr, "marker[%03x]=%08x\\n", o, ram[o >> 2]);
 			fprintf(stderr, "state: help=%x errno=%x\\n", ram[0x83A8 >> 2], ram[0x9A00 >> 2]);
 			if (getenv("ARC_SCRDUMP")) { FILE *sf = fopen(getenv("ARC_SCRDUMP"), "wb");
-				if (sf) { fwrite((const uint8_t *)ram + 0x40000, 1, 0x5000, sf); fclose(sf); } }
+				if (sf) { fwrite((const uint8_t *)ram + 0x30000, 1, 0x5000, sf); fclose(sf); } }
 			fprintf(stderr, "linebuf:");
 			for (o = 0; o < 16; o++) fprintf(stderr, " %02x", ((const uint8_t *)ram)[0xC000 + o]);
 			fprintf(stderr, "\\n");

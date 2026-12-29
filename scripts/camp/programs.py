@@ -45,7 +45,7 @@ CHECKS = [
     ('GenErr', ['Error from a program']),
     ('BadSwi', ['Unknown SWI']),
     ('status', ['Delay      32', 'Drive      0', 'Floppies   1',
-                re.compile(r'FontSize   \d+K'), 'Ignore     10', 'Language   0', 'NoBoot', 'NoCaps',
+                re.compile(r'FontSize   \d+K'), 'Ignore     10', 'Language   0', 'MonitorType 0', 'NoBoot', 'NoCaps',
                 'Print      1', 'RamFsSize  0K', 'Repeat     8']),
     (['configure delay 40', 'status delay'], ['* status delay', 'Delay      40']),
     (['configure fontsize 62k', 'status fontsize'], ['* status fontsize', 'FontSize   64K']),
@@ -287,7 +287,7 @@ WRITE_CHECKS = [
 # "HardDisc4", and MANY files on :5, "Second".
 MANY = {f'F{i:02d}': bytes([i + 1]) * (i * 97) for i in range(70)}
 HARD_CHECKS = [
-    ('free :4', ['Bytes free &004AEC00 =    4910080', 'Bytes used &00019400 =     103424']),
+    ('free :4', ['Bytes free &004AEA00 =    4909568', 'Bytes used &00019600 =     103936']),
     ('mount :4', []),
     ('cat Docs', where('$.Docs', csd='$', disc='HardDisc4', lib='BootCamp') + ['Note       WR/']),
     ('Hello', HELLO),
@@ -747,14 +747,14 @@ def quarters(png):
           for i in range(4)]
     return (x1 - x0 + 1, y1 - y0 + 1), [tuple(v // 16 for v in px[p]) for p in at]
 
-def pictures(cfg, disc):
-    """Looks at the window in each of progs.SCREENS: are the colours there, and
-    does the picture have the same size in all modes?"""
-    s, res = camp.Session(cfg, disc=disc, tag='screens'), []
+def pictures(cfg, disc, shown=progs.SCREENS, cmos=camp.PROMPT, size=None):
+    """Looks at the window in each of these modes: are the colours there, and does
+    the picture have the same size in all modes, or that of size(mode)?"""
+    s, res = camp.Session(cfg, disc=disc, tag='screens', cmos=cmos, area='2048x1536'), []
     try:
         s.boot(wait=18); s.type('Screens'); s.tap('Return'); time.sleep(8)
         first = None
-        for mode, want in progs.SCREENS:
+        for mode, want in shown:
             for _ in range(10):
                 time.sleep(1)
                 got = quarters(s.snap(f'mode{mode}')[0])
@@ -763,7 +763,7 @@ def pictures(cfg, disc):
                 if ok:
                     break
             if ok:
-                first = first or got[0]
+                first = size(mode) if size else first or got[0]
                 ok = all(abs(a - b) <= 8 for a, b in zip(got[0], first))
             res.append(dict(cmd=f'picture in mode {mode}', ok=ok, out=got))
             print(f'{"PASS" if ok else "FAIL"}  picture in mode {mode}: {got}', flush=True)
@@ -908,6 +908,33 @@ def heard(cfg, disc):
         27 <= t <= 32 and clear >= 18 for _, t, clear in got)
     return ok, got
 
+def monitor(kind):
+    """CMOS RAM with *Configure MonitorType kind."""
+    return {**camp.PROMPT, 133: 1 | kind << 2}
+
+def size_of(mode):
+    """The size of the picture, where rows are doubled if the pixels are high."""
+    _, _, most, _, ye, row, high, _ = progs.MODES[mode]
+    return row * 8 // {1: 1, 3: 2, 15: 4, 63: 8}[most], high * ye
+
+def modes():
+    """The modes 16 to 28, with the three kinds of monitor that have some of them."""
+    def run(cfg, tag, kind, numbers, *more, screen=327680):
+        disc = f'{camp.OUT}/{tag}.adf'
+        mkadfs.build(disc, {**{f'Mode{m}': progs.modetest(m, screen) for m in numbers},
+                            'Screens': progs.screens(progs.NEW_SCREENS)})
+        return session(cfg, disc, tag, [(f'Mode{m}', [f'Mode {m} passed']) for m in numbers] + list(more),
+                       cmos=monitor(kind))
+    res = run('a3000_4m_multisync', 'multisync', 1, [m for m in progs.MODES if m != 23],
+              ('status monitortype', ['MonitorType 1']), ('configure monitortype 4', ['The number is too large']),
+              (['configure monitortype', 'status monitortype'],
+               ['This option needs a number', '* status monitortype', 'MonitorType 1'],
+               'configure monitortype'))
+    res += pictures('a3000_4m_multisync', f'{camp.OUT}/multisync.adf', progs.NEW_SCREENS, monitor(1), size_of)
+    res += run('a440_4m_mono', 'mono', 2, [23], ('status monitortype', ['MonitorType 2']))
+    res += run('a3000_1m_vga', 'vga', 3, [25, 26, 27], ('status monitortype', ['MonitorType 3']), screen=163840)
+    return res
+
 def reading():
     """The sessions with programs, on discs that most of them only read."""
     mkadfs.build(DISC, {**progs.build(), 'FscTest': progs.fsctest()})
@@ -982,7 +1009,7 @@ def discs():
 
     return res
 
-PARTS = dict(reading=reading, discs=discs)
+PARTS = dict(reading=reading, discs=discs, modes=modes)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""
