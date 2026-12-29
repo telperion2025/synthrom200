@@ -203,7 +203,7 @@ static int transfer(u32 write, u32 sector, u8 *p, u32 n)
     u32 d = sector >> 29, s = NUMBER(sector), step;
     begin();
     if (d == 6) {
-        if (!S.image) return 0;
+        if (!S.image) return created_transfer(write, sector, p, n);
         if (write) mem_copy(S.image + s * 256, p, n * 256);
         else mem_copy(p, S.image + s * 256, n * 256);
         return 1;

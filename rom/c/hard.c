@@ -310,6 +310,7 @@ int hard_ready(u32 drive)
 {
     u32 d = drive - 4;
     if (drive == 7) return ram_disc_size() != 0;
+    if (drive == 6) return created_ready();
     if (d >= UNITS || d >= config_hard_discs() || !H.there) return 0;
     if (!(H.ready >> d & 1) && drive_status(d) & READY) H.ready |= 1 << d;
     return H.ready >> d & 1;

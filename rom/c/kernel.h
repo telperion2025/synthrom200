@@ -71,7 +71,23 @@ int hard_present(u32 drive);                    /* is there such a drive? */
 void ram_disc_reset(u32 soft, u32 pages);       /* ramdisc.c */
 u32 ram_disc_size(void);                        /* bytes */
 u32 ram_disc_sectors(u32 write, u32 sector, u8 *p, u32 n);
+/* The filing systems of discs here: 0 ADFS, 1 the RAM disc, drive 7, and 2 that
+ * of created.c, drive 6 */
+static inline u32 fs_group(u32 sector) { return sector >> 29 == 7 ? 1 : sector >> 29 == 6 ? 2 : 0; }
 u32 other_directory(u32 ram);
+void fs_forget(u32 ram);
+u32 created_number(void);
+u32 created_drive(void);
+u32 created_error(void);
+const u8 *created_record(void);
+int created_is(u32 word);
+void created_drives(u32 *r);
+int created_called(const char *s, u32 n);
+int created_ready(void);
+int created_transfer(u32 write, u32 sector, u8 *p, u32 n);
+void created_begin(u32 word);
+void created_end(u32 word);
+void created_reset(void);
 u32 k_filing_system(u32 ram);
 void fs_none(void);
 int fs_is_none(void);

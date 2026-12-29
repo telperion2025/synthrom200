@@ -30,12 +30,30 @@
         entry   adfs, "Verify", verify_command, 0, 1, " [<disc>]", "reads all of a disc, and tells where it is damaged."
         .word   0
 
-        header  filecore, "FileCore", "FileCore\t2.00 (29 Dec 2026) synthrom200", chunk=0x40540
+        header  filecore, "FileCore", "FileCore\t2.00 (29 Dec 2026) synthrom200", chunk=0x40540, init=1
         .word   0
         header  ramfs, "RamFS", "RamFS\t\t2.00 (29 Dec 2026) synthrom200", chunk=0x40780
         .word   0
 
         .text   1
+@ r12 = the private word of an instance of FileCore, one for each filing system
+@ that FileCore_Create makes
+filecore_init:
+        stmfd   sp!, {r0-r6, lr}
+        ldr     lr, =created_begin
+        b       1f
+filecore_final:
+        stmfd   sp!, {r0-r6, lr}
+        ldr     lr, =created_end
+1:      mov     r0, r12
+        mov     r1, lr
+        mov     lr, pc
+        mov     pc, r1
+        ldmfd   sp!, {r0-r6, lr}
+        bics    pc, lr, #0x10000000
+        .global created_nothing
+created_nothing:
+        movs    pc, lr
 adfs_names:     .asciz  "ADFS", "DiscOp", "HDC", "Drives", "FreeSpace", "Retries", "DescribeDisc"
         .byte   0
 filecore_names: .asciz  "FileCore", "DiscOp", "Create", "Drives", "FreeSpace", "FloppyStructure"

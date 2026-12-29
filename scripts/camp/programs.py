@@ -1257,6 +1257,34 @@ def discs():
 SWAP = 'Insert the disc to copy to in drive 0 and press Space'
 SAME = 'This may be the disc to copy from. Write to it (Y/N)? '
 
+CORE = ['Dir. Core::Memory.$  Option 00 (Off)', 'CSD  Core::Memory.$', 'Lib. ADFS::LowLevel.$', 'URD  "Unset"']
+# A filing system that FileCore makes
+CORE_CHECKS = [
+    ('rmload CoreFS', []),
+    ('corecheck', [re.compile(r'4 0 1 \d+ Disc error 10 at :4/00020000 0 done')]),
+    ('copy Docs Core:Docs r~c~v', []),
+    ('copy DiscTest Core::4.$.Prog ~c~v', []),
+    ('core', []),
+    ('cat', CORE + ['Docs       D/       Prog       WR/']),
+    ('checkmap', ['The map is good']),
+    ('dir Docs', []),
+    ('type Note', ['A note inside Docs.']),
+    ('copy Note adfs::0.$.Back ~c~v', []),
+    ('adfs:info Back', [re.compile('Back .* 20 bytes')]),
+    ('cat core:', ['Dir. Core::Memory.$.Docs  Option 00 (Off)', 'CSD  Core::Memory.$.Docs'] + CORE[2:] + ['Note       WR/']),
+    ('free', ['Bytes free &00016A00 =      92672', 'Bytes used &00009600 =      38400']),
+    ('adfs', []),
+    ('cat', where('$', disc='LowLevel') + [re.compile('Back .*'), re.compile('Docs .*')]),
+    ('cat Core::Nope', ['Disc not known']),
+    ('rmload CoreFS', []),
+    ('rmkill CoreFS', []),
+    ('cat core:', ['Disc not found']),
+    ('rmload CoreFS', []),
+    ('core', []),
+    ('cat', CORE),
+    ('rmkill CoreFS', []),
+    ('cat', ['Disc not found']),
+]
 def lowlevel():
     """The SWIs of ADFS, FileCore and RamFS."""
     names = [f'{camp.OUT}/low{n}.adl' for n in (1, 4, 5)] + [f'{camp.OUT}/low{n}.adf' for n in (0, 2)]
@@ -1268,7 +1296,7 @@ def lowlevel():
     mkadfs.build(five, {}, 'Second', 60)
     free = [mkadfs.check_disc(n)['free'] * 256 for n in (zero, one, two, four, five)]
     others = (1, one, 0), (2, two, 0), (4, four, mkadfs.damage(four, [0x100, 0x101, 0x250])), (5, five, 60)
-    return session('a4401_4m', zero, 'lowlevel', [
+    res = session('a4401_4m', zero, 'lowlevel', [
         ('DiscTest', ['Free: ' + ' '.join(map(str, free)), re.compile(r'Discs: \d+ right, 0 wrong')]),
         ('cat :1', ['Dir. ADFS::MadeL.$  Option 00 (Off)'] + where('$', disc='LowLevel')[1:]),
         ('copy :4.F69 :2.F69 ~c~v', []),
@@ -1287,6 +1315,9 @@ def lowlevel():
         (['backup 0 0', ' <Stop>', 'y<Stop>'], [SWAP, SAME + 'Y', 'The disc is copied'], 'backup 0 0'),
         ('checkmap :0', ['The map is good']),
     ], others, cmos={**camp.PROMPT, 144: 2, 135: 3})
+    programs = compiled('fs')
+    mkadfs.build(zero, {n: programs[n] for n in ('DiscTest', 'CoreFS')}, 'LowLevel', new=True)
+    return res + session('a3000_4m', zero, 'filecore', CORE_CHECKS)
 
 def commands():
     """The commands of the other modules and the options of *Configure."""

@@ -19,10 +19,11 @@
 #define DISC_PAGE  ((volatile u8 *)0x01807F80)  /* RS_PAGES */
 #define RUNNING    WORD(0x1A1C)                 /* a program is */
 #define CSD        WORD(0x1F90)
+#define LIBRARY    WORD(0x1FB0)
 enum { MOST = 128, LEAST_LEFT = 0x20000 };  /* pages, bytes */
 
 /* The current directory of the filing system that is not the current one. */
-static u32 other __attribute__((section(".kernel_bss")));
+static u32 others[3] __attribute__((section(".kernel_bss")));
 /* No filing system is selected while CSD is 0 and this is not: 1 + CSD then. */
 static u32 none __attribute__((section(".kernel_bss")));
 
@@ -46,7 +47,9 @@ static void put(u32 i) { k_put_page(DISC_PAGE[i], RAM_DISC + (i << k_page_shift(
 void ram_disc_reset(u32 soft, u32 pages)
 {
     u32 size = page_size(), top = APP_END, to, i, n;
-    other = none = 0;
+    mem_set(others, 0, sizeof others);
+    none = 0;
+    if (!soft) created_reset();
     fs_reset(soft);
     if (soft) pages = DISC_SIZE >> k_page_shift();
     n = (top - 0x8000 - LEAST_LEFT) / size;
@@ -107,8 +110,7 @@ static u32 change(int pages)
         if (n) disc_in_memory(DISC_SIZE >> 8, 0);
         else {
             disc_reset();
-            if (CSD >> 29 == 7) CSD = other ? other : 2;
-            other = 0;
+            fs_forget(1);
         }
     }
     return old - n;
@@ -145,14 +147,14 @@ const oserror *k_ram_area(swi_frame *f)
 u32 k_filing_system(u32 ram)
 {
     u32 was;
-    if (ram && !DISC_SIZE) return 0;
+    if (ram && !hard_ready(8 - ram)) return 0;
     if (fs_is_none()) CSD = none - 1;
     none = 0;
     was = CSD;
     fs_selected();
-    if ((was >> 29 == 7) == ram) return 1;
+    if (fs_group(was) == ram) return 1;
+    others[fs_group(was)] = was;
     CSD = other_directory(ram);
-    other = was;
     return 1;
 }
 /* OS_FSControl 14 with 0: names without a filing system are errors until one
@@ -166,6 +168,12 @@ int fs_is_none(void) { return none && !CSD; }
 /* Where names of that filing system start if it is not the current one. */
 u32 other_directory(u32 ram)
 {
-    if (other && (other >> 29 == 7) == ram) return other;
-    return ram ? 7u << 29 | 2 : 2;
+    return others[ram] ? others[ram] : ram ? (8 - ram) << 29 | 2 : 2;
+}
+/* That filing system is not there any more. */
+void fs_forget(u32 ram)
+{
+    if (fs_group(CSD) == ram) CSD = other_directory(0);
+    if (fs_group(LIBRARY) == ram) LIBRARY = 0;
+    others[ram] = 0;
 }

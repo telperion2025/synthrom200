@@ -44,13 +44,13 @@ err disc_failed(u32 address)
     char text[sizeof form];
     u32 d = address >> 29, base = d == RAM_DRIVE ? 0x11700 : 0x10800, e = 0x10;
     if (d < 4) e = floppy_error(d);
-    else if (d < 7) e = hard_error();
+    else if (d < 7) e = d == 6 ? created_error() : hard_error();
     if (d < 4 && e & NO_DISC) return problem(base + 0xD5, "There is no disc in the drive");
     if (d < 4 && e & PROTECTED) return problem(base + 0xC9, "The disc is protected");
     if (d > 3 && d < 7 && e == NOT_READY) return problem(base + 0xD3, "The drive is not ready");
     mem_copy(text, form, sizeof text);
     digits(text + 11, d < 4 ? e & 0x1C : e, 2);
-    text[18] = d == RAM_DRIVE ? '0' : '0' + d;
+    text[18] = '0' + (d == RAM_DRIVE ? 0 : d == 6 ? created_drive() : d);
     digits(text + 20, BYTES(address), 8);
     return problem(base + 0xC7, text);
 }
@@ -163,7 +163,8 @@ static err disc_op(u32 *r, u32 ram)
     const shape *s = (const shape *)record;
     err e;
     if (op > STEP_OUT && op != SPECIFY) return problem(0x108A0, "Unknown disc operation");
-    if (ram ? r[2] >> 29 || !hard_ready(RAM_DRIVE) : drive == RAM_DRIVE || (drive > 3 && !hard_ready(drive)))
+    if (ram == 2) drive = 6;
+    if (ram ? r[2] >> 29 != (ram == 2 ? created_drive() : 0) || !hard_ready(drive) : drive > 5 || (drive > 3 && !hard_ready(drive)))
         return problem(0x108AC, "There is no such drive");
     if (op == SPECIFY)
         return record && !ram && drive > 3 && hard_specify(drive, record) ? 0 : bad();
@@ -222,10 +223,11 @@ static err describe(u32 *r, u32 ram)
     if (d > 7) return no_disc();
     size = disc_size(d);
     if (!size) return disc_failed(ON(d, 0));
-    if (d > 3 && d < 7 && !hard_shape(d, &heads, &sectors)) return disc_failed(ON(d, 0));
+    if (d > 3 && d < 6 && !hard_shape(d, &heads, &sectors)) return disc_failed(ON(d, 0));
     if (new_map(d)) { mem_copy(to, new_record(), 60); mem_set(to + 60, 0, 4); return 0; }
     mem_set(to, 0, 64);
     if (d < 4) mem_copy(to, &floppies[size == 3200], 4);
+    else if (d == 6) mem_copy(to, created_record(), 12);
     else to[0] = 8, to[1] = sectors, to[2] = heads;
     i = disc_root(d) << 8;
     to[12] = i, to[13] = i >> 8;
@@ -239,9 +241,10 @@ static err describe(u32 *r, u32 ram)
 static err drives(u32 *r, u32 ram)
 {
     u32 d;
+    if (ram == 2) { created_drives(r); return 0; }
     r[0] = ram ? 0 : config_drive();
     r[1] = ram ? (u32)hard_present(RAM_DRIVE) : config_floppies();
-    for (r[2] = 0, d = 4; !ram && d < 7; d++) r[2] += hard_present(d);
+    for (r[2] = 0, d = 4; !ram && d < 6; d++) r[2] += hard_present(d);
     return 0;
 }
 /* The map and root directory of an empty floppy disc in memory */
@@ -271,6 +274,7 @@ static err structure(u32 *r)
     return 0;
 }
 
+err created_create(u32 *r);
 static err common(u32 *r, u32 number, u32 ram)
 {
     switch (number) {
@@ -301,5 +305,6 @@ err ramfs_swi(u32 *r, u32 number) { return common(r, number, 1); }
 err filecore_swi(u32 *r, u32 number)
 {
     if (number == 4) return structure(r);
-    return common(r, number, 0);
+    if (number == 1) return created_create(r);
+    return common(r, number, r[8] && created_is(r[8]) ? 2 : 0);
 }

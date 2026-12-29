@@ -231,10 +231,17 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   (&40780). `DiscOp` verifies, reads and writes sectors and tracks, seeks and formats,
   with a disc record, a scatter list or neither; after an error r2 to r4 tell
   how far it came, and the error gives the address on the disc.
-  `FloppyStructure` makes the map and the root directory. Differences: there is
-  no `FileCore_Create`; calls of FileCore mean ADFS whatever r8 is. The operation
+  `FloppyStructure` makes the map and the root directory. The operation
   that reads the numbers of the sectors of a hard disc's track has not been
   tried, as Arculator does not know it.
+- **Filing systems made with FileCore** (`rom/c/created.c`): `FileCore_Create` makes
+  one for the discs of a module, as that of an expansion card, which has only to
+  read and write sectors. It ends when the module kills the instance
+  `FileCore%<name>`. Differences: there can be one of them, with one drive, the
+  first hard disc or else drive 0; nothing is transferred in the background;
+  floppy discs in E format do not work there; there is no icon for it, but the
+  RISC OS 2 filing systems bring their own. Tried only with a module of the
+  tests, as Arculator's cards need ROMs that are not part of this project.
 - **Discs by name**: if a disc with that name has been used but is not in a
   drive, programs get `OS_UpCall` 1 or 2 and may ask for it. If they do not, the
   desktop does: "Please insert disc". On the command line it is an error.

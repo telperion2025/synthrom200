@@ -527,6 +527,17 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LSR_IMM(0, 11, 29));
     I(A_CMP_IMM(0, 7));
     BEQ("st_path_ram");
+    I(A_CMP_IMM(0, 6));
+    BNE("st_path_adfs");
+    I(A_MOV_IMM(1, OC_CREATED));
+    I(A_ADD_IMM(1, 1, OC_CREATED_NAME));
+    L("st_path_created");
+    I(A_LDRB_POST(0, 1, 1));
+    I(A_CMP_IMM(0, 0));
+    BEQ("st_path_disc");
+    I(A_STRB_POST(0, 4, 1));
+    B("st_path_created");
+    L("st_path_adfs");
     COPYTEXT(4, "ADFS::");
     B("st_path_disc");
     L("st_path_ram");

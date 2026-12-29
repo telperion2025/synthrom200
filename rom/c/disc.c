@@ -634,13 +634,14 @@ static int is_called(u32 d, const char *s, u32 n, int trust)
 static int find_drive(const char *s, u32 n, u32 ram)
 {
     static const u8 order[] = { 4, 5, 0, 1, 2, 3 };
-    u32 i, here = CSD >> 29;
-    if (ram) return hard_ready(7) && ((n == 1 && *s == '0') || is_called(7, s, n, 0)) ? 7 : -1;
+    u32 i, here = CSD >> 29, only = 8 - ram;
+    if (ram) return hard_ready(only) && ((n == 1 && (u32)*s == '0' + (ram == 2 ? created_drive() : 0)) || is_called(only, s, n, 0)) ? (int)only : -1;
     i = *s - '0';
-    if (n == 1 && i < 7) return i < 4 || hard_ready(i) ? (int)i : -1;
+    /* 6 and 7 are in names that k_name has made. */
+    if (n == 1 && i < 8) return i < 4 || hard_ready(i) ? (int)i : -1;
     if (!n || n > NAME) return -1;
-    for (i = 0; i < 7; i++) if (is_called(i, s, n, 1)) return i;
-    if (here != 7 && is_called(here, s, n, 0)) return here;
+    for (i = 0; i < 6; i++) if (is_called(i, s, n, 1)) return i;
+    if (here < 6 && is_called(here, s, n, 0)) return here;
     for (i = 0; i < sizeof order; i++)
         if (order[i] != here && ((u32)order[i] - 2 > 1 || order[i] < config_floppies()) && is_called(order[i], s, n, 0)) return order[i];
     return -1;
@@ -661,7 +662,7 @@ static int wanted(const char *s, u32 n, u32 ram)
     irqs_back(irqs & ~0x08000000);              /* it can take long */
     for (count = 0; d < 0 && more; count++) {
         r[0] = why == NOT_PRESENT ? 1 : 2;
-        r[1] = ram ? 23 : 8;                    /* the filing system */
+        r[1] = ram == 2 ? created_number() : ram ? 23 : 8;                    /* the filing system */
         r[2] = (u32)name;
         r[3] = ~0u;
         r[4] = count;
@@ -685,20 +686,23 @@ static int wanted(const char *s, u32 n, u32 ram)
     missing = why;
     return d;
 }
-/* Is a name, which has a colon after its filing system, one on the RAM disc?
- * Without a filing system it is on the current one. */
+enum { NO_SYSTEM = 3 };
+/* The filing system, as fs_group gives it, of a name which has a colon after it.
+ * Without one it is the current one. */
 static u32 on_ram(const char *s)
 {
     u32 i;
     for (i = 0; i < 4; i++) if (fold((u8)s[i]) != (u8)"RAM:"[i]) break;
     if (i == 4) return 1;
     for (i = 0; i < 5; i++) if (fold((u8)s[i]) != (u8)"ADFS:"[i]) break;
-    return i == 5 ? 0 : CSD >> 29 == 7;
+    if (i == 5) return 0;
+    for (i = 0; fold((u8)s[i]) - 'A' < 26; i++) ;
+    return !i || s[i] != ':' ? fs_group(CSD) : created_called(s, i) ? 2 : NO_SYSTEM;
 }
 
 /* Copies the name of an object at s to to, without that of the filing system
- * and with the number of a drive for a disc: ":4.$.Dir.File".  ":>" stands for
- * the current directory of the other filing system. */
+ * and with the number of a drive for a disc: ":4.$.Dir.File".  ":<", ":=" and
+ * ":>" stand for the current directories of the filing systems. */
 void k_name(const char *s, char *to)
 {
     const char *p, *colon = 0, *end = to + 0x7F;
@@ -710,16 +714,24 @@ void k_name(const char *s, char *to)
         ram = on_ram(s);
         if (colon == s || colon[-1] == ':') {
             for (s = p; (u8)*p > ' ' && *p != '.'; p++) ;
-            d = wanted(s, p - s, ram);
+            if (p - s == 1 && (u32)(*s - '<') < 3) {        /* it is one of these */
+                *to++ = ':';
+                while ((u8)*s > ' ' && to < end) *to++ = *s++;
+                *to = 0;
+                return;
+            }
+            missing = NO_DISC;
+            d = ram == NO_SYSTEM ? -1 : wanted(s, p - s, ram);
             *to++ = ':';
             *to++ = d < 0 ? '?' : '0' + d;
             if (*p != '.') {
                 mem_copy(to, ".$", 3);
                 return;
             }
-        } else if (ram != (CSD >> 29 == 7)) {
+        } else if (ram != fs_group(CSD)) {
             missing = NO_DISC;
-            mem_copy(to, ram && !hard_ready(7) ? ":?." : ":>.", 4);
+            mem_copy(to, ":?.", 4);
+            if (!ram || (ram != NO_SYSTEM && hard_ready(8 - ram))) to[1] = '<' + ram;
             to += 2;
             if ((u8)*p > ' ') *to++ = '.';
         } else if ((u8)*p <= ' ')
@@ -749,11 +761,13 @@ u32 k_drive(const char *s)
     int d;
     for (p = s; (u8)*p > ' '; p++) if (*p == ':') from = p + 1;
     if (p == from) {
-        u32 ram = from == s ? CSD >> 29 == 7 : on_ram(s);
-        if (ram == (CSD >> 29 == 7)) return DRIVE(CSD);
-        return ram && !hard_ready(7) ? 1 : DRIVE(other_directory(ram));
+        u32 ram = from == s ? fs_group(CSD) : on_ram(s);
+        if (ram == fs_group(CSD)) return DRIVE(CSD);
+        if (ram == NO_SYSTEM) return 1;
+        return ram && !hard_ready(8 - ram) ? 1 : DRIVE(other_directory(ram));
     }
-    d = wanted(from, p - from, on_ram(s));
+    missing = NO_DISC;
+    d = on_ram(s) == NO_SYSTEM ? -1 : wanted(from, p - from, on_ram(s));
     INFO->reason = d < 0 ? missing : 0;
     return d < 0 ? 1 : ON(d, 0);
 }
@@ -764,7 +778,7 @@ int disc_find(const char *s, u32 ram)
     int d;
     const char *p, *from = s;
     for (p = s; (u8)*p > ' '; p++) if (*p == ':') from = p + 1;
-    if (p == from) return ram ? hard_ready(7) ? 7 : -1 : CSD >> 29 == 7 ? (int)(other_directory(0) >> 29) : (int)(CSD >> 29);
+    if (p == from) return ram ? hard_ready(8 - ram) ? (int)(8 - ram) : -1 : (int)((fs_group(CSD) ? other_directory(0) : CSD) >> 29);
     d = wanted(from, p - from, ram);
     INFO->reason = d < 0 ? missing : 0;
     return d;
@@ -825,7 +839,7 @@ u32 k_resolve(const char *s, u32 *r)
             INFO->reason = missing ? missing : NO_DISC;
             return 0;
         }
-        at = s[1] == '>' ? other_directory(CSD >> 29 != 7) : ON(s[1] - '0', 2);
+        at = s[1] >= '<' ? other_directory(s[1] - '<') : ON(s[1] - '0', 2);
         s += 2;
         if (*s == '.') s++;
         if (!*s) {                              /* the directory itself */

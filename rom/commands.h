@@ -724,6 +724,11 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LSR_IMM(0, 5, 29));
     I(A_CMP_IMM(0, 7));
     BEQ("cm_dirpath_ram");
+    I(A_CMP_IMM(0, 6));                         /* that of FileCore_Create */
+    I(COND_EQ(A_MOV_IMM(0, OC_CREATED)));
+    I(COND_EQ(A_ADD_IMM(0, 0, OC_CREATED_NAME)));
+    I(COND_EQ(A_SWI(0x20002)));
+    BEQ("cm_dirpath_disc");
     PRINT("ADFS::");
     B("cm_dirpath_disc");
     L("cm_dirpath_ram");

@@ -43,6 +43,11 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define OC_STARTS  0x5200u
 #define OC_FILES   0x5300u      /* records of 32 bytes */
 #define OF_FLAGS   0u           /* 1: may be written, 2: was changed */
+/* The filing system of FileCore_Create, drive 6: its name with "::", and its
+ * number */
+#define OC_CREATED 0x5D00u
+#define OC_CREATED_NAME 0x60u
+#define OC_CREATED_NUMBER 0x7Cu
 #define OF_DIR     4u           /* sector of its directory */
 #define OF_SPACE   8u           /* sectors allocated */
 #define OF_NAME    12u          /* name in the directory, 10 bytes */
@@ -732,6 +737,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LSR_IMM(4, 4, 29));
     I(A_CMP_IMM(4, 7));
     I(COND_EQ(A_MOV_IMM(0, 23)));               /* the RAM disc is 23 */
+    I(A_CMP_IMM(4, 6));
+    I(COND_EQ(A_MOV_IMM(0, OC_CREATED)));
+    I(COND_EQ(A_LDRB(0, 0, OC_CREATED_NUMBER)));
     L("oc_args_system");
     I(A_STR(0, 13, F_R0));
     B("oc_ret");
