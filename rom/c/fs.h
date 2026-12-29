@@ -56,10 +56,6 @@ extern const fsystem desk_device;               /* the last one of systems */
 extern u32 desk_directory;                      /* what is selected there */
 err desk_call(u32 which, u32 *r);
 /* fscontrol.c */
-/* An error takes only as much room as its text. */
-#define ERR(name, number, text) \
-    const struct { u32 n; char t[sizeof text]; } name##_ = { number, text }
-#define E(name) ((err)&name##_)
 extern const struct short_error { u32 n; char t[28]; } fs_bad_name_, fs_exists_,
     fs_no_system_, fs_bad_reason_, fs_no_memory_, fs_overflow_;
 #define fs_bad_name E(fs_bad_name)

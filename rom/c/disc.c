@@ -585,7 +585,11 @@ static int identify(u32 d)
     k->checked = TICKS | 1;
     return 1;
 }
-const char *disc_called(u32 d) { return discs[d].name; }
+const char *disc_called(u32 d)
+{
+    if (!discs[d].checked) identify(d);
+    return discs[d].name;
+}
 static int is_called(u32 d, const char *s, u32 n, int trust)
 {
     known *k = &discs[d];

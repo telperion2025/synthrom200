@@ -9,6 +9,7 @@
  */
 #include "kernel.h"
 #include "wimp.h"
+#include "hooks.h"
 
 wimp_state *W __attribute__((section(".kernel_bss")));
 static oserror error_block __attribute__((section(".kernel_bss")));
@@ -284,7 +285,10 @@ static void end_task(void)
         os(OS_WriteC, W->mode, 0, 0, 0);
         screen_changed();
     }
-    if (t->known) { tell_all(0x400C3, t); }
+    if (t->known) {
+        tell(0x53, 0, t->handle, 0);            /* Service_WimpCloseDown */
+        tell_all(0x400C3, t);
+    }
     forget_windows(t);
     drop_events(t);
     if (t == W->tasks && !t->next) { stop_wimp(); return; }
@@ -1145,7 +1149,10 @@ static err swis(u32 *r, u32 number)
     case 0x1D: {
         task *t = W->now;
         if (r[1] == 0x4B534154 && !(t = task_of(r[0]))) return problem(0x285, "There is no such task");
-        if (t->known) tell_all(0x400C3, t);
+        if (t->known) {
+            tell(0x53, 0, t->handle, 0);
+            tell_all(0x400C3, t);
+        }
         forget_windows(t);
         drop_events(t);
         t->known = 0;

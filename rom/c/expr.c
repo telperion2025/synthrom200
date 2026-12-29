@@ -65,7 +65,7 @@ void fp_error(int what)
 /* ---- numbers as text ---- */
 
 /* format: as @%: 1 byte places, 1 byte digits, 1 byte 0 G, 1 E, 2 F */
-int number_text(const val *v, char *out, int format)
+COLD int number_text(const val *v, char *out, int format)
 {
     char d[20], *o = out;
     int digits = format >> 8 & 255, kind = format >> 16 & 3, e, n, i;
@@ -583,7 +583,7 @@ static void dim_function(val *v)        /* DIM(a()), DIM(a(), n) */
     need(')');
 }
 
-static int inkey(int n)
+static COLD int inkey(int n)
 {
     u32 r[11];
     r[0] = 129; r[1] = (u32)n & 255; r[2] = (u32)n >> 8 & 255;
@@ -953,7 +953,7 @@ static __attribute__((noinline)) void function(val *v, int c)
     syntax();
 }
 
-int sound_call(int number, int r0, int r1, int r2, int r3)
+COLD int sound_call(int number, int r0, int r1, int r2, int r3)
 {
     u32 r[11] = { (u32)r0, (u32)r1, (u32)r2, (u32)r3 };
     fail(swi((u32)number, r));

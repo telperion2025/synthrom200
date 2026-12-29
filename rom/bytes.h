@@ -84,6 +84,18 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("by_byte");
     VD(11);
     I(A_MOV_IMM(10, 0x780));
+    IQ(4);
+    I(A_LDR(4, 4, IQ_CLAIMED));
+    I(A_CMP_IMM(4, 0));
+    BEQ("by_go");
+    I(A_MOV_REG(0, 13));                        /* InsV, RemV and CnpV: c/hooks.c */
+    CALL("kc_buffer");
+    I(A_CMP_IMM(0, 0));
+    BNE("oc_ret");
+    I(A_ADD_IMM(0, 13, F_R0));
+    I(A_LDM_NOWB(0, 0x0007u));
+    I(A_AND_IMM(0, 0, 0xFF));
+    L("by_go");
     static const struct { uint8_t code; const char *to; } codes[] = {
         { 0, "by_version" }, { 5, "by_printer" }, { 128, "by_space" }, { 15, "by_flush_all" }, { 21, "by_flush" }, { 19, "by_sync" },
         { 20, "by_country" }, { 25, "by_country" }, { 70, "by_country" }, { 71, "by_country" },
@@ -91,8 +103,8 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 112, "by_bank" }, { 113, "by_shown" },
         { 117, "by_c" }, { 121, "by_scan" }, { 122, "by_scan_most" },
         { 127, "by_eof" }, { 134, "by_c" }, { 165, "by_c" }, { 135, "by_c" }, { 216, "by_c" },
-        { 138, "by_insert" }, { 145, "by_remove" }, { 152, "by_next" }, { 160, "by_vdu" },
-        { 161, "by_cmos" }, { 162, "by_cmos_write" }, { 163, "by_dots" },
+        { 138, "by_insert" }, { 145, "by_remove" }, { 152, "by_next" }, { 202, "by_more" },
+        { 161, "by_cmos" }, { 162, "by_cmos_write" }, { 218, "by_more" }, { 243, "by_more" },
         { 198, "by_old" }, { 199, "by_old" },
         { 2, "by_serial" }, { 7, "by_serial" }, { 8, "by_serial" }, { 156, "by_serial" },
         { 153, "by_insert_input" } };
@@ -112,7 +124,7 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(1, 4, 13));
     L("by_sets");
     /* These set a variable and return what it was. */
-    static const uint8_t sets[][2] = { { 3, 236 }, { 4, 237 },
+    static const uint8_t sets[][2] = { { 1, 241 }, { 3, 236 }, { 4, 237 },
         { 6, 246 }, { 9, 195 }, { 10, 194 }, { 11, 196 }, { 12, 197 } };
     for (unsigned i = 0; i < sizeof sets / sizeof sets[0]; i++) {
         I(A_CMP_IMM(0, sets[i][0]));
@@ -120,6 +132,15 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         I(COND_EQ(A_MOV_IMM(2, 0)));
         BEQ("by_variable");
     }
+    L("by_more");                               /* the rare ones: c/hooks.c */
+    I(A_MOV_REG(1, 0));
+    I(A_MOV_REG(0, 13));
+    CALL("kc_more_byte");
+    I(A_CMP_IMM(0, 0));
+    BNE("oc_ret");
+    I(A_ADD_IMM(0, 13, F_R0));
+    I(A_LDM_NOWB(0, 0x0007u));
+    I(A_AND_IMM(0, 0, 0xFF));
     B("by_old");
 
     /* 166-255: new = (old AND r2) EOR r1; -> r1 = old, r2 = the next one */
@@ -367,38 +388,6 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_LDRB(2, 3, 0x10));
     B("by_return_clear");
 
-    /* 160: the byte r1 of the old list of VDU variables, and the next one:
-     * 0-7 the graphics window, 8-11 the text window, 85 the mode */
-    L("by_vdu");
-    I(A_MOV_REG(4, 1));
-    CALL("by_vdu_byte");
-    I(A_MOV_REG(5, 0));
-    I(A_ADD_IMM(4, 4, 1));
-    CALL("by_vdu_byte");
-    I(A_MOV_REG(1, 5));
-    I(A_MOV_REG(2, 0));
-    B("by_return");
-    L("by_vdu_byte");                           /* r4 -> r0.  Uses r1. */
-    I(A_MOV_IMM(0, 0));
-    I(A_CMP_IMM(4, 85));
-    I(COND_EQ(A_LDRB(0, 10, B_MODE)));
-    I(A_CMP_IMM(4, 12));
-    I(COND_CS(A_MOV_REG(15, 14)));
-    I(A_CMP_IMM(4, 8));
-    BLO("by_vdu_half");
-    I(A_SUB_IMM(1, 4, 8));
-    I(A_ADD_REG_LSL(1, 10, 1, 2));
-    I(A_LDRB(0, 1, B_LEFT));
-    RET();
-    L("by_vdu_half");
-    I(A_BIC_IMM(1, 4, 1));
-    I(A_ADD_REG_LSL(1, 11, 1, 1));
-    I(A_LDR(0, 1, VD_WL));
-    I(A_TST_IMM(4, 1));
-    I(COND_NE(A_LSR_IMM(0, 0, 8)));
-    I(A_AND_IMM(0, 0, 0xFF));
-    RET();
-
     /* 161: byte r1 of CMOS RAM -> r2, 162: r2 -> it */
     L("by_cmos");
     I(A_AND_IMM(1, 1, 0xFF));
@@ -418,22 +407,6 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(3, 1));
     I(A_MOV_IMM(12, R2_IOC_BASE));
     CALL("ck_program");
-    B("oc_ret");
-
-    /* 163, 242: length of the pattern of dotted lines, or r2 = 0: the pattern
-     * they start with, more than 64: read it -> r2 */
-    L("by_dots");
-    I(A_CMP_IMM(1, 242));
-    BNE("oc_ret");
-    I(A_CMP_IMM(2, 0));
-    BNE("by_dots_length");
-    CALL("vd_dots");
-    B("oc_ret");
-    L("by_dots_length");
-    I(A_CMP_IMM(2, 64));
-    I(A_LDR(3, 11, VD_DOTLEN));
-    I(COND_HI(A_STR(3, 13, F_R2)));
-    I(COND(9, A_STR(2, 11, VD_DOTLEN)));
     B("oc_ret");
 
     /* ---- keys that are held down ----

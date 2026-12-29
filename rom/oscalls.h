@@ -59,8 +59,9 @@ enum { F_R4 = 0, F_R5 = 4, F_R6 = 8, F_LR = 28, F_NUM = 36,
 #define DINFO(rd, off) do { I(A_MOV_IMM(rd, OC_DINFO)); \
                             I(A_LDR(rd, rd, off)); } while (0)
 #define OC_VARS    (RMA_BASE + 0x1000u)  /* system variables */
-#define OC_NVARS   32
-#define OC_VARSIZE 0x140u       /* +0 type + 1, +4 length, +8 see clock.h, +16 name, +64 value */
+#define OC_VARSEND (RMA_BASE + 0x3800u)
+/* +0 type + 1, or 0: free, +4 length, +8 1 to 3: see clock.h, 4: code, +12
+ * its size, 0 after the last one, +16 name, +64 value.  c/more.c makes them. */
 #define OC_ERRORS  0x75000u     /* ROM offset: {number, text[32]} */
 #define OC_DEFAULT 0x759F0u     /* ROM offset: default handler, MOV pc, r14 */
 
@@ -1836,9 +1837,12 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     PUSH(0x4001u);
     L("oc_var_try");
     I(A_MOV_IMM(1, RMA_BASE));
-    I(A_ADD_IMM(1, 1, (OC_VARS - RMA_BASE) + OC_NVARS * OC_VARSIZE));
+    I(A_ADD_IMM(1, 1, OC_VARSEND - RMA_BASE));
     I(A_CMP_R(8, 1));
     BHS("oc_var_none");
+    I(A_LDR(1, 8, 12));
+    I(A_CMP_IMM(1, 0));
+    BEQ("oc_var_none");
     I(A_LDR(1, 8, 0));
     I(A_CMP_IMM(1, 0));
     BEQ("oc_var_skip");
@@ -1847,7 +1851,8 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     CALL("oc_wild");
     BEQ("oc_var_found");
     L("oc_var_skip");
-    I(A_ADD_IMM(8, 8, OC_VARSIZE));
+    I(A_LDR(1, 8, 12));
+    I(A_ADD_REG(8, 8, 1));
     B("oc_var_try");
     L("oc_var_found");
     I(A_LDR(1, 8, 8));
@@ -1863,7 +1868,9 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     /* r3 = context -> r8 = entry to start from.  Uses r1. */
     L("oc_var_start");
     I(A_CMP_IMM(3, 0));
-    I(A_ADD_IMM(8, 3, OC_VARSIZE - 16));        /* the one after r3's */
+    I(COND_NE(A_SUB_IMM(8, 3, 16)));            /* the one after r3's */
+    I(COND_NE(A_LDR(1, 8, 12)));
+    I(COND_NE(A_ADD_REG(8, 8, 1)));
     I(COND_EQ(A_MOV_IMM(8, RMA_BASE)));
     I(COND_EQ(A_ADD_IMM(8, 8, OC_VARS - RMA_BASE)));
     RET();
@@ -2022,16 +2029,12 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     RET();
 
     /* OS_SetVarVal: r0 = name, r1 = value, r2 = length (negative: delete),
-     * r3 = context, r4 = type: 0 string, 1 number, 2 macro, 4 literal.  A
+     * r3 = context, r4 = type: 0 string, 1 number, 2 macro, 4 literal, 16 code.  A
      * string goes through OS_GSTrans first. */
     L("oc_setvar");
     I(A_CMP_IMM(2, 0));
     BMI("oc_setvar_delete");
     I(A_LDR(10, 13, F_R4));
-    I(A_CMP_IMM(10, 3));
-    FAIL_IF(IF_EQ, E_VARTYPE);
-    I(A_CMP_IMM(10, 5));
-    FAIL_IF(IF_HS, E_VARTYPE);
     I(A_CMP_IMM(10, 0));
     BNE("oc_setvar_ready");
     I(A_MOV_REG(4, 1));
@@ -2049,82 +2052,24 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_LDR(3, 13, F_R3));
     CALL("oc_var_start");
     CALL("oc_var_find");
-    BEQ("oc_setvar_value");
-    /* A new one: take a free entry. */
-    I(A_MOV_IMM(8, RMA_BASE));
-    I(A_ADD_IMM(8, 8, OC_VARS - RMA_BASE));
-    I(A_MOV_IMM(2, OC_NVARS));
-    L("oc_setvar_free");
-    I(A_LDR(1, 8, 0));
-    I(A_CMP_IMM(1, 0));
-    BEQ("oc_setvar_name");
-    I(A_ADD_IMM(8, 8, OC_VARSIZE));
-    I(A_SUBS_IMM(2, 2, 1));
-    BNE("oc_setvar_free");
-    FAIL(E_VARROOM);
-    L("oc_setvar_name");
-    I(A_LDR(0, 13, F_R0));
-    I(A_ADD_IMM(1, 8, 16));
-    I(A_MOV_IMM(2, 48));                        /* room, with the NUL */
-    L("oc_setvar_char");
-    I(A_LDRB_POST(3, 0, 1));
-    I(A_CMP_IMM(3, 0x21));
-    I(COND_LO(A_MOV_IMM(3, 0)));
-    I(A_STRB_POST(3, 1, 1));
-    BLO("oc_setvar_value");
-    I(A_SUBS_IMM(2, 2, 1));
-    BNE("oc_setvar_char");
-    FAIL(E_VARROOM);
-    L("oc_setvar_value");
-    I(A_LDR(1, 8, 8));
-    I(A_CMP_IMM(1, 0));
+    I(COND_NE(A_MOV_IMM(8, 0)));
+    I(COND_EQ(A_LDR(0, 8, 8)));
+    I(COND_NE(A_MOV_IMM(0, 0)));
+    I(A_CMP_IMM(0, 0));
+    I(COND_NE(A_CMP_IMM(0, 4)));
     BNE("ck_var_set");
-    I(A_LDR(10, 13, F_R4));
-    I(A_LDR(1, 13, F_R1));
-    I(A_LDR(2, 13, F_R2));
-    OW(3, OW_VALUE);
-    I(A_CMP_IMM(10, 0));
-    I(COND_EQ(A_MOV_REG(1, 3)));
-    I(A_CMP_IMM(10, 1));
-    I(COND_EQ(A_MOV_IMM(2, 4)));
-    I(A_CMP_IMM(2, 0x100));                     /* values hold 255 bytes */
-    FAIL_IF(IF_HS, E_VARROOM);
-    I(A_ADD_IMM(3, 8, 64));
-    I(A_MOV_IMM(6, 0));
-    I(A_CMP_IMM(10, 2));
-    BNE("oc_setvar_exact");
-    L("oc_setvar_text");                        /* up to a control character */
-    I(A_LDRB_REG(0, 1, 6));
-    I(A_CMP_IMM(0, 0x20));
-    BLO("oc_setvar_done");
-    I(A_CMP_IMM(6, 0xFF));
-    BHS("oc_setvar_done");
-    I(A_STRB_REG(0, 3, 6));
-    I(A_ADD_IMM(6, 6, 1));
-    B("oc_setvar_text");
-    L("oc_setvar_exact");
-    I(A_CMP_R(6, 2));
-    BHS("oc_setvar_done");
-    I(A_LDRB_REG(0, 1, 6));
-    I(A_STRB_REG(0, 3, 6));
-    I(A_ADD_IMM(6, 6, 1));
-    B("oc_setvar_exact");
-    L("oc_setvar_done");
-    I(A_MOV_IMM(0, 0));
-    I(A_STRB_REG(0, 3, 6));
-    I(A_STR(6, 8, 4));
-    I(A_AND_IMM(10, 10, 3));                    /* literal is a string */
-    I(A_STR(10, 13, F_R4));
-    I(A_ADD_IMM(10, 10, 1));
-    I(A_STR(10, 8, 0));
-    I(A_ADD_IMM(0, 8, 16));
-    I(A_STR(0, 13, F_R3));
-    B("oc_ret");
+    I(A_MOV_REG(0, 13));
+    I(A_MOV_REG(1, 8));
+    CALL("kc_set_var");
+    B("ks_end");
     L("oc_setvar_delete");
     CALL("oc_var_start");
     CALL("oc_var_find");
     FAIL_IF(IF_NE, E_NOVAR);
     I(A_LDR(0, 8, 8));                          /* those of the clock stay */
+    I(A_LDR(1, 13, F_R4));
+    I(A_CMP_IMM(0, 4));                         /* code only goes with type 16 */
+    I(COND_EQ(A_SUB_IMM(0, 1, 16)));
     I(A_CMP_IMM(0, 0));
     I(COND_EQ(A_STR(0, 8, 0)));
     B("oc_ret");
@@ -2151,28 +2096,22 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
 
     /* ---- environment ---- */
 
-    /* OS_Control: r0/r1 = error handler and buffer, r2 = escape handler,
-     * r3 = event handler; 0 leaves one alone.  Returns the old ones. */
-    L("oc_control");
-    static const struct { uint32_t slot; int reg; } env[] = {
-        { 0x17E8, 0 }, { 0x17F0, 1 }, { 0x180C, 2 }, { 0x1818, 3 } };
-    I(A_MOV_IMM(4, 0x1700));
-    for (unsigned i = 0; i < 4; i++) {
-        I(A_LDR(5, 4, env[i].slot - 0x1700));
-        I(A_CMP_IMM(env[i].reg, 0));
-        I(COND_NE(A_STR(env[i].reg, 4, env[i].slot - 0x1700)));
-        I(A_STR(5, 13, F_R0 + 4 * (uint32_t)env[i].reg));
-    }
-    B("oc_ret");
-
+    /* Service_Error and ErrorV for the block at R2_ERRBLK.  Keeps all. */
+    L("oc_error_tell");
+    PUSH(0x500Fu);
+    CALL("kc_error");
+    POP(0x900Fu);
     /* A running program raised an error (block at R2_ERRBLK) at address r8.
      * Enter its error handler in USR mode with the workspace value in r0
      * and {address, number, text} in its buffer.  Returns if it has none. */
     L("oc_error_handler");
+    PUSH(0x4000u);
+    CALL("oc_error_tell");
+    POP(0x4000u);
     I(A_MOV_IMM(3, 0x1700));
     I(A_LDR(4, 3, 0xE8));
-    I(A_CMP_IMM(4, ROM_BASE_ADDR));             /* the default handler */
-    I(COND_CS(A_MOV_REG(15, 14)));
+    I(A_CMP_IMM(4, 0));                         /* the default handler */
+    I(COND_EQ(A_MOV_REG(15, 14)));
     I(A_MOV_REG(0, 4));
     CALL("kc_redirect_handler");
     I(A_MOV_IMM(3, 0x1700));
@@ -2200,47 +2139,16 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     TEQP(USR_ON);
     I(A_MOV_REG(15, 4));
 
-    /* Environment for a new program: the default handlers.  A program may
-     * read these and put them back.  Those for errors and exit are only
-     * recognised by their address (in ROM) and never called.  Also forgets
-     * an old escape condition.  Uses r0, r3. */
+    /* The handlers of a new program, and none when there is no program: in
+     * c/more.c.  Both use r0 and r3. */
     L("oc_env_start");
-    I(A_MOV_IMM(3, 0x16C0));
-    I(A_MOV_IMM(0, 2));                         /* enabled, none */
-    I(A_STRB(0, 3, 0));
-    static const uint32_t slot[] = { 6, 7, 9, 10, 11 };
-    PUSH(0x4006u);
-    CALL("kc_redirect_start");
-    I(A_MOV_IMM(3, 0x1700));
-    I(A_LDR(1, 3, 0xA0));                       /* its memory limit */
-    MEMORY_LIMIT(2);
-    for (unsigned i = 0; i < 5; i++) {          /* not those above it: md_limit */
-        I(A_LDR(0, 3, 0xA0 + slot[i] * 12));
-        I(A_CMP_R(0, 1));
-        I(COND_CS(A_CMP_R(2, 0)));
-        BHI(i == 0 ? "oc_env_keep0" : i == 1 ? "oc_env_keep1" : i == 2 ? "oc_env_keep2"
-            : i == 3 ? "oc_env_keep3" : "oc_env_keep4");
-        I(A_MOV_IMM(0, 0));
-        I(A_STR(0, 3, 0xA0 + slot[i] * 12 + 4));
-        I(A_STR(0, 3, 0xA0 + slot[i] * 12 + 8));
-        if (slot[i] != 7) {
-            I(A_MOV_IMM(0, ROM_BASE_ADDR));
-            I(A_ADD_IMM(0, 0, OC_DEFAULT & 0xFF000u));
-            I(A_ADD_IMM(0, 0, OC_DEFAULT & 0xFFFu));
-        }
-        I(A_STR(0, 3, 0xA0 + slot[i] * 12));
-        L(i == 0 ? "oc_env_keep0" : i == 1 ? "oc_env_keep1" : i == 2 ? "oc_env_keep2"
-          : i == 3 ? "oc_env_keep3" : "oc_env_keep4");
-    }
-    POP(0x8006u);
-    /* No program: no handlers.  Uses r0, r3. */
+    PUSH(0x5006u);
+    CALL("kc_env_start");
+    POP(0x9006u);
     L("oc_env_clear");
-    I(A_MOV_IMM(3, 0x1700));
-    I(A_MOV_IMM(0, 0));
-    for (unsigned i = 0; i < 5; i++)
-        for (uint32_t f = 0; f < 3; f++)
-            I(A_STR(0, 3, 0xA0 + slot[i] * 12 + f * 4));
-    RET();
+    PUSH(0x5006u);
+    CALL("kc_env_clear");
+    POP(0x9006u);
 
     /* OS_Exit from a program, r0-r2 = its return values.  Returns unless the
      * program has an exit handler, which is entered in USR mode with r12 =
@@ -2253,10 +2161,10 @@ static void emit_os_calls(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(COND_EQ(A_MOV_REG(15, 14)));
     I(A_MOV_IMM(3, 0x1800));
     I(A_LDR(4, 3, 0x24));
-    I(A_CMP_IMM(4, ROM_BASE_ADDR));
-    I(COND_CS(A_MOV_REG(15, 14)));
+    I(A_CMP_IMM(4, 0));
+    I(COND_EQ(A_MOV_REG(15, 14)));
     I(A_LDR(12, 3, 0x28));
-    I(A_MOV_IMM(5, ROM_BASE_ADDR));
+    I(A_MOV_IMM(5, 0));
     I(A_STR(5, 3, 0x24));
     PUSH(0x1007u);
     I(A_MOV_REG(0, 4));

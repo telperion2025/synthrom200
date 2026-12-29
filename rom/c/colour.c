@@ -56,10 +56,10 @@ static u32 default_entry(u32 bits, u32 i)
  * the default, or the current one */
 static err read_palette(palette *p, u32 mode, u32 list, int step)
 {
-    static const oserror bad = { 0x19, "Bad mode" };
+    static ERR(bad, 0x19, "Bad mode");
     u32 r[11] = { mode, 9 };
     int i;
-    if (swi(OS_ReadModeVariable, r) || r[10] & CARRY) return &bad;
+    if (swi(OS_ReadModeVariable, r) || r[10] & CARRY) return E(bad);
     p->bits = r[2] > 3 ? 3 : r[2];
     p->colours = p->bits == 0 ? 2 : p->bits == 1 ? 4 : 16;
     for (i = 0; i < p->colours; i++) {
@@ -233,7 +233,7 @@ static void set_gcol(u32 gcol, u32 back, u32 action, u32 bits)
 }
 err colour_swi(u32 *r, u32 number)
 {
-    static const oserror unknown = { 0x1E6, "Unknown ColourTrans call" };
+    static ERR(unknown, 0x1E6, "Unknown ColourTrans call");
     palette p;
     err e;
     u32 n;
@@ -259,5 +259,5 @@ err colour_swi(u32 *r, u32 number)
     case 14: case 15: return font_colours(r, number == 15);
     case 16: return 0;                          /* nothing is kept */
     }
-    return &unknown;
+    return E(unknown);
 }

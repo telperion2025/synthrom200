@@ -8,6 +8,7 @@
 #include "kernel.h"
 #include "desktop.h"
 #include "command.h"
+#include "hooks.h"
 
 /* ---- what the filer uses too ---- */
 
@@ -431,6 +432,7 @@ static void desktop(void)
             if (swi(OS_ServiceCall, r) || r[1]) break;
             start_task((const char *)r[0], 0);
         }
+        tell(0x4A, 0, 0, 0);                    /* Service_StartedWimp */
         if (M->start[0]) start_task(M->start, 0);
         manager_task();
         desktop_ends();

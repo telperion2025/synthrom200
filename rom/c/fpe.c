@@ -17,7 +17,7 @@ static struct {
 #define F(n) fpa.f[(n) & 7]
 #define NOT_OURS ((const oserror *)1)
 
-static const oserror errors[] = {
+static const struct { u32 n; char t[44]; } errors[] = {
     { 0x80000200, "Floating point exception: invalid operation" },
     { 0x80000202, "Floating point exception: divide by zero" },
     { 0x80000201, "Floating point exception: overflow" },
@@ -28,7 +28,7 @@ static const oserror *happened(int what)
 {
     int i, now = what & ENABLED(fpa.status);
     fpa.status |= what & ~now;
-    for (i = 0; now; i++, now >>= 1) if (now & 1) return &errors[i];
+    for (i = 0; now; i++, now >>= 1) if (now & 1) return (const oserror *)&errors[i];
     return 0;
 }
 

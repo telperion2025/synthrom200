@@ -10,6 +10,7 @@
  * Called through ../kernel.h, once the prompt has started.
  */
 #include "fs.h"
+#include "hooks.h"
 
 #define CSD        WORD(0x1F90)
 #define LIBRARY    WORD(0x1FB0)
@@ -172,10 +173,16 @@ static u32 go(u32 to)
 /* The one with that number becomes the temporary filing system. */
 static err use(u32 number)
 {
-    u32 was = which(), kept = back, i = number == RAMFS ? 2 : 1;
+    u32 was = which(), kept = back, i = number == RAMFS ? 2 : 1, asked = 0;
     if (number != ADFS && number != RAMFS) {
+look:
         for (i = 0; i < MODULES; i++)
             if (systems[i] && (systems[i]->info & 0xFF) == number) break;
+        if (i == MODULES && !asked) {           /* Service_StartUpFS */
+            tell(0x12, 0, number, 0);
+            asked = 1;
+            goto look;
+        }
         if (i == MODULES) return fs_no_system;
         i += 3;
     }

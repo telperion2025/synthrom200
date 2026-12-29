@@ -100,7 +100,9 @@ static void md_name_table(uint32_t *rom)
 static const struct { uint32_t at, end; const uint32_t *code; size_t size; } c_parts[] = {
     { CI_BASE, CI_END, c_image, sizeof c_image }, { CI_LOW, CI_LOW_END, c_low, sizeof c_low },
     { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { 0x71800u, 0x72000u, c_gap1, sizeof c_gap1 },
-    { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 } };
+    { 0x77800u, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 },
+    { 0x72100u, 0x74400u, c_gap4, sizeof c_gap4 },
+    { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 } };
 static void md_c_image(uint32_t *rom, uint32_t end)
 {
     if (getenv("SIZES")) fprintf(stderr, "code ends at %X\n", end - ROM_BASE_ADDR);
@@ -561,16 +563,17 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     /* ---- OS_Module ---- */
 
     L("md_swi_module");
-    I(A_CMP_IMM(0, 19));
+    I(A_CMP_IMM(0, 21));
     FAIL_IF(IF_HS, E_REASON);
     I(A_ADD_REG_LSL(15, 15, 0, 2));
     RET();                                      /* skipped by the pipeline */
-    static const char *const reason[19] = {
+    static const char *const reason[21] = {
         "md_run", "md_load", "md_start_named", "md_reinit", "md_delete",
         "md_describe", "md_claim_block_for", "md_free_block", "md_tidy",
         "md_clear", "md_add", "md_add_copy", "md_list", "md_extend",
-        "md_instance", "md_rename", "md_prefer", "md_no_reason", "md_lookup" };
-    for (unsigned i = 0; i < 19; i++)
+        "md_instance", "md_rename", "md_prefer", "md_no_reason", "md_lookup",
+        "ks_more", "ks_more" };
+    for (unsigned i = 0; i < 21; i++)
         B(reason[i]);
     L("md_no_reason");
     FAIL(E_REASON);
@@ -1079,6 +1082,8 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     BEQ("md_swi_next");
     I(A_AND_IMM(11, 12, 0x3F));
     I(A_ADD_IMM(12, 4, MN_PRIVATE));
+    /* A routine r10 with r11, r12 and the registers of the caller */
+    L("md_swi_enter");
     I(A_LDR(5, 13, F_LR));                      /* N, Z, C and I as they were */
     I(A_AND_IMM(5, 5, 0xE8000000u));
     I(A_ORR_IMM(5, 5, 3));

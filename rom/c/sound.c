@@ -218,7 +218,10 @@ static void advance(void)
     u32 t = TICKS;
     S.now += (t - S.ticks) * S.tempo;
     S.ticks = t;
-    if (S.bar) while (S.now - S.bar_start >= S.bar << 12) S.bar_start += S.bar << 12;
+    if (S.bar && S.now - S.bar_start >= S.bar << 12) {
+        do S.bar_start += S.bar << 12; while (S.now - S.bar_start >= S.bar << 12);
+        os_event(12, 2, 0);                        /* a new bar */
+    }
 }
 /* busy: a SWI may not call others now */
 static void dispatch(u32 busy)
@@ -427,7 +430,7 @@ static u32 on_off(u32 want, u32 is, void (*set)(u32))   /* 1 = off, 2 = on */
 }
 static err attach_named(u32 *r)
 {
-    static const oserror none = { 0x20001, "Voice not found" };
+    static ERR(none, 0x20001, "Voice not found");
     u32 i;
     if (r[0] - 1 >= CHANNELS) { r[0] = 0; return 0; }
     for (i = 0; i < VOICES; i++) {
@@ -438,11 +441,11 @@ static err attach_named(u32 *r)
             return 0;
         }
     }
-    return &none;
+    return E(none);
 }
 err sound_swi(u32 *r, u32 number)
 {
-    static const oserror bad = { 0x1E6, "Unknown sound operation" };
+    static ERR(bad, 0x1E6, "Unknown sound operation");
     u32 old;
     switch (number) {
     case 0x140: configure(r); return 0;
@@ -499,7 +502,7 @@ err sound_swi(u32 *r, u32 number)
     case 0x1C6: r[0] = beat(r[0]); return 0;
     case 0x1C2: case 0x1C4: case 0x1C7: return 0;       /* the scheduler's own */
     }
-    return &bad;
+    return E(bad);
 }
 
 /* A number of a command: decimal, &hex, base_digits, or negative */
@@ -522,13 +525,13 @@ static err numbers(const char *s, int *v, u32 n)
     while (n-- && !e) e = number(&s, v++);
     return e;
 }
-static const oserror parameter = { 0x20000, "Bad parameter" };
+static ERR(parameter, 0x20000, "Bad parameter");
 static int in(int v, int low, int high) { return v >= low && v <= high; }
 
 static err switch_command(const char *s, void (*set)(u32))
 {
     while (*s == ' ') s++;
-    if ((s[0] | 32) != 'o' || !in(s[1] | 32, 'f', 'n')) return &parameter;
+    if ((s[0] | 32) != 'o' || !in(s[1] | 32, 'f', 'n')) return E(parameter);
     set((s[1] | 32) == 'n');
     return 0;
 }
@@ -539,7 +542,7 @@ err stereo_command(const char *s)
     int v[2];
     err e = numbers(s, v, 2);
     if (e) return e;
-    if (!in(v[0], 1, CHANNELS) || !in(v[1], -127, 127)) return &parameter;
+    if (!in(v[0], 1, CHANNELS) || !in(v[1], -127, 127)) return E(parameter);
     S.stereo[v[0] - 1] = v[1];
     set_stereo();
     return 0;
@@ -549,7 +552,7 @@ err volume_command(const char *s)
     int v;
     err e = numbers(s, &v, 1);
     if (e) return e;
-    if (!in(v, 1, 127)) return &parameter;
+    if (!in(v, 1, 127)) return E(parameter);
     set_volume(v);
     return 0;
 }
@@ -558,7 +561,7 @@ err tuning_command(const char *s)
     int v;
     err e = numbers(s, &v, 1);
     if (e) return e;
-    if (!in(v, -16383, 16383)) return &parameter;
+    if (!in(v, -16383, 16383)) return E(parameter);
     S.tuning = v ? S.tuning + v : 0x4000;
     return 0;
 }
@@ -567,7 +570,7 @@ err tempo_command(const char *s)
     int v;
     err e = numbers(s, &v, 1);
     if (e) return e;
-    if (!in(v, 0, 0xFFFF)) return &parameter;
+    if (!in(v, 0, 0xFFFF)) return E(parameter);
     advance();
     if (v) S.tempo = v;
     return 0;
@@ -576,7 +579,7 @@ static err check_sound(const int *v)
 {
     int a = v[1] & 0xFFFF;
     if (!in(v[0], 1, CHANNELS) || (a && a < 0xFFF1 && !in(a, 0x100, 0x1FF))
-        || !in(v[2], 0, 0xFFFF) || !in(v[3], 0, 0xFFFF)) return &parameter;
+        || !in(v[2], 0, 0xFFFF) || !in(v[3], 0, 0xFFFF)) return E(parameter);
     return 0;
 }
 err sound_command(const char *s)
@@ -601,13 +604,13 @@ err channel_command(const char *s)
     u32 r[2];
     err e = number(&s, &v);
     if (e) return e;
-    if (!in(v, 1, CHANNELS)) return &parameter;
+    if (!in(v, 1, CHANNELS)) return E(parameter);
     while (*s == ' ') s++;
     if (in(*s, '0', '9')) {
         r[0] = v;
         e = number(&s, &v);
         if (e) return e;
-        if (!in(v, 0, VOICES)) return &parameter;
+        if (!in(v, 0, VOICES)) return E(parameter);
         attach(r[0] - 1, v);
         return 0;
     }

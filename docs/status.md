@@ -90,7 +90,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   ChangeEnvironmentV or SpriteV gets that call before the ROM does, UKSWIV
   gets calls that do not exist, and `OS_CallAVector` works. The claimants of
   IrqV, EventV and TickerV and of devices (`OS_ClaimDeviceVector`) get
-  interrupts. ErrorV, InsV, RemV, CnpV, KeyV and the others are never called.
+  interrupts. ErrorV, InsV, RemV, CnpV, UKVDU23V, UKPLOTV and DrawV are
+  called too (`rom/c/hooks.c`), but KeyV is not.
 - **Other kernel calls:** the RISC OS 2 calls up to &5D exist, but
   `OS_ChangedBox` gives the whole screen.
 - **Files:** `OS_File` can load, save, create, delete, change catalogue
@@ -125,8 +126,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   numbers and macros. `<Name>` works in commands. `OS_GSTrans` and
   `OS_EvaluateExpression` and `OS_SubstituteArgs` work. `Sys$Date`,
   `Sys$Time` and `Sys$Year` give the clock, and setting them sets it.
-  `OS_GSInit` and `OS_GSRead` work on up to 256 characters. Code variables
-  are missing.
+  `OS_GSInit` and `OS_GSRead` work on up to 256 characters. Variables can be
+  code, which is called to read and to set them (`rom/c/more.c`).
 - **Starting things** (`rom/start.h`): a program is looked for along
   `Run$Path` (`,%.`, here and in the library, if it is not set). Naming a
   directory such as `!App` runs its `!Run` file. A file of another type is run
@@ -148,12 +149,12 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   written, the keyboard is read all the same, and a key that is held down
   repeats (`OS_Byte` 11 and 12). `OS_CallAfter`, `OS_CallEvery`,
   `OS_Claim`, `OS_Release`, `OS_AddToVector`, `OS_GenerateEvent` and
-  `OS_SetCallBack` work. Only IrqV, EventV and TickerV are called. The events are
-  vertical sync (4), interval timer (5) and key transition (11).
+  `OS_SetCallBack` work. The events are 0 to 7, 10, 11 and 12: buffers, characters, vertical sync, interval
+  timer, Escape, serial port, mouse buttons, keys and the bar of the sound
+  system. Event 6 (Escape) comes in place of the call of the escape handler.
 - **Modules** (`rom/modules.h`): relocatable modules (type FFA) load from
   disc into the heap. `*RMLoad`, `*RMRun`, `*RMKill`, `*RMReInit`, `*RMClear`,
-  `*RMEnsure`, `*Modules` and `*Help <name>` work, and so do `OS_Module` 0-16
-  and 18, extra instances (`Name%Other`), module commands with their parameter
+  `*RMEnsure`, `*Modules` and `*Help <name>` work, and so do `OS_Module` 0-16 and 18-20, extra instances (`Name%Other`), module commands with their parameter
   counts and syntax messages, module SWIs, `OS_SWINumberToString`,
   `OS_SWINumberFromString` and service calls. Typing the name of a module file
   runs it. `*RMTidy` moves the modules together. `*Modules` and
@@ -168,7 +169,14 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `OS_BinaryToDecimal`, `OS_CheckModeValid`, which
   knows the kind of monitor and the memory, `OS_ReadModeVariable` for modes 0-28
   (so sprites made for those that cannot be shown have the right size), `OS_ReadPalette`, `OS_Mouse`, `OS_ValidateAddress`, `OS_UpdateMEMC`.
-  Memory areas cannot change their size, and key handlers are not called.
+  `OS_InstallKeyHandler` gives the tables of the handler in use, or installs
+  another. `OS_BreakPt`, `OS_BreakCtrl`, `OS_UnusedSWI`, `OS_ExitAndDie` and
+  all handlers of `OS_ChangeEnvironment` work. Memory areas cannot change their size.
+- **Service calls:** the ROM issues those of RISC OS 2 for errors, unknown
+  `OS_Byte`, `OS_Word`, `*Help`, `*Configure` and `*Status`, changes of mode, resets, FIQs,
+  filing systems, the desktop and the filer. It does not issue the ones for Econet
+  and expansion cards, `Service_Sound`, `Service_FSRedeclare`, `Service_Print` or
+  `Service_ClaimFIQinBackground`.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
   14 and 15 work, and `*Set Sys$Year 2026`, `*Set Sys$Date 25 Dec` and
@@ -280,7 +288,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   (`rom/c/sprite.c`), and `VDU 23,27` and `PLOT` 232-239 use it. Reasons 31, 32,
   35-37, 45, 46, 51 and 54 are missing.
 - **OS_Byte** (`rom/bytes.h`): among others the variables 166-255, waiting for
-  a vertical sync (19), screen banks (112, 113), keys that are held down (121,
+  a vertical sync (19), flashing colours (9, 10, 193-195), paged mode (217), screen banks (112, 113), keys that are held down (121,
   122, 129), the character at the cursor (135), the keyboard buffer (138, 145,
   152) and CMOS RAM (161, 162).
 - **Cursor and function keys** (`rom/c/keys.c`): `*FX 4` chooses what the
@@ -520,9 +528,11 @@ graphics origin twice until `BDraw` found it.
 
 The code of these three is in the space before the older code of the ROM, at
 &3800100, because the other C code did not leave room for them. More of the C
-code is at the end of the ROM, from &387BE00 on, and in three gaps between older
+code is at the end of the ROM, from &387BE00 on, and in five gaps between older
 tables (`rom/c/link.ld`). It is compiled to be small (`rom/c/build.sh`), but not
-floating point and BASIC, which have to be fast.
+BASIC and floating point, which have to be fast; what is seldom used in those
+is marked `COLD` and made small too. Give an error a text with `ERR` of `sys.h`,
+which takes only as much room as the text.
 
 ## Fixed in the Arculator bring-up (December 2026)
 

@@ -104,7 +104,7 @@ static void push(level *l, u32 in, u32 out)
 }
 /* A program begins: what was opened for the command is for all of it.  If it
  * was for an Obey file and this is one of its commands, the others come later. */
-void k_redirect_start(void)
+void k_redirect_start(void)                     /* from k_env_start */
 {
     level *l;
     R.program++;

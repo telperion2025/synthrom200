@@ -9,6 +9,11 @@ typedef unsigned char u8;
 
 typedef struct { u32 number; char text[252]; } oserror;
 
+/* An error takes only as much room as its text. */
+#define ERR(name, number, text) \
+    const struct { u32 n; char t[sizeof text]; } name##_ = { number, text }
+#define E(name) ((const oserror *)&name##_)
+
 /* Calls a SWI in its X form with r[0-9]; they come back changed, and r[10] =
  * the flags.  Returns 0 or the error. */
 const oserror *swi(u32 number, u32 *r);

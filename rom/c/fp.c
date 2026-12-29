@@ -198,7 +198,7 @@ void fp_put(void *p, fp a)
     b[4] = (unsigned char)a.e;
 }
 
-fp fp_sqr(fp a)
+COLD fp fp_sqr(fp a)
 {
     u64 rem, root, bit;
     int e, i;
@@ -317,7 +317,7 @@ xf xconst(u32 hi, u32 lo, int e)
 
 /* x * (1 + x2 / (a1) + x2^2 / (a1 a2) ...): sums while the terms matter.
  * kind 0: sin, 1: exp, 2: atan, 3: atanh */
-static xf series(xf x, int kind)
+static COLD xf series(xf x, int kind)
 {
     xf x2 = xmul(x, x), term = x, sum = x;
     int n = 1;
@@ -354,7 +354,7 @@ static xf series(xf x, int kind)
 
 /* a = n * unit + rest, rest between -unit / 2 and unit / 2;
  * unit = first + rest */
-static xf reduce(xf a, xf unit, xf first, xf rest, int *n)
+static COLD xf reduce(xf a, xf unit, xf first, xf rest, int *n)
 {
     xf q = xdiv(a, unit);
     int i;
@@ -371,7 +371,7 @@ static xf reduce(xf a, xf unit, xf first, xf rest, int *n)
     return xadd(a, xneg(xmul(xint(i), rest)));
 }
 
-xf xexp(xf a)
+COLD xf xexp(xf a)
 {
     int n;
     xf r = reduce(a, X_LN2, xconst(0xB17217F7u, 0, 0),
@@ -383,7 +383,7 @@ xf xexp(xf a)
     return r;
 }
 
-xf xln(xf a)
+COLD xf xln(xf a)
 {
     int e = a.e;
     xf r;
@@ -398,7 +398,7 @@ xf xln(xf a)
     return xadd(r, xmul(xint(e), X_LN2));
 }
 
-xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
+COLD xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
 {
     int n;
     xf r = reduce(a, X_PI2, xconst(0xC90FDAA2u, 0, 1),
@@ -416,7 +416,7 @@ xf xsin(xf a, int quarter)       /* sin(a + quarter * pi / 2) */
     return n & 2 ? xneg(r) : r;
 }
 
-xf xatn(xf a)
+COLD xf xatn(xf a)
 {
     int s = a.s, inv = 0, half = 0;
     a.s = 0;
@@ -439,18 +439,18 @@ xf xatn(xf a)
     return s ? xneg(a) : a;
 }
 
-fp fp_ln(fp a)  { return xround(xln(xof(a))); }
-fp fp_log(fp a) { return xround(xmul(xln(xof(a)), X_LOGE)); }
-fp fp_exp(fp a) { return xround(xexp(xof(a))); }
-fp fp_sin(fp a) { return xround(xsin(xof(a), 0)); }
-fp fp_cos(fp a) { return xround(xsin(xof(a), 1)); }
-fp fp_tan(fp a) { return xround(xdiv(xsin(xof(a), 0), xsin(xof(a), 1))); }
-fp fp_atn(fp a) { return xround(xatn(xof(a))); }
+COLD fp fp_ln(fp a)  { return xround(xln(xof(a))); }
+COLD fp fp_log(fp a) { return xround(xmul(xln(xof(a)), X_LOGE)); }
+COLD fp fp_exp(fp a) { return xround(xexp(xof(a))); }
+COLD fp fp_sin(fp a) { return xround(xsin(xof(a), 0)); }
+COLD fp fp_cos(fp a) { return xround(xsin(xof(a), 1)); }
+COLD fp fp_tan(fp a) { return xround(xdiv(xsin(xof(a), 0), xsin(xof(a), 1))); }
+COLD fp fp_atn(fp a) { return xround(xatn(xof(a))); }
 fp fp_pi(void)  { return xround(X_PI); }
-fp fp_deg(fp a) { return xround(xdiv(xmul(xof(a), xint(180)), X_PI)); }
-fp fp_rad(fp a) { return xround(xdiv(xmul(xof(a), X_PI), xint(180))); }
+COLD fp fp_deg(fp a) { return xround(xdiv(xmul(xof(a), xint(180)), X_PI)); }
+COLD fp fp_rad(fp a) { return xround(xdiv(xmul(xof(a), X_PI), xint(180))); }
 
-fp fp_asn(fp a)                         /* atan(a / sqr(1 - a * a)) */
+COLD fp fp_asn(fp a)                         /* atan(a / sqr(1 - a * a)) */
 {
     fp one = fp_int(1), r;
     if (a.s ? fp_cmp(a, fp_neg(one)) < 0 : fp_cmp(a, one) > 0)
@@ -464,12 +464,12 @@ fp fp_asn(fp a)                         /* atan(a / sqr(1 - a * a)) */
     return xround(xatn(xdiv(xof(a), xof(r))));
 }
 
-fp fp_acs(fp a)
+COLD fp fp_acs(fp a)
 {
     return xround(xadd(X_PI2, xneg(xof(fp_asn(a)))));
 }
 
-fp fp_pow(fp a, fp b)
+COLD fp fp_pow(fp a, fp b)
 {
     if (b.m == 0)
         return fp_int(1);
@@ -497,7 +497,7 @@ fp fp_pow(fp a, fp b)
     return xround(xexp(xmul(xln(xof(a)), xof(b))));
 }
 
-xf xten(int n)
+COLD xf xten(int n)
 {
     xf r = xint(1), t = xint(10);
     int neg = n < 0;
@@ -509,7 +509,7 @@ xf xten(int n)
     return neg ? xdiv(xint(1), r) : r;
 }
 
-fp fp_scale10(u64 mant, int exp10)
+COLD fp fp_scale10(u64 mant, int exp10)
 {
     xf r = xnorm(mant, 64, 0);
     if (mant == 0)
@@ -524,7 +524,7 @@ fp fp_scale10(u64 mant, int exp10)
     return xround(r);
 }
 
-int fp_digits(fp a, int n, char *out, int *exp10)
+COLD int fp_digits(fp a, int n, char *out, int *exp10)
 {
     xf x;
     u64 v, limit = 1;

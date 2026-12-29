@@ -9,6 +9,7 @@
  * that one is selected (fscontrol.c); a handle, if its slot says so.
  */
 #include "fs.h"
+#include "more.h"
 
 enum { LONGEST = 255 };
 static ERR(channel, 0xDE, "Bad file handle");
@@ -700,7 +701,7 @@ static err file_call(swi_frame *f)
     if (number == OS_GBPB && f->r0 > 4) {
         s = fs_active();
         if (f->r0 < 8) {
-            if (!s) return 0;
+            if (!s) return f->r0 == 6 ? 0 : more_names(f);
             if ((e = fs_func(s, 6 + f->r0, 0, f->r2))) return e;
             f->lr &= ~CARRY;
             return done;
@@ -710,7 +711,8 @@ static err file_call(swi_frame *f)
             p.text[0] = 0;
             p.special = 0;
         } else s = take_name((const char *)f->r1, &p, 1, &e);
-        if (e || !s) return e;
+        if (e) return e;
+        if (!s) return f->r0 == 8 || f->r0 == 11 ? more_names(f) : 0;
         e = names(f, s, &p);
         return e ? e : done;
     }
@@ -743,7 +745,7 @@ static err file_call(swi_frame *f)
         return e;
     }
     if (i >= SLOTS || !SLOT(i, 0)) return E(channel);
-    if (SLOT(i, 1) != IN_MODULE) return 0;
+    if (SLOT(i, 1) != IN_MODULE) return number == OS_Args && f->r0 == 6 ? more_size(f) : 0;
     if (number == OS_Find) e = close_stream(i);
     else if (number == OS_Args) e = file_args(f, i);
     else if (number == OS_BGet) e = get_byte(f, i);

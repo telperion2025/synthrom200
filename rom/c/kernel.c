@@ -8,6 +8,7 @@
  * back.
  */
 #include "kernel.h"
+#include "hooks.h"
 
 enum { SHAPES = 4, CLICKS = 8, PAGES = 256 };
 enum { ADJUST = 1, MENU = 2, SELECT = 4 };
@@ -347,13 +348,21 @@ static const u32 shown[4] = { 0x0103FFFF, 0x1F3FFFFF, 1u << 23, 0x1E000000 };
 unsigned long long k_mode_check(u32 mode)
 {
     static const u8 like[4] = { 0, 8, 12, 15 }; /* with 2 to 256 colours */
-    u32 kind = MONITOR, other = mode, why = 0, depth;
+    u32 kind = MONITOR, other = mode, why = 0, depth, size;
     if (mode > 28 || !(shown[kind] >> mode & 1)) {
+        u32 r[11] = { 0, 0, mode, kind };
+        if (mode > 28 && other_mode(mode, kind)) {
+            size = X.entry[7];
+            goto known;
+        }
         why = ~0u;
         depth = mode > 28 ? 0 : MODES[mode][5];
-        other = kind == 2 ? 23 : kind == 3 ? 25 + depth : like[depth];
+        other = service(0x51, r) && r[2] <= 28 ? r[2]   /* Service_ModeTranslation */
+              : kind == 2 ? 23 : kind == 3 ? 25 + depth : like[depth];
     }
-    if (MODES[other][7] > screen_size()) {
+    size = MODES[other][7];
+known:
+    if (size > screen_size()) {
         if (!why) why = ~1u;
         other = ~1u;
     }
@@ -398,6 +407,7 @@ void k_hide_cursor(void)
 void k_vsync(void)
 {
     u32 period = k.cursor_flash == 2 ? 8 : 16, on, x, y;
+    each_sync();
     if (VD_SPRITE) return;                      /* not the screen's sizes */
     show_pointer();
     if (!k.cursor_on || k.hidden > 0 || VD_FLAGS & 1) on = 0;
@@ -494,6 +504,10 @@ void k_vdu23(const u8 *b)
         HOLD = ((HOLD & b[2]) ^ b[1]) & 1;
         return;
     }
+    if (b[0] - 9 < 2) {                         /* how long flashing colours last */
+        BYTE(0x018006EA + 204 - b[0]) = b[1];
+        return;
+    }
     if (b[0] == 27) {                           /* choose a sprite, or get it */
         name_sprite(b[1], b[2]);
         return;
@@ -572,10 +586,11 @@ void screen_byte(swi_frame *f)
  * selects interlace and the kind of sync. */
 static void adjust(void)
 {
-    const unsigned short *t = TIMES[MODES[BLOCK(36) & 0x7F][11]];
+    const unsigned short *t = TIMES[(BLOCK(36) & 0x7F) > 28 ? 0 : MODES[BLOCK(36) & 0x7F][11]];
     int start = t[9] - screen.up, i;
     static const u8 at[4] = { 0xA8, 0xAC, 0xB0, 0xB4 };
     int v[4];
+    if ((BLOCK(36) & 0x7F) > 28) { other_times(); return; }
     if (start <= t[7]) start = t[7] + 1;        /* not in the sync pulse */
     if (screen.up && start + VD_YMAX + 1 <= t[6]) {
         v[0] = t[8] - (t[9] - start);
@@ -598,6 +613,7 @@ void k_mode(void)
     VD_CURSOR = 0;                              /* it went with the old mode */
     k_copy_end();
     HOLD &= 1;
+    k_flash_default();
     adjust();
     k.left = k.bottom = 0;
     k.right = ((VD_XMAX + 1) << VD_XEIG) - 1;
