@@ -58,7 +58,8 @@ CFG = {
 
 def write_cfg(name, disc=None, others=(), cards={}):
     """others: more discs, as (drive, file, cylinders); from drive 4, hard discs.
-    cards: the files for the ROMs of expansion cards (scripts/testcard.c), by slot."""
+    cards: expansion cards by slot, the file for the ROM of scripts/testcard.c or
+    a card's name and its settings."""
     machine, cpu, memc, mem, mon, fdc, st = CFG[name]
     txt = (f'machine = {machine}\ncpu_type = {cpu}\nmemc_type = {memc}\nmem_size = {mem}\n'
            f'rom_set = riscos200\nmonitor_type = {mon}\nfdc_type = {fdc}\nst506_present = {st}\n'
@@ -71,10 +72,11 @@ def write_cfg(name, disc=None, others=(), cards={}):
         else:
             txt += (f'hd{drive}_fn = {file}\nhd{drive}_cylinders = {cylinders}\n'
                     f'hd{drive}_heads = {mkadfs.HEADS}\nhd{drive}_sectors = {mkadfs.SPT}\n')
-    for slot in cards:
-        txt += f'podule_{slot} = testcard\n'
-    for slot, file in cards.items():
-        txt += f'[testcard.{slot}]\nrom = {file}\n'
+    cards = {slot: ('testcard', dict(rom=card)) if isinstance(card, str) else card for slot, card in cards.items()}
+    for slot, (card, _) in cards.items():
+        txt += f'podule_{slot} = {card}\n'
+    for slot, (card, settings) in cards.items():
+        txt += f'[{card}.{slot}]\n' + ''.join(f'{k} = {v}\n' for k, v in settings.items())
     open(f'{ARC}/configs/camp_{name}.cfg', 'w').write(txt)
     return f'camp_{name}'
 
