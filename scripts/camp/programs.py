@@ -932,7 +932,7 @@ NO_SERIAL_CHECKS = [
 
 # OsTest clears the screen, says which of its lines were wrong, and how many.
 SYSTEM_CHECKS = [
-    ('OsTest', ['System: 562 right, 0 wrong'], None),
+    ('OsTest', ['System: 563 right, 0 wrong'], None),
     # a key, and Escape, while it watches the events
     ('OsTest keys<Enter><Wait>a<Wait><Escape><Stop>', ['System: 16 right, 0 wrong'], None),
 ]
@@ -966,12 +966,12 @@ CARD_CHECKS = AFTER_RESET + [
     ('podulesave 4 Copy 10', ['Bad podule number']),
     ('podulesave 0 Copy', ['Syntax: *PoduleSave <expansion card number> <filename> <size> [<offset>]']),
     ('poduleload 0', ['Syntax: *PoduleLoad <expansion card number> <filename> [<offset>]']),
-    ('rommodules', rom_list(*(m + 'Active' for m in CARD_MODULES)), None),   # it fills the screen
+    ('rommodules', rom_list(*(m + 'Active' for m in CARD_MODULES))[1:], None),   # its first line leaves the screen
     ('unplug CardMod', []),
     ('unplug', ['CardMod']),
     ('CardMod', ['Unknown command']),
     ('rmkill CardTwo', []),
-    ('rommodules', rom_list(CARD_MODULES[0] + 'Unplugged', CARD_MODULES[1] + 'Dormant'), None),
+    ('rommodules', rom_list(CARD_MODULES[0] + 'Unplugged', CARD_MODULES[1] + 'Dormant')[1:], None),
     ('rmreinit CardMod', []),
     ('rmreinit CardTwo', []),
     ('unplug', ['No modules are unplugged']),
