@@ -8,6 +8,7 @@
  * and, after an error, its text.  Data comes and goes in packets of its own.
  */
 #include "net.h"
+#include "icons.inc"
 
 typedef unsigned long long u64;
 enum { SERVERS = 8, CACHED = 32, STREAMS = 24, NAME = 256, PACKET = 1280, BLOCK = 1024 };
@@ -1292,6 +1293,19 @@ static err function(u32 *r)
     }
     return E(cannot);
 }
+/* Net#Icons:Sprites is the file with the icon for NetFiler: the window manager
+ * takes sprites only from files. */
+static int is_icons(u32 *r)
+{
+    if (!r[6] || !same_word((const char *)r[6], "Icons")) return 0;
+    if (r[0] == 255) mem_copy((void *)r[2], icons, sizeof icons);
+    r[0] = 1;
+    r[2] = 0xFFFFF900;
+    r[3] = 0;
+    r[4] = sizeof icons;
+    r[5] = 1;
+    return 1;
+}
 err netfs_entry(u32 which, u32 *r)
 {
     server *s;
@@ -1299,6 +1313,7 @@ err netfs_entry(u32 which, u32 *r)
     err e;
     if (which == 6) return function(r);
     if (which == 0 || which == 5) {
+        if (which && (r[0] == 5 || r[0] == 255) && is_icons(r)) return 0;
         if ((e = server_for((const char *)r[6], &s))) return e;
         return which ? whole_file(s, r) : open_stream(s, r);
     }
@@ -1489,7 +1504,7 @@ static err say_free(const char *line)
     if (i < n) user = w[i++];
     if (i < n) return E(bad_option);
     ask_discs(s);
-    if (!user) say_line("Disc name       Drive   Bytes free   Bytes used");
+    if (!user) say_line("Disc name       Drive    Bytes free    Bytes used");
     for (k = 0; !user && k < W.cached; k++) {
         disc *d = &W.cache[k];
         u32 all, spare;
@@ -1499,12 +1514,12 @@ static err say_free(const char *line)
         all = get24(DATA_IN + 3);
         say_padded(d->name, 16);
         say_spaced(d->drive, 5);
-        say_spaced(spare << 8, 13);
-        say_spaced(all > spare ? (all - spare) << 8 : 0, 13);
+        say_spaced(spare << 8, 14);
+        say_spaced(all > spare ? (all - spare) << 8 : 0, 14);
         new_line();
     }
     if ((e = ask_name(s, F_USER_FREE, 0, user ? user : s->user, s->csd))) return e;
-    say("User free space ");
+    say("User free space  ");
     say_spaced(W.length > 5 ? get32(DATA_IN) : get24(DATA_IN), 18);
     new_line();
     return 0;

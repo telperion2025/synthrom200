@@ -179,8 +179,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   all handlers of `OS_ChangeEnvironment` work. Memory areas cannot change their size.
 - **Service calls:** the ROM issues those of RISC OS 2 for errors, unknown
   `OS_Byte`, `OS_Word`, `*Help`, `*Configure` and `*Status`, changes of mode, resets, FIQs,
-  filing systems, the desktop and the filer. It does not issue the ones for Econet,
-  `Service_Print`, which is for internal use, or `Service_ClaimFIQinBackground`, as nothing here
+  filing systems, the desktop and the filer. The card of `econet/` issues
+  those for Econet. Nothing issues `Service_Print`, which is for internal use, or `Service_ClaimFIQinBackground`, as nothing here
   works in the background with FIQs.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
   at the first prompt, and counted by the timer from then on. `OS_Word` 1-4,
@@ -585,7 +585,7 @@ project's own.
 
 `BWimp` and `BDesk` in `scripts/camp/basic` test the desktop; `BDesk` moves the mouse.
 
-Missing: the network. Sprites for the tools of windows (`*ToolSprites`) are new in RISC
+The network's icon comes with the card of `econet/`. Sprites for the tools of windows (`*ToolSprites`) are new in RISC
 OS 3; the manual says that RISC OS 2 draws them itself.
 
 ## Fonts
@@ -689,7 +689,7 @@ behaviour no real Archimedes has:
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
 - There is only one layout of the keyboard.
-- The commands of the network are missing.
+- The network is not in the ROM but in that of a virtual Econet card for Arculator, `econet/`: the modules Econet, NetFS, NetPrint, NetStatus and NetFiler with their SWIs, commands, events and service calls. `scripts/camp/network.py` tests them with two emulated machines and a server. Without the card the commands of the network are missing.
 - 512 KB machines are not supported.
 - The floppy driver now moves the heads as a real WD1772 needs it (it once
   relied on emulators), but discs have not been tried on a real Archimedes.

@@ -114,8 +114,8 @@ int main(int argc, char **argv)
     for (i = 0; i < (int)sizeof large; i++) large[i] = i * 7 + (i >> 8);
 
     check(command(0, STATION, 5) == 201 && command(0, CLOCK, 0) == 1, "a station number of the settings");
-    check(command(2, STATION, 0) == 0 && !command(2, CLOCK, 0), "no station number");
-    check(send(2, DATA, 1, 0x80, 201, 0, 1, 0, "x", 1) == 1 && command(2, STATE, 1) == NO_CLOCK, "sending without one");
+    s = command(2, STATION, 0);
+    check(s > 0 && s < 254 && s != 201 && s != 202 && command(2, CLOCK, 0) == 1, "a station number that was free");
     command(2, FORGET, 1);
     check(command(2, STATION, 201) == 201 && !command(2, CLOCK, 0), "the number of another station");
     check(command(2, STATION, 203) == 203 && command(2, CLOCK, 0) == 1, "the machine's own number");

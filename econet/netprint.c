@@ -277,8 +277,7 @@ static err add(void)
     u32 r[11] = { 12, (u32)base, (u32)block - (u32)base, 0 }, q[11] = { (u32)variable, 0, ~0u, 0, 0 };
     err e = swi(OS_FSControl, r);
     if (e) return e;
-    swi(OS_ReadVarVal, q);
-    if (q[2]) return 0;                         /* there is one */
+    if (!swi(OS_ReadVarVal, q) && q[2]) return 0;       /* there is one */
     q[0] = (u32)variable; q[1] = (u32)value; q[2] = sizeof value - 1; q[3] = q[4] = 0;
     swi(OS_SetVarVal, q);
     return 0;

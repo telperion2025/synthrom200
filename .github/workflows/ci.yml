@@ -34,6 +34,8 @@ jobs:
           diff -r /tmp/clib scripts/camp/clib/bin
           mkdir /tmp/fs && sh scripts/camp/fs/build.sh /tmp/fs
           diff -r /tmp/fs scripts/camp/fs/bin
+          sh econet/build.sh /tmp/rom.inc
+          cmp /tmp/rom.inc econet/rom.inc
       - name: Generator sanitizer smoke test
         env:
           ASAN_OPTIONS: detect_leaks=0
@@ -183,6 +185,9 @@ jobs:
       - name: Keep fonts as pixels in files, and change the windows of the desktop
         if: success() || failure()
         run: python3 scripts/camp/programs.py fonts
+      - name: Use the virtual network with two machines, a server and the desktop
+        if: success() || failure()
+        run: python3 scripts/camp/network.py
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

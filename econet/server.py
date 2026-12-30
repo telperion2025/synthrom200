@@ -575,7 +575,9 @@ class Client:
 
     def free(self, head, body):
         d = shutil.disk_usage(self.server.share.root)
-        yield from self.reply(head, b''.join(min(v >> 8, MOST).to_bytes(3, 'little') for v in (d.free, d.total)))
+        used = min(d.total - d.free >> 8, MOST // 2)    # there is only room for 4G
+        free = min(d.free >> 8, MOST - used)
+        yield from self.reply(head, free.to_bytes(3, 'little') + (free + used).to_bytes(3, 'little'))
 
     def user_free(self, head, body):
         n = shutil.disk_usage(self.server.share.root).free
@@ -651,10 +653,10 @@ class Client:
         if port == STREAM and self.waits == STREAM:
             ack()
             self.go_on(data)
-        elif port == FS_PORT and len(data) >= 5:
+        elif port == FS_PORT and len(data) >= 5 and self.address[2] is self.server.sockets[0]:
             ack()
             self.start(self.function(data))
-        elif port == ENQUIRY and self.server.prints:
+        elif port == ENQUIRY and self.server.prints and self.address[2] is self.server.sockets[-1]:
             ack()
             self.start(self.send(ENQUIRY_REPLY, b'\0\0'))
         elif port == PRINT and self.server.prints:

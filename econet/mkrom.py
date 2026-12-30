@@ -5,7 +5,7 @@ import os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../scripts/camp'))
 import cards
 
-MODULES = 'econet', 'netfs', 'netprint', 'netstatus'
+MODULES = 'econet', 'netfs', 'netprint', 'netstatus', 'netfiler'
 
 def build(directory):
     def made(name):
