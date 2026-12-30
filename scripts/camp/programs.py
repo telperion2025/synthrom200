@@ -12,7 +12,7 @@ and then checks that disc's directories and free space.
 Exit status 1 if any check fails.  Needs Arculator built by
 scripts/arculator-test.sh.
 """
-import array, math, os, re, sys, time, camp, cards, mkadfs, mkfont, progs
+import array, math, os, re, sys, time, camp, cards, mkadfs, mkfont, progs, shutil
 from PIL import Image
 
 DISC, WDISC, SDISC, BDISC, CDISC, MDISC, HDISC, *HARD = (
@@ -45,7 +45,7 @@ ANY_TIME = [re.compile(r'(Sun|Mon|Tue|Wed|Thu|Fri|Sat),\d\d [A-Z][a-z]{2} (19|20
 MODULE_NAMES = ('UtilityModule', 'FileSwitch', 'Desktop', 'BASIC', 'WindowManager', 'Filer', 'TaskManager',
                 'SoundDMA', 'SoundChannels', 'SoundScheduler', 'FPEmulator', 'SharedCLibrary',
                 'FontManager', 'ColourTrans', 'Draw', 'Hourglass', 'ADFS', 'International',
-                'ShellCLI', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS',
+                'ShellCLI', 'Free', 'Podule', 'Debugger', 'SpriteUtils', 'DeskFS',
                 'WaveSynth', 'StringLib', 'Percussion', 'FileCore', 'RamFS')
 ROM_MODULES = ['No. Position Workspace Name'] + [
     re.compile(rf' {n:2} 038[02-7][0-9A-F]{{4}} {"018[0-9A-F]{5}" if name == "SoundDMA" else "00000000"}  {name}') for n, name in enumerate(MODULE_NAMES, 1)]
@@ -109,7 +109,7 @@ CHECKS = [
     ('modules', ROM_MODULES),
     ('rmload TestMod', []),
     ('modules', ROM_MODULES + [
-                 re.compile(rf' {len(MODULE_NAMES) + 1} 018[4-9A-F][0-9A-F]{{4}} 018[4-9A-F][0-9A-F]{{4}}  TestMod')]),
+                 re.compile(rf' {len(MODULE_NAMES) + 1} 018[4-9A-F][0-9A-F]{{4}} 018[4-9A-F][0-9A-F]{{4}}  TestMod')], None),
     ('ModTest', ['TestMod ends', 'Said by TestMod', 'Modules passed']),
     ('params a "b c" d', ['3 a "b c" d']),
     ('PAR. one', ['1 one']),
@@ -1103,9 +1103,9 @@ def type_line(s, line):
 CLEARS = ('desktop ', 'BASIC -quit BSheet', 'BASIC -quit BRam', 'BASIC -quit BFont', 'BASIC -quit BPat',
           'BASIC -quit BColour', 'BASIC -quit BDraw', 'BASIC -quit BScreen')
 
-def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None, roms={}):
+def session(cfg, disc, tag, checks, others=(), cmos=camp.PROMPT, env=None, roms={}, hostfs=False):
     """Runs the checks; returns the results."""
-    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others, cmos=cmos, extra_env=env, cards=roms), []
+    s, res = camp.Session(cfg, disc=disc, tag=tag, others=others, cmos=cmos, extra_env=env, cards=roms, hostfs=hostfs), []
     try:
         s.boot(wait=18)
         for cmd, want, *shown in checks:
@@ -1659,9 +1659,130 @@ def expansion_cards():
     res += session('a3000_4m', PDISC, 'oddcards', ODD_CARD_CHECKS, roms=roms['odd'])
     return res + session('a3000_1m', PDISC, 'nocards', NO_CARD_CHECKS)
 
+# HostFS: the modules are in the extension ROM that comes with Arculator, and the
+# files in its directory hostfs.
+def host_where(path='', csd='', lib=''):
+    d = 'HostFS::HostFS.$'
+    return [f'Dir. {d}{path}  Option 02 (Run)', f'CSD  {d}{csd}', f'Lib. {d}{lib}', f'URD  {d}']
+HOST_CHECKS = [
+    ('modules', ROM_MODULES[1:] + [re.compile(rf' {len(MODULE_NAMES) + n} 018[0-9A-F]{{5}} [0-9A-F]{{8}}  {name}')
+                               for n, name in enumerate(('RPCEmuHostFS', 'RPCEmuHostFSFiler'), 1)], None),
+    ('hostfs', []),
+    ('HfTest', ['Files of the host: 96 right, 0 wrong']),
+    ('dir', []),
+    ('lib', []),
+    ('delete Saved', []),
+    ('wipe Twin r~c~v', []),
+    ('cat', host_where() + ['A name that is long/txt WR/             HfTest     WR/      Numbers    WR/',
+                            'Sub        DWR/']),
+    ('cat Sub', host_where('.Sub') + ['Deep       DWR/     Inner      WR/']),
+    ('info Num*', [re.compile(r'Numbers     WR/     Data     \d\d:\d\d:\d\d \d\d-[A-Z][a-z]{2}-20\d\d   5120 bytes')]),
+    ('type A#name#that#is#long/txt', ['Written on the host.', 'Two lines.']),
+    ('showfree -fs hostfs hostfs', [re.compile(r'(Free|Used|Size) +\d+K')] * 3),
+    # to and from a floppy disc, and programs on the host
+    ('copy adfs:SwiTest Sub.* ~c~v', []),
+    ('copy adfs:!App !App r~c~v', []),
+    ('copy Sub Again r~c', ['File Sub.Inner copied as Again.Inner, 15 bytes',
+                            'File Sub.SwiTest copied as Again.SwiTest, 308 bytes', '2 files copied, total 323 bytes']),
+    ('copy Again.Inner Again.Early ~c', ['File Again.Inner copied as Again.Early, 15 bytes',
+                                         '1 file copied, total 15 bytes']),
+    ('delete Again.Inner', []),
+    ('dir Sub', []),
+    ('SwiTest one', ['==', '== SWI tests passed SwiTest one']),
+    ('hostfs:$.!App', ['HostFS::HostFS.$.!App', '==', '== SWI tests passed HostFS::HostFS.$.!App.SwiTest three']),
+    ('dir ^', []),
+    ('settype Sub.Inner Data', []),
+    ('rename Sub.Inner Sub.Renamed', []),
+    ('save Raw 8000 +20 1234 5678', []),
+    ('spool Log', []),
+    ('echo to the host', ['to the host']),
+    ('spool', []),
+    ('dir nope', ['File not found']),
+    ('cat :other', ['Disc not found']),
+    ('rmkill RPCEmuHostFS', []),
+    ('info hostfs:Raw', ['File not found']),
+    ('rmreinit RPCEmuHostFS', []),
+    ('info hostfs:Raw', ['Raw         WR/     00005678 00001234                 32 bytes']),
+    ('<Soft-reset><Stop>', [re.compile('.+')], None),
+    ('info hostfs:Raw', ['Raw         WR/     00005678 00001234                 32 bytes']),
+]
+HOST = f'{camp.ARC}/hostfs'
+
+def host_files():
+    """What is in the directory of the host, as {name: bytes}"""
+    return {os.path.relpath(os.path.join(at, n), HOST): open(os.path.join(at, n), 'rb').read()
+            for at, _, names in os.walk(HOST) for n in names}
+
+def hostfs():
+    """Files of the host, as a filing system: typed commands, a program that makes
+    the calls, and the desktop, where a file is dragged from window to window."""
+    kept = HOST + '.kept'                       # what someone has there stays theirs
+    if os.path.exists(HOST) and not os.path.exists(kept):
+        os.rename(HOST, kept)
+    try:
+        return host_sessions()
+    finally:
+        if os.path.exists(kept):
+            shutil.rmtree(HOST, ignore_errors=True)
+            os.rename(kept, HOST)
+
+def host_sessions():
+    numbers = bytes(range(256)) * 20
+    def fresh():
+        shutil.rmtree(HOST, ignore_errors=True)
+        os.makedirs(f'{HOST}/Sub/Deep')
+        for name, data in {'A name that is long.txt': b'Written on the host.\nTwo lines.\n', 'Numbers,ffd': numbers,
+                           'Sub/Inner': b'In a directory\n', 'HfTest,ff8': compiled('fs')['HfTest'][1]}.items():
+            with open(f'{HOST}/{name}', 'wb') as f:
+                f.write(data)
+    made = fs_disc()
+    mkadfs.build(YDISC, {n: made[n] for n in ('SwiTest', '!App')})
+    fresh()
+    res = session('a3000_1m', YDISC, 'hostfs', HOST_CHECKS, hostfs=True)
+    got = host_files()
+    want = ['!App/!Run,feb', 'A name that is long.txt', 'Again/Early', 'Again/SwiTest,ff8', 'HfTest,ff8', 'Log,ffd',
+            'Numbers,ffd', 'Raw,5678-1234', 'Sub/Renamed,ffd', 'Sub/SwiTest,ff8']
+    def add(what, ok, out):
+        res.append(dict(cmd=what, ok=ok, out=out))
+        print(f'{"PASS" if ok else "FAIL"}  {what}: {out}', flush=True)
+    add('the files are on the host', set(want) <= set(got) and 'Sub/Inner' not in got
+        and got['Numbers,ffd'] == numbers and got['Again/Early'] == b'In a directory\n'
+        and got['Sub/SwiTest,ff8'] == made['SwiTest'] and b'to the host' in got['Log,ffd'], sorted(got))
+
+    fresh()
+    s = camp.Session('a3000_1m', tag='hostdesk', cmos={11: 0x10}, hostfs=True)
+    def move(x, y):                             # Arculator adds up small movements
+        for i in range(32):
+            s._x('mousemove_relative', '--', *(str(v * (i + 1) // 32 - v * i // 32) for v in (x, y)))
+            time.sleep(0.03)
+        time.sleep(1)
+    def go(x, y):                               # from the top left corner
+        move(-1000, -1000); move(x, y)
+    def click(n=1):
+        for _ in range(n):
+            s._x('mousedown', '1'); time.sleep(0.1); s._x('mouseup', '1'); time.sleep(0.1)
+        time.sleep(4)
+    try:
+        s.boot(wait=25)
+        click()                                 # Arculator takes the mouse
+        go(80, 486); click()                # the icon HostFS: a window
+        s.snap('root')
+        go(327, 140); click(2)            # Sub in it: another one before it
+        s.snap('sub')
+        go(135, 166)                        # Numbers, below that
+        s._x('mousedown', '1'); time.sleep(1.5)
+        move(150, -56)
+        s._x('mouseup', '1'); time.sleep(5)
+        s.snap('copied')
+    finally:
+        s.close()
+    got = host_files()
+    add('a file dragged into another window of the desktop', got.get('Sub/Numbers,ffd') == numbers, sorted(got))
+    return res
+
 PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
              lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards, newmap=newmap, filecores=filecores,
-             fonts=fonts)
+             fonts=fonts, hostfs=hostfs)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""

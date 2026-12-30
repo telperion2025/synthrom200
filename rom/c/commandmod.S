@@ -1,6 +1,6 @@
 @ SPDX-License-Identifier: Apache-2.0
 @ commandmod.S - headers of the modules whose commands are written in C:
-@ UtilityModule, FileSwitch, International and ShellCLI, and what their code
+@ UtilityModule, FileSwitch, International, ShellCLI and Free, and what their code
 @ needs that C cannot say.
         .syntax unified
         .arch   armv2
@@ -9,7 +9,7 @@
         .section .modules.first, "a"
         .word   utility_module, switch_module
         .section .modules, "a"
-        .word   country_module, shell_module
+        .word   country_module, shell_module, free_module
         .include "header.S"
 
         header  utility, "UtilityModule", "Utility Module\t2.00 (29 Dec 2026) synthrom200"
@@ -42,7 +42,16 @@
 shell_names:    .asciz  "Shell", "Create", "Destroy"
         .byte   0
         .align  2
+@ Of RISC OS 3, but HostFS does not start without its SWIs.  There is nothing to
+@ do for them: *ShowFree asks the filing system.
+        header  free, "Free", "Free\t\t2.00 (30 Dec 2026) synthrom200", chunk=0x444C0
+        entry   free, "ShowFree", showfree_command, 3, 3, " -fs <filing system> <disc>", "tells how much room there is on a disc of a module's filing system."
+        .word   0
+free_names:     .asciz  "Free", "Register", "DeRegister"
+        .byte   0
+        .align  2
 shell_entry:                            @ only for the module's own use: nothing
+free_entry:
         bics    pc, lr, #0x10000000
 
 @ *RMReInit FileSwitch: filing systems are to say again that they are there.

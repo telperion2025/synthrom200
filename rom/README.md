@@ -14,7 +14,8 @@ the top-level [NOTICE](../NOTICE)).
   (`printer.c`, `serial.c`), expansion cards (`podule.c`), handlers and the smaller calls (`more.c`), vectors,
   events and service calls (`hooks.c`), some sprite calls (`sprops.c`), `*Configure` and what is
   started after a reset (`config.c`), paths (`path.c`), `OS_FSControl` (`fscontrol.c`),
-  the filing systems of modules (`fsmodule.c`), discs and
+  the filing systems of modules (`fsmodule.c`), those that get whole path names, like
+  HostFS (`whole.c`), discs and
   directories (`disc.c`), floppy discs (`floppy.c`, commands in
   `adfsmod.S`) with the map of E format and newer hard discs (`newmap.c`) and hard discs (`hard.c`), the calls for
   sectors and tracks (`discop.c`), filing systems that modules make with FileCore

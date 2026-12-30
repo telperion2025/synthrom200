@@ -183,6 +183,9 @@ jobs:
       - name: Keep fonts as pixels in files, and change the windows of the desktop
         if: success() || failure()
         run: python3 scripts/camp/programs.py fonts
+      - name: Use files of the host through HostFS
+        if: success() || failure()
+        run: python3 scripts/camp/programs.py hostfs
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

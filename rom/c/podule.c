@@ -4,7 +4,8 @@
  *
  * Written from the public RISC OS 2 descriptions only.  A card shows a byte in
  * each word of its 16K.  At the start is its identity and, after 16 bytes, a list
- * of chunks.  One of them can be a loader: code that reaches the rest of its
+ * of chunks.  An extension ROM is the same without the interrupts, with 64K of
+ * bytes and "ExtnROM0" as its last ones.  One of the chunks can be a loader: code that reaches the rest of its
  * memory, the code space, which starts with more of that list.
  */
 #include "kernel.h"
@@ -13,9 +14,11 @@
 #include "podule.h"
 
 enum { CARDS = 4, CLAIMS = 12, SPACE = 0x1000, TITLE = 4 };
+enum { EXTENSION = CARDS };                     /* a ROM like a card, at the end of the memory map */
 enum { LOADER = 0x80, MODULE = 0x81, DESCRIPTION = 0xF5 };
 enum { DIRECTORY = 1, POINTERS = 2 };           /* bits of byte 1 of the identity */
-#define BASE(slot)  (0x033C0000u + ((slot) << 14))      /* synchronous cycles */
+#define BASE(slot)  ((slot) == EXTENSION ? 0x03FC0003 : 0x033C0000u + ((slot) << 14))   /* synchronous cycles */
+#define ROOM(slot)  ((slot) == EXTENSION ? 0x10000u : SPACE)    /* its bytes */
 #define COMBINED(slot) (BASE(slot) | (112 + 4 * (slot)))        /* and its CMOS memory */
 #define UNPLUGGED(slot) (177 + (slot))          /* a bit for each module */
 #define CMOS        ((u8 *)0xD00)
@@ -34,7 +37,7 @@ ROM_ERROR(out_of_range, 0x581, "Address out of range for podule");
 ROM_ERROR(no_memory, 0x101, "No room in module area");
 
 static struct cards {                           /* in the module area, or 0 */
-    struct { u32 *loader, private, moved; } card[CARDS];        /* moved: reset it first */
+    struct { u32 *loader, private, moved; } card[CARDS + 1];    /* moved: reset it first */
     struct claim { u32 device, routine, private, at, mask; } claims[CLAIMS];    /* latest last */
     u32 count;
     u32 *code, from;                            /* a module that is being added */
@@ -56,6 +59,7 @@ static err room(void)
 static err which(u32 given, u32 *slot)
 {
     u32 at = given & 0x03FF0000;
+    if (given == ~1u) { *slot = EXTENSION; return 0; }
     *slot = given < CARDS ? given : given >> 14 & 3;
     if (given < CARDS || (at & ~0x00180000u) == 0x03240000 || at == 0x03000000) return 0;
     return bad_slot;
@@ -77,6 +81,10 @@ static err settle(u32 slot)
 static err identity(u32 slot, u32 *id)
 {
     err e = settle(slot);
+    u32 i;
+    if (slot == EXTENSION)
+        for (i = 0; i < 8; i++)
+            if (raw(slot, ROOM(slot) - 8 + i) != (u8)"ExtnROM0"[i]) return no_card;
     *id = raw(slot, 0);
     return e;
 }
@@ -98,7 +106,7 @@ static err fetch(u32 slot, u32 in_code, u32 at, u32 n, void *to)
     u8 *p = to;
     err e;
     if (in_code) return code_bytes(slot, 0, at, n, p);
-    if (at > SPACE || n > SPACE - at) return out_of_range;
+    if (at > ROOM(slot) || n > ROOM(slot) - at) return out_of_range;
     if ((e = settle(slot))) return e;
     while (n--) *p++ = raw(slot, at++);
     return 0;
@@ -120,7 +128,7 @@ static err find_chunk(u32 slot, u32 n, chunk *c)
     c->type = c->in_code = 0;
     if (e || !(has & DIRECTORY)) return e;
     for (;;) {
-        if (!c->in_code && at > SPACE - 8) break;
+        if (!c->in_code && at > ROOM(slot) - 8) break;
         if ((e = fetch(slot, c->in_code, at, 1, entry))) return e;
         if (*(u8 *)entry) {
             at += 8;
@@ -184,7 +192,7 @@ u32 card_module(u32 slot, u32 n, u32 *at)
     chunk c;
     module *m;
     u32 i, k = 0;
-    if (slot >= CARDS) return NO_MODULE;
+    if (slot > EXTENSION) return NO_MODULE;
     for (i = 0; !enumerate(slot, i, &c) && c.type; i++) {
         if (c.type != MODULE || k++ != n) continue;
         if (module_text(slot, &c, TITLE)) break;
@@ -208,7 +216,7 @@ const char *card_module_help(u32 slot, u32 at)
 int card_module_called(const char *s, u32 *slot, u32 *n)
 {
     u32 at;
-    for (*slot = 0; *slot < CARDS; ++*slot)
+    for (*slot = 0; *slot <= EXTENSION; ++*slot)
         for (*n = 0; card_module(*slot, *n, &at) != NO_MODULE; ++*n)
             if (is_word(s, W->name)) return 1;
     return 0;
@@ -277,10 +285,10 @@ void podules_reset(u32 hard)
     err e;
     W = 0;                                      /* the reset freed it */
     DEVICES &= ~(1u << 8 | 1u << 13);
-    for (slot = 0; slot < CARDS; slot++) {
+    for (slot = 0; slot <= EXTENSION; slot++) {
         n = 0;
         for (i = 0; !enumerate(slot, i, &c) && c.type; i++) {
-            u32 r[11] = { 17, (u32)"", i, slot };
+            u32 r[11] = { 17, (u32)"", i, slot == EXTENSION ? ~1u : slot };
             if (c.type != MODULE || plugged_out(slot, n++) || !hard) continue;
             if ((e = swi(OS_Module, r))) say_line(e->text);
         }
@@ -326,7 +334,7 @@ err podule_swi(u32 *r, u32 n)
         return enter_loader(slot, 12, r);
     case 7:                                     /* RawRead, RawWrite */
     case 8:
-        if (r[0] > SPACE || r[1] > SPACE - r[0]) return out_of_range;
+        if (r[0] > ROOM(slot) || r[1] > ROOM(slot) - r[0]) return out_of_range;
         for (i = 0; i < r[1]; i++) {
             if (n == 7) p[i] = raw(slot, r[0] + i);
             else BYTE(BASE(slot) + 4 * (r[0] + i)) = p[i];
