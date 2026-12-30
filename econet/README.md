@@ -30,7 +30,7 @@ On a Mac, `xcode-select --install` provides the last two.
 4. In the desktop, click on the network's icon, "Net", and type any user name. Or at the prompt:
 
    ```
-   *I am 254 andrew
+   *I am 254 guest
    *Cat
    ```
 
