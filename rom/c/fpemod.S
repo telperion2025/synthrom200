@@ -1,51 +1,17 @@
 @ SPDX-License-Identifier: Apache-2.0
-@ fpemod.S - the floating point emulator's module header, and what happens at
-@ an undefined instruction.
+@ fpemod.S - the floating point emulator: what happens at an undefined
+@ instruction.  librarymod.S has the module's header, and comes here.
         .syntax unified
         .arch   armv2
         .arm
-        .section .modules, "a"
-        .word   fpe_module
-
-        .text
-        .align  2
-fpe_module:
-        .word   0
-        .word   0
-        .word   0
-        .word   0
-        .word   title - fpe_module
-        .word   help - fpe_module
-        .word   0
-        .word   0x40480
-        .word   swi_entry - fpe_module
-        .word   names - fpe_module
-        .word   0
-title:  .asciz  "FPEmulator"
-help:   .asciz  "Floating Point Emulator\t4.00 (25 Dec 2026) synthrom200"
-names:  .asciz  "FPEmulator"
-        .asciz  "Version"
-        .byte   0
-        .align  2
-swi_entry:
-        cmp     r11, #0
-        moveq   r0, #0x400
-        bicseq  pc, lr, #0x10000000
-        adr     r0, bad_swi
-        orrs    pc, lr, #0x10000000
-bad_swi:
-        .word   0x1E6
-        .asciz  "Bad FPEmulator SWI"
-        .align  2
-
 @ In SVC mode, IRQs off, lr = after the instruction.  On the stack are the
 @ address before the one to go on at if it is no floating point instruction,
 @ and r12.  The emulated one may
 @ store up to 48 bytes below a stack pointer that is this one, so they are
 @ left free.
         .set    FRAME, 192
-        .global fpe_entry
-fpe_entry:
+        .section .first, "ax"           @ at the start of the library
+fpe_code:
         ldr     r12, [sp, #4]
         sub     sp, sp, #FRAME - 8
         stmia   sp, {r0-r12}

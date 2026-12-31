@@ -59,6 +59,7 @@
 #define RS_HEAP    0x2Cu    /* what the module area has got since the boot, over a
                              * soft one, and its pages: c/areas.c */
 #define RS_HEAP_PAGES 0x30u
+#define RS_LIBRARY 0x78u    /* where the unpacked C library is, over a soft one: c/library.c */
 #define RS_LOW     0x7Cu    /* RS_GUARD: the start of RAM is where k_start puts it */
 #define RS_PAGES   0x80u    /* and its pages, a byte for each: c/areas.c */
 #define RS_SIZE    0x100u

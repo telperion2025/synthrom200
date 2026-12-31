@@ -5,10 +5,14 @@
  * of the ROM, or in gaps.  Variables with
  * fixed addresses are those of BASIC, in its application space, and those of
  * the kernel in .kernel_bss, at K_BASE of ../kernel.h.
+ * .library is linked where nothing is: pack.c packs it, and librarymod.S unpacks it
+ * into the module area.  build.sh puts what is packed after .image.
  */
 LOW  = 0x03800100;
 CODE = 0x03820980;
 IN_ROM = CODE;
+LIBRARY = DEFINED(ELSEWHERE) ? 0x03A00000 : 0x03900000;     /* also in librarymod.S and pack.c */
+library_moved = 0x01807F78;                     /* RS_LIBRARY of ../irq.h */
 HIGH = 0x0387BE00;
 ENTRY(basic_module)
 SECTIONS
@@ -31,15 +35,12 @@ SECTIONS
     .gap1 : {
         */country.o(.rodata .rodata.*)
         */backup.o(.text .text.* .rodata .rodata.*)
-        */clibtime.o(.text .text.* .rodata .rodata.*)
+        */printer.o(.text .text.* .rodata .rodata.*)
         */basic.o(.text.unlikely.load_text)
         */cache.o(.text.cached .text.sectors_forget .text.k_file_sector .text.cache_start)
         . = ALIGN(4);
     }
     ASSERT(. <= 0x03872000, "the C code in gap 1 is too large")
-    . = 0x03874E00;
-    .gap6 : { */fpemod.o(.text .text.*) }
-    ASSERT(. <= 0x03875000, "the C code in gap 6 is too large")
     . = 0x03875A20;
     .gap7 : { */ramdisc.o(.text .text.* .rodata .rodata.*)
             */gs.o(.text.k_iic .text.nine) }
@@ -78,6 +79,15 @@ SECTIONS
         . = ALIGN(4);
     }
     ASSERT(. <= 0x03880000, "the C code at the end is too large")
+    . = LIBRARY;
+    .library : {
+        KEEP(*/fpemod.o(.first))
+        */real.o(.text .text.* .rodata .rodata.*)
+        */realfn.o(.text .text.* .rodata .rodata.*)
+        */fpe.o(.text .text.* .rodata .rodata.*)
+        */clib*.o(.text .text.* .rodata .rodata.*)
+        . = ALIGN(4);
+    }
     . = CODE;
     .image : {
         KEEP(*/commandmod.o(.modules.first))
@@ -91,6 +101,7 @@ SECTIONS
         *(.text .text.*)
         *(.rodata .rodata.*)
         . = ALIGN(4);
+        packed = .;
     }
     .data : { *(.data .data.*) }
     ASSERT(SIZEOF(.data) == 0, "variables with a value would be in the ROM")

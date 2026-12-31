@@ -706,7 +706,6 @@ static void check_layout(void)
         { "C code 3",        0x789C0u, sizeof c_gap3 },
         { "C code 4",        0x72100u, sizeof c_gap4 },
         { "C code 5",        VD_MASKS + 0xF00u, sizeof c_gap5 },
-        { "C code 6",        0x74E00u, sizeof c_gap6 },
         { "C code 7",        0x75A20u, sizeof c_gap7 },
         { "C code 8",        0x76100u, sizeof c_gap8 },
         { "C code 9",        OC_ERRORS_END, sizeof c_gap9 },

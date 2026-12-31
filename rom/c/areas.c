@@ -19,6 +19,7 @@
 #include "kernel.h"
 #include "wimp.h"
 #include "hooks.h"
+#include "library.h"
 
 #define RAM_DISC    0x1000000u
 #define HEAP        0x1840000u                  /* the module area's blocks */
@@ -31,7 +32,7 @@
 #define DISC_PAGE   ((volatile u8 *)0x01807F80) /* RS_PAGES */
 #define RUNNING     WORD(0x1A1C)                /* a program is */
 #define MODE_SIZE   BLOCK(48)                   /* bytes that the mode needs */
-enum { DISC_MOST = 128, HEAP_MOST = 76, LEAST_LEFT = 0x20000 };     /* pages, bytes */
+enum { DISC_MOST = 128, HEAP_MOST = 72, LEAST_LEFT = 0x20000 };     /* pages, bytes */
 enum { USUAL_SCREEN = 160 * 1024 };
 
 struct block { u32 size, used; struct block *next; };
@@ -248,6 +249,7 @@ void areas_reset(u32 soft, u32 heap, u32 screen, u32 disc)
         count += use[i];
     }
     if (soft) disc = DISC_SIZE / size;
+    else library_reset();
     most = count - LEAST_LEFT / size;
     if (disc > most) disc = most;
     if (disc > DISC_MOST) disc = DISC_MOST;

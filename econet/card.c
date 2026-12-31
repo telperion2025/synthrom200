@@ -1,19 +1,18 @@
 /* SPDX-License-Identifier: Apache-2.0
  * card.c - a virtual Econet card for Arculator.  It carries the packets of an
  * emulated machine over UDP, in the form of Acorn's AUN, to file servers and
- * other emulated machines, and has the network modules in its ROM.
+ * other emulated machines.  The network modules are in the ROM of synthrom200.
  *
  * scripts/econet-card.sh compiles it against Arculator's podule_api.h.
  * README.md here tells how to use it, and which station is where.
  *
  * In each word of the card's space there is a byte, or 16 bits at DATA:
- *   &0000-&1FFF  2K of the ROM: the page in the latch
+ *   &0000-&1FFF  what the card is
  *   &2000 IRQ      reads 1 while it asks for an interrupt; a write stops that
  *   &2004 COMMAND  a write does something; it reads what came of that
  *   &2008 ARGUMENT for the next command
  *   &200C START    a write: DATA goes on from the start
  *   &2010 DATA     reads what the last command left, writes for the next one
- *   &3000          writing: the latch.  It is 0 after a reset.
  */
 #ifdef _WIN32
 #include <winsock2.h>
@@ -39,11 +38,16 @@ typedef int sock;
 #include <time.h>
 #include "podule_api.h"
 
+/* What expansion cards have at their start: who made it, where its interrupt
+ * shows, and a list of what is in it, here only its name.  The ROM of
+ * synthrom200 knows it by this and starts the modules for it: rom/c/podule.c. */
 static const uint8_t rom[] = {
-#include "rom.inc"
+    0, 3, 0, 0x45, 0x4E, 0x59, 0x53, 0,  0, 0, 0, 0, 1, 0x00, 0x20, 0x18,
+    0xF5, 15, 0, 0, 28, 0, 0, 0,  0, 0, 0, 0,
+    'V', 'i', 'r', 't', 'u', 'a', 'l', ' ', 'E', 'c', 'o', 'n', 'e', 't', 0
 };
 
-enum { PAGE = 0x800, HEADER = 8, LARGEST = 8192, PACKET = HEADER + LARGEST };
+enum { HEADER = 8, LARGEST = 8192, PACKET = HEADER + LARGEST };
 enum { SENDS = 16, ARRIVED = 16, ANSWERS = 32, PLACES = 128 };
 enum { AUN_PORT = 32768, FIRST_PORT = 10000, SERVER = 254 };
 /* A sender hears nothing for this long at the end: the other side may be busy */
@@ -72,7 +76,7 @@ typedef struct {
 typedef struct { address to; uint32_t seq; int length; uint8_t packet[PACKET]; } answer;
 
 typedef struct {
-    uint8_t latch, asks, argument, result, ring;
+    uint8_t asks, argument, result, ring;
     int station, configured;                    /* 0: the machine tells its number */
     sock socket;
     uint64_t rebind;
@@ -431,11 +435,10 @@ static int command(card *c, int which)
 static uint16_t read_w(podule_t *p, podule_io_type type, uint32_t addr)
 {
     card *c = p->p;
-    uint32_t at = c->latch * PAGE + (addr >> 2 & (PAGE - 1));
     uint16_t v;
     if (type != PODULE_IO_TYPE_IOC) return 0xFFFF;
     addr &= 0x3FFC;
-    if (addr < 0x2000) return at < sizeof rom ? rom[at] : 0xFF;
+    if (addr < 0x2000) return addr / 4 < sizeof rom ? rom[addr / 4] : 0xFF;
     switch (addr) {
     case 0x2000: return c->asks;
     case 0x2004: return c->result;
@@ -453,7 +456,6 @@ static void write_w(podule_t *p, podule_io_type type, uint32_t addr, uint16_t v)
     card *c = p->p;
     if (type != PODULE_IO_TYPE_IOC) return;
     addr &= 0x3FFC;
-    if (addr >= 0x3000) { c->latch = v; return; }
     switch (addr) {
     case 0x2000: ask(p, 0); break;
     case 0x2004:
@@ -484,7 +486,7 @@ static void reset(podule_t *p)
 {
     card *c = p->p;
     int i;
-    c->latch = c->result = c->argument = c->ring = 0;
+    c->result = c->argument = c->ring = 0;
     for (i = 0; i < SENDS; i++) c->sends[i].used = 0;
     for (i = 0; i < ARRIVED; i++) c->arrived[i].used = 0;
     ask(p, 0);

@@ -23,7 +23,8 @@ the top-level [NOTICE](../NOTICE)).
   system (`sound.c`, `voices.c`), the font manager (`font*.c`), `ColourTrans`
   (`colour.c`), `Draw` (`draw.c`) and the hourglass (`hourglass.c`), the window manager (`wimp*.c`), the
   desktop (`manager.c`, `filer.c`, `palette.c`), the Shared C Library (`clib*`) and the
-  floating point instructions (`fpe*`, `real*`). `c/build.sh` compiles them for the ARM2
+  floating point instructions (`fpe*`, `real*`). The last two and the network modules of `../econet` are
+  packed by `pack.c` and unpacked by `library.c` and `librarymod.S`. `c/build.sh` compiles them for the ARM2
   into `c/image.inc`, which is in the repository, so that building the ROM
   needs no ARM compiler. `c/art.py` draws the sprites and packs them;
   `wimp.c` unpacks them (21K, in the module area) when the desktop starts.

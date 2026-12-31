@@ -180,7 +180,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   all handlers of `OS_ChangeEnvironment` work. Memory areas cannot change their size.
 - **Service calls:** the ROM issues those of RISC OS 2 for errors, unknown
   `OS_Byte`, `OS_Word`, `*Help`, `*Configure` and `*Status`, changes of mode, resets, FIQs,
-  filing systems, the desktop and the filer. The card of `econet/` issues
+  filing systems, the desktop and the filer. The modules of `econet/` issue
   those for Econet. Nothing issues `Service_Print`, which is for internal use, or `Service_ClaimFIQinBackground`, as nothing here
   works in the background with FIQs.
 - **Clock** (`rom/clock.h`): the date and time are read from the PCF8583 once,
@@ -426,6 +426,8 @@ the four slots:
   address of the card in r11, also from `*RMReInit` and `*RMTidy`. `*ROMModules`
   lists them, `*Unplug` keeps the first 8 of a card from starting, and `OS_Module` 17,
   19 and 20 know them.
+- **The Econet card** of `econet/` has no code; the network modules, packed in the ROM, are
+  treated as if they were on it.
 - **Interrupts:** `OS_ClaimDeviceVector` 8 and 13 take up to 12 routines, each with the
   place and the bits that show its interrupt, and the latest one that fits is called.
   If none fits and nobody has IrqV, the interrupt is masked.
@@ -677,11 +679,28 @@ graphics origin twice until `BDraw` found it.
 
 The code of these three is in the space before the older code of the ROM, at
 &3800100, because the other C code did not leave room for them. More of the C
-code is at the end of the ROM, from &387BE00 on, and in five gaps between older
+code is at the end of the ROM, from &387BE00 on, and in gaps between older
 tables (`rom/c/link.ld`). It is compiled to be small (`rom/c/build.sh`), but not
 BASIC and floating point, which have to be fast; what is seldom used in those
 is marked `COLD` and made small too. Give an error a text with `ERR` of `sys.h`,
 which takes only as much room as the text.
+
+## What is packed in the ROM
+
+The C library with the floating point emulator (49K) and the network modules (67K, with
+their empty workspace) are packed into 45K. `rom/c/pack.c` packs them when the C code is
+compiled, `rom/c/librarymod.S` unpacks them into the module area, and the address they get
+does not matter:
+
+- **The C library and the floating point emulator** are unpacked together when the first
+  program calls the library or has a floating point instruction, which takes about 0.7 seconds on
+  an 8 MHz ARM2. They stay until a hard reset and use 49K of the module area; if that is not
+  there, the program gets "No room in module area". BASIC does not need them.
+- **The network modules** are unpacked at a hard reset if there is an Econet card.
+
+What else could be packed is code that is seldom used and has few ways in: a new piece is a
+section like `.library` in `rom/c/link.ld`, and a line in `rom/c/build.sh`, which tells how
+much room is left.
 
 ## Fixed in the Arculator bring-up (December 2026)
 
@@ -717,7 +736,7 @@ behaviour no real Archimedes has:
 - Interrupts are off during a SWI, so routines called by the timer run at
   the end of a long call. No tick of the clock is lost.
 - There is only one layout of the keyboard.
-- The network is not in the ROM but in that of a virtual Econet card for Arculator, `econet/`: the modules Econet, NetFS, NetPrint, NetStatus and NetFiler with their SWIs, commands, events and service calls. `scripts/camp/network.py` tests them with two emulated machines and a server. Without the card the commands of the network are missing.
+- The network needs the virtual Econet card for Arculator, `econet/`. The ROM has the modules Econet, NetFS, NetPrint, NetStatus and NetFiler with their SWIs, commands, events and service calls, and starts them if the card is there. `scripts/camp/network.py` tests them with two emulated machines and a server. Without the card the commands of the network are missing.
 - 512 KB machines are not supported.
 - The floppy driver now moves the heads as a real WD1772 needs it (it once
   relied on emulators), but discs have not been tried on a real Archimedes.
