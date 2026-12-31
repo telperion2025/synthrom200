@@ -60,6 +60,8 @@ It is far from a complete RISC OS 2.00: see
 ```text
 rom/          ROM generator (mksynthrom.c, oscalls.h), assembler helper
               (asm.h) and its unit tests, expected ROM hash
+econet/       a virtual network for Arculator: a card with the network modules, and
+              a file and printer server that shares a folder of your computer
 scripts/      Arculator test driver and its expected markers
 docs/         status, gap backlog, reconstruction rules, licence inventory
 .github/      CI: generator tests, ROM hash, Arculator boot/keyboard test
@@ -116,6 +118,9 @@ verify-rom` and CI fail otherwise.
 To use the ROM in Arculator yourself, copy `roms/synthrom200` into
 Arculator's `roms/riscos200/` folder (alone) and choose an A3000
 configuration with the RISC OS 2.00 ROM set.
+
+For the network, `Net:` files and printing to your computer, see
+[econet/README.md](econet/README.md).
 
 ## Licensing
 
