@@ -38,7 +38,7 @@ static err call(fsystem *s, u32 which, u32 *r)
     err e;
     if (is_device(s) ? which == FUNC : s != &desk_device && !s->entry[which]) return not_there;
     e = is_device(s) ? device_call(s, which, r) : s == &desk_device ? desk_call(which, r)
-      : fs_enter(s->entry[which], s->private, r);
+      : s->info & WHOLE_NAMES ? whole_call(s, which, r) : fs_enter(s->entry[which], s->private, r);
     RAISED = raised;                            /* those it has dealt with */
     return e;
 }
@@ -98,7 +98,7 @@ static fsystem *take_name(const char *s, path *p, int empty, err *e)
             *e = fs_bad_name;
     return f;
 }
-static int wildcards(const char *s)             /* in the leaf */
+int fs_wild(const char *s)            /* in the leaf */
 {
     int is = 0;
     for (; *s; s++) {
@@ -124,9 +124,13 @@ int fs_same(const char *a, const char *b, int into)
     path p, q;
     err e = 0;
     u32 i;
-    if (take_name(a, &p, 1, &e) != take_name(b, &q, 1, &e) || e) return 0;
-    for (i = 0; p.text[i] && fold((u8)p.text[i]) == fold((u8)q.text[i]); i++) ;
-    return !p.text[i] && (!q.text[i] || (into && (q.text[i] == '.' || !i)));
+    const char *x = p.text, *y = q.text;
+    fsystem *s = take_name(a, &p, 1, &e);
+    if (s != take_name(b, &q, 1, &e) || e) return 0;
+    if (s && s->info & WHOLE_NAMES
+        && (!(x = whole_name(s, x, 0)) || !(y = whole_name(s, y, 1)))) return 0;
+    for (i = 0; x[i] && fold((u8)x[i]) == fold((u8)y[i]); i++) ;
+    return !x[i] && (!y[i] || (into && (y[i] == '.' || !i)));
 }
 
 /* ---- whole files ---- */
@@ -150,7 +154,7 @@ static err whole_file(swi_frame *f, fsystem *s, path *p)
     if (why == 17) why = 5;
     if (why > 11 && why != 18 && why != 255) return fs_bad_reason;
     if (why == 0 || (why >= 6 && why != 9 && why != 18 && why != 255))
-        if (wildcards(p->text)) return fs_bad_name;
+        if (fs_wild(p->text)) return fs_bad_name;
     if (why < 1 || why > 4) {
         if ((e = look(s, p, r))) return e;
         switch (why) {
@@ -568,7 +572,7 @@ static err open_stream(swi_frame *f, fsystem *s, path *p)
     err e;
     if (!how) return fs_bad_reason;
     how = how == 0x40 ? 0 : how == 0x80 ? 1 : 2;
-    if (how == 1 && wildcards(p->text)) return fs_bad_name;
+    if (how == 1 && fs_wild(p->text)) return fs_bad_name;
     if (!(s->info & OPEN_ANY)) {
         if ((e = look(s, p, r))) return e;
         if (!r[0] && how != 1) goto none;
@@ -811,7 +815,7 @@ static err rename(const char *from, const char *to)
     if (e) return e;
     if (take_name(to, &q, 0, &e) != s || !s) return e ? e : bad_rename;
     if (e) return e;
-    if (wildcards(p.text) || wildcards(q.text)) return fs_bad_name;
+    if (fs_wild(p.text) || fs_wild(q.text)) return fs_bad_name;
     if ((e = look(s, &p, r))) return e;
     if (!r[0]) return not_found;
     if (r[5] & LOCKED) return locked;
@@ -939,9 +943,12 @@ char *k_fs_whole(const char *name, char *to, u32 directory)
     err e = 0;
     fsystem *s;
     u32 n;
+    path p;
     from = name = no_spaces(name);
     s = owner(&name, &special, &e);
     if (!s) return 0;
+    if (s->info & WHOLE_NAMES && take_name(from, &p, 1, &e) && !e
+        && (leaf = whole_name(s, p.text, 0))) from = name = leaf;
     if (from == name) {
         n = word_length(s->name);
         mem_copy(to, s->name, n);

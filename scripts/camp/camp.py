@@ -56,13 +56,14 @@ CFG = {
     'a5000_2m_arm3':     ('a5000',  3, 2, 2048,  'standard', 1, 0),
 }
 
-def write_cfg(name, disc=None, others=(), cards={}):
+def write_cfg(name, disc=None, others=(), cards={}, hostfs=False):
     """others: more discs, as (drive, file, cylinders); from drive 4, hard discs.
-    cards: the files for the ROMs of expansion cards (scripts/testcard.c), by slot."""
+    cards: the files for the ROMs of expansion cards (scripts/testcard.c), by slot.
+    hostfs: with Arculator's own extension ROM, which has the modules of HostFS."""
     machine, cpu, memc, mem, mon, fdc, st = CFG[name]
     txt = (f'machine = {machine}\ncpu_type = {cpu}\nmemc_type = {memc}\nmem_size = {mem}\n'
            f'rom_set = riscos200\nmonitor_type = {mon}\nfdc_type = {fdc}\nst506_present = {st}\n'
-           f'support_rom_enabled = 0\nrenderer_driver = software\n')
+           f'support_rom_enabled = {int(hostfs)}\nrenderer_driver = software\n')
     if disc:
         txt += f'disc_name_0 = {disc}\n'
     for drive, file, cylinders in others:
@@ -150,10 +151,10 @@ class Hang(Exception):
 
 class Session:
     def __init__(self, cfg='a3000_1m', disc=None, tag=None, display=None, extra_env=None, rom=None,
-                 others=(), cmos=PROMPT, area='1280x1024', cards={}):
+                 others=(), cmos=PROMPT, area='1280x1024', cards={}, hostfs=False):
         self.area = area            # a window takes at most 4/5 of it
         self.cfg, self.rom, self.disc, self.others = cfg, rom or ROM, disc, others
-        self.cmos, self.cards = cmos, cards
+        self.cmos, self.cards, self.hostfs = cmos, cards, hostfs
         self.tag = tag or cfg
         self.display = display = display or os.environ.get('CAMP_DISPLAY', ':97')
         self.env = dict(os.environ, DISPLAY=display, SDL_AUDIODRIVER='dummy', ARC_TRACE='1')
@@ -169,7 +170,7 @@ class Session:
             if f != 'roms.txt':
                 os.remove(f'{ARC}/roms/riscos200/{f}')
         shutil.copy(self.rom, f'{ARC}/roms/riscos200/rom')
-        cfgname = write_cfg(self.cfg, self.disc, self.others, self.cards)
+        cfgname = write_cfg(self.cfg, self.disc, self.others, self.cards, self.hostfs)
         write_cmos(cfgname, self.cmos)
         self.xvfb = subprocess.Popen(['Xvfb', self.display, '-screen', '0', self.area + 'x24'],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

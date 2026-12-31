@@ -10,6 +10,7 @@
 #include "kernel.h"
 #include "wimp.h"
 #include "hooks.h"
+#include "command.h"
 
 wimp_state *W __attribute__((section(".kernel_bss")));
 static oserror error_block __attribute__((section(".kernel_bss")));
@@ -464,6 +465,19 @@ void desktop_ends(void)
     stop_wimp();
 }
 
+/* A task whose name is in a module runs there: it does not need the memory for
+ * programs, unless the module claims Service_Memory. */
+static void in_module(u32 name)
+{
+    module *m;
+    u32 q[11] = { -(APP_END - 0x8000), 0, 0 };
+    if (name < 0x01800000 || W->now->code) return;
+    for (m = LOADED; m; m = m->next)            /* the last one before it */
+        if ((u32)m->base <= name && (u32)m->base > q[2]) q[2] = (u32)m->base;
+    if (!q[2] || service(0x11, q)) return;
+    set_slot(W->now, 0);
+    slot_changed();
+}
 static err initialise(u32 *r)
 {
     task *t = W->now;
@@ -475,6 +489,7 @@ static err initialise(u32 *r)
     command_window(~0u);
     redirect_off();
     if (!W->width) start_screen();
+    if (!t->known) in_module(r[2]);
     t->known = 1;
     r[0] = 200;
     r[1] = t->handle;
@@ -1054,6 +1069,7 @@ static err swis(u32 *r, u32 number)
         return e;
     case 0x02: {                                /* Wimp_CreateIcon */
         int at = (int)b[0];
+        if (at <= -5 && at >= -8) at = at < -6 ? -1 : -2;       /* RISC OS 3: with a priority */
         w = at == -1 || at == -2 ? W->bar : find_window(b[0]);
         if (at < 0 && !W->bar) {
             make_bar();

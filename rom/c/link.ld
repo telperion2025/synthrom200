@@ -17,12 +17,12 @@ SECTIONS
     .low : {
         */floppy.o(.text .text.* .rodata .rodata.*)
         */graphmod.o(.text .text.* .rodata .rodata.*)
-        */draw.o(.text .text.* .rodata .rodata.*)
-        */newmap.o(.text .text.* .rodata .rodata.*)
-        */keys.o(.text .text.* .rodata .rodata.*)
+        */draw.o(.text .text.*)
+        */newmap.o(.text .text.*)
+        */keys.o(.text .text.*)
         */fscontrol.o(.text .text.*)
-        */fontdraw.o(.text.make_bitmap .text.put_all .text.put_character)
-        */fsmodule.o(.text .text.* .rodata .rodata.*)
+        */fontdraw.o(.text.make_bitmap)
+        */fsmodule.o(.text .text.*)
         . = ALIGN(4);
     }
     ASSERT(. <= 0x0380DA00, "the C code before the rest is too large")
@@ -54,11 +54,12 @@ SECTIONS
     .gap2 : { */debugmod.o(.text .text.*) */deskmod.o(.text .text.*) */fontmod.o(.text .text.*)
             */wimp.o(.text.read_looks .text.changed_look .text.look_of)
             */basic.o(.text.unlikely.crunch .text.unlikely.apart .text.unlikely.wordy)
-            */basic.o(.text.unlikely.set_himem .text.unlikely.replace .text.unlikely.do_auto) }
+            */basic.o(.text.unlikely.set_himem .text.unlikely.replace .text.unlikely.do_auto)
+            */whole.o(.text.root) }
     ASSERT(. <= 0x03878000, "the C code in gap 2 is too large")
     . = 0x038789C0;
     .gap3 : { */hourglass.o(.text .text.* .rodata .rodata.*)
-            */basic.o(.text.unlikely.room_for) }
+            */basic.o(.text.unlikely.room_for) */whole.o(.text.next_entry) }
     ASSERT(. <= 0x03879000, "the C code in gap 3 is too large")
     . = 0x03872100;
     .gap4 : { */hooks.o(.text .text.* .rodata .rodata.*) */more.o(.text .text.*)
