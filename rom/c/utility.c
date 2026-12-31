@@ -144,13 +144,17 @@ err rommodules_command(void)
         say_name(AT(IN_ROM[i], TITLE), 17);
         say_line(state(unplugged(i) ? ~0u : (u32)loaded(IN_ROM[i])));
     }
-    for (slot = 0; slot < 4; slot++)
+    for (slot = 0; slot <= 4; slot++)
         for (i = 0; (v = card_module(slot, i, &at)) != NO_MODULE; i++) {
             say_number(i + 1, 3);
-            say(" Podule ");
-            say_number(slot, 0);
-            say("      ");
+            if (slot == 4) say(" Extn ROM      ");
+            else {
+                say(" Podule ");
+                say_number(slot, 0);
+                say("      ");
+            }
             say_name(card_module_name(), 17);
+            if (str_len(card_module_name()) >= 17) say(" ");
             say_line(state(v));
         }
     return 0;
@@ -158,15 +162,15 @@ err rommodules_command(void)
 /* OS_Module 19 and 20: r1 = number in section r2, -1: the ROM, or a card */
 err module_in_rom(swi_frame *f)
 {
-    u32 i = f->r1, v = 0;
+    u32 i = f->r1, v = 0, slot = f->r2 == ~1u ? 4 : f->r2;     /* -2: the extension ROM */
     const char *s;
-    if (f->r2 != ~0u) {
-        u32 at, is = card_module(f->r2, i, &at);
+    if (slot != ~0u) {
+        u32 at, is = card_module(slot, i, &at);
         if (is == NO_MODULE) goto none;
         f->r4 = is;
         f->r5 = at;
         f->r3 = (u32)card_module_name();
-        s = f->r0 == 19 ? "" : card_module_help(f->r2, at);
+        s = f->r0 == 19 ? "" : card_module_help(slot, at);
     } else {
         for (v = 0; IN_ROM[v]; v++) ;
         if (i >= v) goto none;
@@ -181,7 +185,7 @@ err module_in_rom(swi_frame *f)
     for (v = 0; *s && *s != '('; s++)
         if ((u8)(*s - '0') < 10) v = v << 4 | (*s - '0');
     f->r6 = v << 8;
-    if (f->r2 != ~0u) card_module(f->r2, i, &v);        /* its name again */
+    if (slot != ~0u) card_module(slot, i, &v);        /* its name again */
     return 0;
 none:
     return problem(0x107, "No more modules");
@@ -196,7 +200,7 @@ err unplug_command(const char *s)
             new_line();
             any = 1;
         }
-        for (slot = 0; slot < 4; slot++)
+        for (slot = 0; slot <= 4; slot++)
             for (i = 0; (n = card_module(slot, i, &any_at)) != NO_MODULE; i++)
                 if (n == ~0u) { say_line(card_module_name()); any = 1; }
         if (!any) say_line("No modules are unplugged");

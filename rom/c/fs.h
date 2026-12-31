@@ -27,8 +27,10 @@ typedef struct {
     u32 base, private, info, start;             /* start: text for a reset, or ~0 */
     const char *name;
     u32 entry[ENTRIES];                         /* 0: it has none */
+    char *names;                                /* whole.c: its directories */
 } fsystem;
 /* Of the information word */
+#define WHOLE_NAMES (1u << 23)                  /* names are from $ on: whole.c */
 #define FULL_INFO  (1u << 25)                   /* Func 20 */
 #define TELL_FLUSH (1u << 27)                   /* Args 6 */
 #define OPEN_ANY   (1u << 28)                   /* even if there is no such file */
@@ -40,9 +42,13 @@ err fs_enter(u32 routine, u32 private, u32 *r); /* calls.S: r0-r7, then flags */
 err fs_func(fsystem *s, u32 why, u32 a, u32 b);
 err fs_func_name(fsystem *s, u32 why, const char *name, const char *with);
 fsystem *fs_of(const char *name);               /* 0: ADFS or RAM */
+int fs_wild(const char *s);                     /* wildcards in the leaf */
 int fs_like(const char *pattern, const char *s); /* s ends with 0 */
 void fs_close_files(fsystem *s);
 int fs_same(const char *a, const char *b, int into);
+/* whole.c */
+err whole_call(fsystem *s, u32 which, u32 *r);
+const char *whole_name(fsystem *s, const char *name, int second);
 /* redirect.c: the devices are like filing systems of modules */
 enum { DEVICES = 7 };
 extern const fsystem devices[DEVICES];

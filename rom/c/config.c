@@ -437,6 +437,7 @@ u32 k_boot(char *line)
         os(OS_Byte, 247, 1, 0, 0);              /* Break, if down, has been seen */
         if (!RESET && down(-2)) return 3;       /* the switch, with Ctrl */
         podules_reset(RESET);
+        if (!RESET) os(0x30, 0, 0x40, 0, 0);    /* filing systems: add yourselves again */
         os(0x30, 0, 0x27, 0, 0);                /* to the modules: a reset */
         if (down(-92)) {
             step = PROMPT;

@@ -1,4 +1,4 @@
-# Project status (verified 2026-12-29)
+# Project status (verified 2026-12-30)
 
 This file records what is **actually verified in this repository**.
 Arculator is the reference emulator; nothing here is claimed from any other
@@ -72,7 +72,8 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   again. `OS_Byte` 247 changes that.
 - **Resets** (`rom/reset.h`): Shift-Break and the reset switch give a soft
   reset. Loaded modules, system variables and the RAM disc stay as they are,
-  modules hear of it by service call &27, and everything else starts again:
+  modules hear of it by service calls &40 (filing systems are to add themselves again)
+  and &27, and everything else starts again:
   claimed vectors, open files, the screen and the desktop. With Ctrl it is a hard reset, which clears
   the memory; so is one that finds the module area damaged. `OS_Byte` 200 can
   ask for that too, and `OS_Byte` 253 gives the kind.
@@ -437,6 +438,33 @@ RISC OS 2 says &3FFF, and larger ones give an error here. Only the 8 bit wide mo
 there, as in RISC OS 2. What `*Podules` prints for a card with an extended identity
 and no description is this project's own. No real card, and no ROM of one, has been
 tried: the tests use the cards of `scripts/testcard.c` and `scripts/camp/cards.py`.
+
+## Files of the host: HostFS
+
+Arculator comes with an extension ROM (`roms/arcrom_ext`, "support ROM" in its
+configuration) that holds the modules RPCEmuHostFS and RPCEmuHostFSFiler, made for RISC OS
+3. RISC OS 2 cannot use them. This ROM can, so the directory `hostfs` beside the
+Arculator program is the disc `HostFS::HostFS.$`:
+
+- **Extension ROM** (`rom/c/podule.c`): looked for at &3FC0000 after a hard reset, by its
+  last bytes. Its modules start after those of the cards; `*ROMModules` lists them and
+  `*Unplug` knows them. For `OS_Module` it is number -2, as in RISC OS 3.
+- **Whole path names** (`rom/c/whole.c`): a filing system with bit 23 in its information
+  word gets a full name each time, and FileSwitch keeps its directories (`$`, `@`, `%`, `&`,
+  `^`), looks for wildcards and prints `*Cat`, `*Ex` and `*Info`.
+- **The module Free** has the SWIs `Free_Register` and `Free_DeRegister`, without which
+  HostFS does not start, but they do nothing. `*ShowFree -fs <fs> <disc>` asks the
+  filing system itself.
+- **Desktop:** `Wimp_CreateIcon` takes the window numbers -5 to -8 of RISC OS 3 for icons at the
+  left and right, without their order of priority. The filer shows names of up to 43
+  characters, and as many files as fit in the memory.
+
+Limits: HostFS itself ignores `*Access`. Commands take path names of up to 127
+characters. In the filer longer names than 43 characters are cut, and very long ones are
+left out. Files get the year of the emulated clock, which Arculator leaves in the past until
+`*Set Sys$Year` is used.
+
+`HfTest` in `scripts/camp/fs` and the `hostfs` sessions of `programs.py` test this.
 
 ## Real software tried
 

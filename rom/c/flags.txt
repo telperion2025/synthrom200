@@ -2,7 +2,8 @@
 # More options of the compiler for each file, in addition to those of build.sh:
 # the ones that make its code smallest.  Found by trying them one after the
 # other; they change nothing but the size.  Try again when a file has changed
-# much and room is short.
+# much and room is short.  basic, expr, fp and real, which should be fast, are
+# not made with those of build.sh: the options here cost no speed that matters.
 kernel -ftree-sra -ftree-sink -fno-if-conversion -fno-tree-pre -fno-expensive-optimizations
 vducodes -ftree-sra -fno-tree-forwprop -ftree-sink
 teletext -fno-expensive-optimizations -fno-tree-forwprop -fno-tree-pre -ftree-sink -fno-section-anchors -fno-tree-ter
@@ -60,3 +61,8 @@ tokens -ftree-loop-optimize -fcaller-saves -fno-tree-forwprop -ftree-sink
 assembler -fno-tree-forwprop -ftree-sink -fno-expensive-optimizations
 gs -fno-tree-forwprop -ftree-sink -fno-tree-pre
 cache -ftree-sra -fshrink-wrap -fno-tree-vrp -fno-forward-propagate -ftree-sink
+whole -fno-if-conversion -fira-algorithm=priority
+basic -fno-inline-small-functions -fno-move-loop-invariants -freorder-blocks-algorithm=simple -fno-tree-dominator-opts -fno-tree-pre -fno-tree-sra -fno-tree-forwprop -frename-registers -fno-expensive-optimizations -fno-shrink-wrap
+expr -fno-inline-small-functions -fno-move-loop-invariants -freorder-blocks-algorithm=simple -fno-tree-dominator-opts -fno-tree-sra -fno-partial-inlining -fno-caller-saves -fno-guess-branch-probability -fno-tree-pre -fno-tree-vrp
+fp -fno-tree-sra -fno-inline-small-functions -fno-move-loop-invariants -freorder-blocks-algorithm=simple -fno-guess-branch-probability -fno-tree-pre -fno-tree-fre -frename-registers -fno-tree-forwprop
+real -fno-tree-dominator-opts -fno-tree-pre -frename-registers -fno-guess-branch-probability -freorder-blocks-algorithm=simple -fno-inline-small-functions -fno-inline-functions-called-once -fno-tree-sra

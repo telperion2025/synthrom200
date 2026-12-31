@@ -46,6 +46,7 @@ On Arculator (A3000, 1/2/4 MB) the ROM:
   (`*Memory`, `*SLoad`, `*Country`, `*Unplug`, ...) and nearly all options of
   `*Configure`;
 - finds expansion cards, starts the modules they carry and passes on their interrupts;
+- shares a directory of the host, through the HostFS that comes with Arculator (below);
 - plays sounds: the bell, `*Sound`, BASIC's `SOUND`, voices and the queue;
 - reports faults ("Abort on data transfer at &xxxxxxxx", ...) and returns to
   the prompt.
@@ -67,6 +68,20 @@ docs/         status, gap backlog, reconstruction rules, licence inventory
 LICENSE       Apache-2.0
 NOTICE        licensing and clean-room boundaries
 ```
+
+## Sharing files with the host
+
+Arculator has a filing system for this, HostFS, and this ROM runs it:
+
+1. Put files into the directory `hostfs` beside the Arculator program. A name that
+   ends in a comma and three hexadecimal digits gives the file type: `Prog,ffb` is
+   a BASIC program. A plain `.txt` file is text.
+2. Leave the support ROM of the machine switched on in Arculator's configuration, as it
+   is at first. Its file is `roms/arcrom_ext`, which Arculator brings.
+3. Click on the HostFS icon at the left of the icon bar, or type `*HostFS` and `*Cat`.
+
+What is saved, copied or dragged there is on the host at once. A dot in a name of the host
+is a `/` here. More in [docs/status.md](docs/status.md).
 
 ## Build and test
 

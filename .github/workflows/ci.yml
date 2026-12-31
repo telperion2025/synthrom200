@@ -188,6 +188,9 @@ jobs:
       - name: Use the virtual network with two machines, a server and the desktop
         if: success() || failure()
         run: python3 scripts/camp/network.py
+      - name: Use files of the host through HostFS
+        if: success() || failure()
+        run: python3 scripts/camp/programs.py hostfs
       - name: Upload Arculator screenshots and logs
         if: always()
         uses: actions/upload-artifact@v4

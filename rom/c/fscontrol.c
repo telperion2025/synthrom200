@@ -367,6 +367,7 @@ static err add_system(u32 base, u32 block, u32 private)
     if (!s) {
         if (swi(OS_Module, r)) return fs_no_memory;
         s = (fsystem *)r[2];
+        s->names = 0;
     }
     s->base = base;
     s->private = private;
@@ -400,6 +401,7 @@ static err remove_system(u32 name)
             fs_selected();
         }
     }
+    give_back(systems[i]->names);
     r[2] = (u32)systems[i];
     systems[i] = 0;
     swi(OS_Module, r);
@@ -667,7 +669,7 @@ static err shut_down(void)
 
 /* ---- *Copy, *Wipe and *Count ---- */
 
-enum { LEAF = 32 };
+enum { LEAF = 100 };
 typedef struct { u32 load, exec, length, access, type; char name[LEAF]; } entry;
 typedef struct {
     u32 what, mask, files, bytes;
@@ -1014,7 +1016,8 @@ static err visit_file(job *j, const entry *e)
 /* Everything in the directory from that is like the pattern.  The names are in
  * order, and files can come and go meanwhile: what comes next is what has a
  * later name than the last one.  In the directory of a module they may be in
- * any order, but what follows an object takes its place when that goes. */
+ * any order, but what follows an object takes its place when that goes, and it
+ * can come again when a new one is before it. */
 static err walk(job *j, const char *pattern, u32 confirm)
 {
     char last[LEAF];
@@ -1044,7 +1047,7 @@ static err walk(job *j, const char *pattern, u32 confirm)
             continue;
         }
         for (i = 0; e.name[i] && fold((u8)e.name[i]) == fold((u8)last[i]); i++) ;
-        if (any || fold((u8)e.name[i]) > fold((u8)last[i])) {
+        if (any ? e.name[i] || last[i] : fold((u8)e.name[i]) > fold((u8)last[i])) {
             mem_copy(last, e.name, sizeof last);
             if ((bad = join(j->from, n, e.name))) return bad;
             if (j->all && (bad = join(j->to, j->to_length, e.name))) return bad;

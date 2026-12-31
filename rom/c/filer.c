@@ -8,19 +8,19 @@
 
 enum { LARGE, SMALL, FULL };
 enum { BY_NAME, BY_TYPE, BY_SIZE, BY_DATE };
-enum { MOST = 77, PATH = 256, MENU_WORDS = 256, CELLS = 4 };
+enum { STEP = 26, PATH = 256, MENU_WORDS = 256, CELLS = 4, LEAF = 44 };
 enum { RAM_DRIVE = 7, A_DISCS = 0x5A440 };     /* our own message */
 typedef struct {
     u32 load, exec, length, attributes, type;   /* 1 file, 2 directory */
-    char name[12];
+    char name[LEAF];                            /* those on the host are long */
     int selected;
 } entry;
 typedef struct dir {
     struct dir *next;
     u32 window;
-    int n, across, shown, sorted;
+    int n, across, shown, sorted, wide;         /* wide: more for long names */
     char path[PATH];
-    entry e[MOST];
+    entry *e;
 } dir;
 
 typedef struct {
@@ -29,7 +29,7 @@ typedef struct {
     int drive_icons[8], drive;                  /* or -1; that of the menu */
     u32 menu[MENU_WORDS], display[MENU_WORDS], files[MENU_WORDS], copy[32], rename[32],
         info[MENU_WORDS], create[32], type[32], access[64], options[48];
-    char new_name[16], dir_name[16], copy_name[PATH], type_name[12];
+    char new_name[LEAF], dir_name[LEAF], copy_name[PATH], type_name[12];
     dir *of;                                    /* what the menu is for */
     int menu_only;                              /* the menu selected its file */
     dir *dragged;                               /* from there; 0: a box that */
@@ -71,7 +71,7 @@ static int before(const dir *d, const entry *a, const entry *b)
         if (x == y) { x = b->exec; y = a->exec; }
     }
     if (x != y) return x < y;
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < LEAF; i++) {
         int c = (u8)a->name[i], e = (u8)b->name[i];
         if (c >= 'a' && c <= 'z') c -= 32;
         if (e >= 'a' && e <= 'z') e -= 32;
@@ -92,17 +92,27 @@ static void sort(dir *d)
 static err read_dir(dir *d)
 {
     u32 r[11] = { 10, (u32)d->path, 0, 1, 0, 0, 0 };
-    d->n = 0;
+    d->n = d->wide = 0;
     for (;;) {
-        u32 *b = F->block + 32;
-        r[0] = 10; r[1] = (u32)d->path; r[2] = (u32)b; r[3] = 1; r[5] = 64; r[6] = 0;
+        u32 *b = F->block;
+        int i;
+        r[0] = 10; r[1] = (u32)d->path; r[2] = (u32)b; r[3] = 1; r[5] = sizeof F->block; r[6] = 0;
         err e = swi(OS_GBPB, r);
+        if (e && e->number == 0x1E4) { r[4]++; continue; }      /* its name does not fit */
         if (e) return e;
-        if (r[3] && d->n < MOST) {
-            entry *n = &d->e[d->n++];
+        if (r[3]) {
+            entry *n;
+            if (d->n % STEP == 0) {             /* there is room for so many more */
+                if (!(n = get_room((d->n + STEP) * sizeof *n))) break;
+                mem_copy(n, d->e, d->n * sizeof *n);
+                give_back(d->e);
+                d->e = n;
+            }
+            n = &d->e[d->n++];
             mem_set(n, 0, sizeof *n);
             mem_copy(n, b, 20);
-            for (int i = 0; i < 11 && ((u8 *)(b + 5))[i] > ' '; i++) n->name[i] = ((char *)(b + 5))[i];
+            for (i = 0; i < LEAF - 1 && ((u8 *)(b + 5))[i] > ' '; i++) n->name[i] = ((char *)(b + 5))[i];
+            if (i > 11 && (i = (i - 11) * 16) > d->wide) d->wide = i;
         }
         if ((int)r[4] < 0) break;
         if (!r[3]) break;
@@ -119,7 +129,7 @@ static char *path_of(char *to, const dir *d, const entry *e)
 
 static void cell(const dir *d, int *w, int *h)
 {
-    *w = d->shown == LARGE ? 192 : d->shown == SMALL ? 240 : 1040;
+    *w = (d->shown == LARGE ? 192 : d->shown == SMALL ? 240 : 1040) + d->wide;
     *h = d->shown == LARGE ? 112 : 44;
 }
 static box place(const dir *d, int i)
@@ -230,6 +240,7 @@ static void close_dir(dir *d)
     if (F->dragged == d) F->dragged = 0;
     if (F->boxed == d) F->boxed = 0;
     if (F->saving == d) F->saving = 0;
+    give_back(d->e);
     give_back(d);
 }
 
@@ -243,7 +254,7 @@ static void boot(const char *app)
     for (const char *s = app; *s; s++) if (*s == '.') q = s + 1;
     for (u32 i = 0; i < F->booted_end; i += str_len(F->booted + i) + 1)
         if (same(F->booted + i, q)) return;
-    if (F->booted_end + 12 < sizeof F->booted)
+    if (F->booted_end + LEAF < sizeof F->booted)
         F->booted_end = add(F->booted + F->booted_end, q) - F->booted + 1;
     p = add(add(add(p, "Run "), app), ".!Boot");
     r[0] = 5; r[1] = (u32)F->line + 4;
@@ -274,13 +285,14 @@ static void new_dir(const char *path)
     d->sorted = F->sorted;
     d->across = CELLS;
     e = read_dir(d);
-    if (e) { give_back(d); complain(e); return; }
+    if (e) { give_back(d->e); give_back(d); complain(e); return; }
     cell(d, &w, &h);
     n = 0;
     for (dir *o = F->dirs; o; o = o->next) n++;
     x = 80 + n % 6 * 48;
     y = 900 - n % 6 * 48;
-    if (d->shown == FULL) d->across = 1;
+    if (d->across * w > 1120) d->across = 1120 / w;     /* long names */
+    if (d->shown == FULL || !d->across) d->across = 1;
     h = rows(d) * h + 8;
     if (h < 120) h = 120;
     if (h > 460) h = 460;
@@ -292,7 +304,7 @@ static void new_dir(const char *path)
             (u32)d->path, ~0u, PATH, 0 };
         changed_look(LOOK_DIRECTORY, block, 1);
         d->window = wimp(1, 0, block, 0, 0);
-        if (d->window == ~0u) { give_back(d); return; }
+        if (d->window == ~0u) { give_back(d->e); give_back(d); return; }
         d->next = F->dirs;
         F->dirs = d;
         mem_copy(b + 1, block, 28);
@@ -312,7 +324,7 @@ static void sprite_name(const entry *e, int small, char *name)
 {
     static const char hex[] = "0123456789abcdef";
     u32 t = type_of(e);
-    char full[16];
+    char full[LEAF + 4];
     if (t == 0x2000) {
         char *p = small ? add(full, "sm") : full;
         p = add(p, e->name);
@@ -392,11 +404,11 @@ static void draw_entry(const dir *d, int i)
     if (d->shown == LARGE) ic.flags = (ic.flags & ~I_VCENTRE) | I_HCENTRE;
     if (d->shown == LARGE) { ic.b.y0 += 4; ic.b.y1 -= 4; }
     else ic.b.x0 += 8;
-    if (d->shown == FULL) ic.b.x1 = ic.b.x0 + 232;
+    if (d->shown == FULL) ic.b.x1 = ic.b.x0 + 232 + d->wide;
     wimp(0x22, 0, &ic, 0, 0);
     if (d->shown == FULL) {
         char text[40];
-        int x = F->block[1] - F->block[5] + b.x0, y = F->block[4] - F->block[6] + b.y1 - 6;
+        int x = F->block[1] - F->block[5] + b.x0 + d->wide, y = F->block[4] - F->block[6] + b.y1 - 6;
         text_at(x + 256, y, text, access_text(text, e->attributes) - text, 7);
         int n = size_text(text, e->length) - text;
         if (e->type == 1) text_at(x + 464 - n * 16, y, text, n, 7);
@@ -621,7 +633,7 @@ static void info_menu(const dir *d, int i)
 static void open_menu(dir *d, int i, int x, int y)
 {
     maker m, s;
-    char text[40];
+    char text[LEAF + 16];
     const char *kind = 0;
     int n;
     if (i >= 0 && !selected(d)) { select(d, i, 1); F->menu_only = 1; }
@@ -637,9 +649,9 @@ static void open_menu(dir *d, int i, int x, int y)
         type_text(F->type_name, type_of(&d->e[i]));
         info_menu(d, i);
         menu_start(&s, F->copy, 32, "Copy as");
-        menu_writable(&s, F->copy_name, 11, "A~ ");
+        menu_writable(&s, F->copy_name, LEAF, "A~ ");
         menu_start(&s, F->rename, 32, "Rename as");
-        menu_writable(&s, F->new_name, 11, "A~ ");
+        menu_writable(&s, F->new_name, LEAF, "A~ ");
         menu_start(&s, F->type, 32, "Type");
         menu_writable(&s, F->type_name, 9, "A~ ");
         F->flags = d->e[i].attributes;
@@ -660,7 +672,7 @@ static void open_menu(dir *d, int i, int x, int y)
         }
     }
     menu_start(&s, F->create, 32, "New dir");
-    menu_writable(&s, F->dir_name, 11, "A~ ");
+    menu_writable(&s, F->dir_name, LEAF, "A~ ");
     add(F->dir_name, "Directory");
     menu_start(&m, F->menu, MENU_WORDS, "Filer");
     menu_item(&m, 0, F->display, "Display");
@@ -982,9 +994,9 @@ static void message(u32 *b)
         if (!(d = dir_of(b[5]))) return;
         F->saving = d;
         {
-            char name[16];
+            char name[LEAF];
             int n = text_length((char *)(b + 11));
-            if (n > 10) n = 10;
+            if (n > LEAF - 1) n = LEAF - 1;
             mem_copy(name, b + 11, n);
             name[n] = 0;
             char *end = add(add(add((char *)(b + 11), d->path), "."), name);
@@ -1034,8 +1046,8 @@ void filer_task(void)
     }
     show_ram_disc();
     make_access();
-    for (;;) {                                  /* Service_StartFiler: tasks of its own */
-        u32 r[11] = { filer_handle };
+    for (i = 0; i < 16; i++) {                  /* Service_StartFiler: tasks of its own */
+        u32 r[11] = { filer_handle };           /* one that fails asks again and again */
         if (!service(0x4B, r)) break;
         start_task((const char *)r[0], 0);
     }
