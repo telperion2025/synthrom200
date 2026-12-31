@@ -678,7 +678,7 @@ C_CHECKS = [
     ('CModCall error', ['An error from CModule']),
     ('CModRun one', ['C module program passed 3', 'the end of CModRun']),
     ('CModCall', ['C module calls passed 6']),
-    ('modules', ROM_MODULES + [re.compile(' 30 .* CModule')]),
+    ('modules', ROM_MODULES + [re.compile(' 30 .* CModule')], None),
     # the library is unpacked into the module area: it stays there after a soft
     # reset, and is unpacked again after a hard one, if there is room
     ('<Soft-reset><Stop>', [re.compile('.+')], None),
@@ -686,7 +686,7 @@ C_CHECKS = [
     ('CText', ['C text passed 83']),
     ('rmkill CModule', []),
     ('<Hard-reset><Stop>', [re.compile('.+')], None),
-    (['BASIC', 'SYS "OS_Module",6,,,80000', 'QUIT'], [re.compile('.+')], None),
+    (['BASIC', 'SYS "OS_Module",6,,,80000', 'QUIT'], [re.compile('.+')] * 6, None),
     ('CText', ['No room in module area']),
     ('<Hard-reset><Stop>', [re.compile('.+')], None),
     ('CMath', ['C maths passed 113']),
