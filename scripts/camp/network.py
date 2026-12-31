@@ -8,7 +8,7 @@ server, typed commands and the network's icon.  About a minute.
 It needs what scripts/arculator-test.sh makes, and the ports of the stations
 254, 235 and 21 to 25 (econet/README.md).
 """
-import glob, os, re, shutil, subprocess, sys, tempfile, threading, time
+import glob, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback
 import camp
 from PIL import Image
 
@@ -22,6 +22,12 @@ def check(what, ok, seen=''):
 def machine(cfg, tag, station, display):
     s = camp.Session(cfg, tag=tag, cards={0: ('econet', {'station': str(station)})}, display=display)
     s.boot(wait=8)
+    end = time.time() + 30                      # keys typed before the prompt can be lost
+    while [r.rstrip() for r in s.snap()[1]][-1:] != ['*']:
+        if time.time() > end:
+            s.close()
+            raise RuntimeError(f'{tag}: no prompt after the start')
+        time.sleep(0.5)
     return s
 
 def command(s, line, limit=20, until=lambda rows: rows[-1] == '*'):
@@ -226,6 +232,14 @@ def desktop():
     finally:
         s.close()
 
+def part(f, *args):
+    """Runs it in a thread of its own, where an exception would only be printed"""
+    try:
+        f(*args)
+    except Exception as e:
+        traceback.print_exc()
+        check(f'the part {f.__name__}{args[1:2]} came to its end', False, repr(e))
+
 def main():
     subprocess.run(['sh', f'{ROOT}/scripts/econet-card.sh', camp.ARC], check=True)
     with tempfile.TemporaryDirectory() as folder:
@@ -242,7 +256,7 @@ def main():
         try:
             time.sleep(1)
             card(folder)
-            parts = [threading.Thread(target=f, args=a) for f, a in
+            parts = [threading.Thread(target=part, args=(f, *a)) for f, a in
                      ((desktop, ()), (commands, (share,)),
                      (typed, ('a3000_4m_arm3', 'net-settings', 25, ':75', SETTINGS)), (two, ()))]
             for t in parts:
