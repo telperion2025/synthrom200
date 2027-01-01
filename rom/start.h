@@ -282,7 +282,7 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     L("st_run_place");
     I(A_LDRB_POST(0, 1, 1));
     I(A_CMP_IMM(0, ':'));
-    BEQ("st_run_here");
+    BEQ("st_run_colon");
     I(A_CMP_IMM(0, 0));
     BNE("st_run_place");
     I(A_LDRB(0, 4, 0));
@@ -302,6 +302,26 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_MOV_IMM(0, 0));
     I(A_STRB(0, 1, 0));
     B("st_run_try");
+    /* "Lib:Name": Lib$Path says in which places, if there is one. */
+    L("st_run_colon");
+    I(A_SUB_REG(2, 1, 4));
+    I(A_CMP_IMM(2, 50));
+    BHS("st_run_here");
+    I(A_MOV_REG(10, 1));
+    I(A_MOV_REG(2, 4));
+    OW(1, OW_NAME);
+    L("st_run_lib");
+    I(A_LDRB_POST(0, 2, 1));
+    I(A_CMP_IMM(0, ':'));
+    I(COND_NE(A_STRB_POST(0, 1, 1)));
+    BNE("st_run_lib");
+    COPYTEXT(1, "$Path");
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 1, 0));
+    CALL("st_variable");
+    I(COND_EQ(A_MOV_REG(4, 10)));
+    OW(10, OW_RESULT);
+    BEQ("st_run_try");
     L("st_run_here");
     I(A_MOV_IMM(10, 0));
     /* The place at r10 and the name at r4 make W_B. */
@@ -457,6 +477,7 @@ static void emit_start(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
         { 0xEB, "st_type_obey", "Obey %*0" },
         { 0xEA, "st_type_desktop", "Desktop -File %0" },
         { 0xED, "st_type_palette", "WimpPalette %0" },
+        { 0xF7, "st_type_font", "Print %*0" },  /* characters, as VDU codes */
         { 0xFA, "st_type_module", "RMRun %*0" },
         { 0xFB, "st_type_basic", "BASIC -quit \"%0\" %*1" },
         { 0xFE, "st_type_exec", "Exec %*0" },

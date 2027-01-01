@@ -46,7 +46,7 @@ HIMEM=PAGE+150*1024
 SYS "Wimp_Initialise",200,&4B534154,"BReal"
 SYS "Wimp_SlotSize",HIMEM-&8000,-1
 SYS "OS_ReadMemMapInfo" TO p%
-s%=FNarea(2):PROCn("the screen",s%,FNscreen):SYS "OS_ReadDynamicArea",2 TO a%:PROCn("where",a%,(1<<25)-s%):PROCn("&164",!&164,a%)
+s%=FNarea(2):PROCn("the screen",s%,FNscreen):SYS "OS_ReadDynamicArea",2 TO a%:PROCn("where",a%,(1<<25)-s%):PROCn("&164",!&164,a%):PROCn("&10C0",!&10C0,a%)
 SYS "OS_ChangeDynamicArea",2,-2*p% TO ,m%:PROCn("smaller",m%,2*p%):PROCn("so much",FNarea(2),s%-2*p%):PROCn("known",FNscreen,s%-2*p%)
 MODE 0:PRINT TAB(0,31)"Q";:PROCn("still shows",FNchar,ASC"Q")
 SYS "OS_ChangeDynamicArea",2,2*p% TO ,m%:PROCn("larger",m%,2*p%):PROCn("all",FNarea(2),s%):PROCn("kept",FNchar,ASC"Q")
@@ -78,7 +78,7 @@ PROCn("list",!code%,&E92D400F)
 SYS "OS_Claim",6,bytev,0:SYS "OS_Claim",6,bytev,4:x%=POS:VDU 32,32:PROCn("rest of a vector",POS-x%,2):PROCn("passed on",!before>1 AND !before=!after,TRUE)
 SYS "OS_Release",6,bytev,0:SYS "OS_Release",6,bytev,4
 SYS "Sound_Configure",0,0,0,player,0 TO ,,,x%:T%=TIME:REPEAT UNTIL TIME>T%+20:SYS "Sound_Configure",0,0,0,x%,0:PROCn("sound handler",!fills>1,TRUE)
-SYS "OS_Module",18,"SoundDMA" TO ,,,,x%:PROCn("sound buffer",x%!12>=&1C02000 AND x%!12<&1C04000 AND x%?19<4,TRUE)
+SYS "OS_Module",18,"SoundDMA" TO ,,,,x%:PROCn("sound buffer",x%!12>=&1F06000 AND x%!12<&1F08000 AND x%?19<4,TRUE)
 PROCn("chosen",FNor("")="none",TRUE):PROCn("and else",FNor("x")="x",TRUE)
 *Set 3$Real abc
 SYS "OS_GSTrans","<3$Real>d",q%,99 TO ,,l%:q%?l%=13:PROCn("digit first",$q%="abcd",TRUE):*Unset 3$Real

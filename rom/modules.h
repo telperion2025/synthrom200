@@ -1174,6 +1174,75 @@ static void emit_modules(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pc
     I(A_ADD_IMM(6, 8, 16));
     RET();
 
+    /* A variable is next in the command line, and what comes before it has been
+     * copied to R2_EXPAND up to r5.  If that is the name of a command, as in
+     * "Run<Obey$Dir>.File", it ends there: a space follows it.  The beginning of
+     * a file name stays as it is.  Uses r0-r2. */
+    L("cli_word");
+    PUSH(0x41D8u);
+    I(A_MOV_IMM(4, R2_EXPAND & 0xFF00u));
+    I(A_ADD_IMM(4, 4, R2_EXPAND & 0xFFu));
+    I(A_CMP_R(4, 5));
+    BEQ("cli_word_end");
+    I(A_MOV_REG(1, 4));
+    L("cli_word_letter");
+    I(A_LDRB_POST(0, 1, 1));
+    I(A_ORR_IMM(0, 0, 0x20));
+    I(A_SUB_IMM(0, 0, 'a'));
+    I(A_CMP_IMM(0, 25));
+    I(COND_HI(A_CMP_IMM(0, ('_' | 0x20) - 'a')));
+    BHI("cli_word_end");
+    I(A_CMP_R(1, 5));
+    BLO("cli_word_letter");
+    I(A_MOV_IMM(0, 0));
+    I(A_STRB(0, 5, 0));
+    for (int i = 0; i < 4; i++) {
+        I(A_LDRB(0, 4, (uint32_t)i));
+        if (i < 3) I(A_ORR_IMM(0, 0, 0x20));
+        I(A_CMP_IMM(0, (uint8_t)"run"[i]));
+        if (i < 3) BNE("cli_word_table");
+    }
+    BEQ("cli_word_found");
+    L("cli_word_table");
+    ROMADDR(6, CM_TABLE);
+    I(A_MOV_IMM(7, CM_FIRST_OS));
+    L("cli_word_next");
+    I(A_MOV_REG(1, 4));
+    I(A_MOV_REG(2, 6));
+    CALL("md_match");
+    BEQ("cli_word_found");
+    I(A_MOV_IMM(1, 2));                         /* its name and syntax */
+    L("cli_word_skip");
+    I(A_LDRB_POST(0, 6, 1));
+    I(A_CMP_IMM(0, 0));
+    I(COND_EQ(A_SUBS_IMM(1, 1, 1)));
+    BNE("cli_word_skip");
+    I(A_SUBS_IMM(7, 7, 1));
+    BNE("cli_word_next");
+    OW(7, OW_MODULES);
+    L("cli_word_module");
+    I(A_LDR(7, 7, MN_NEXT));
+    I(A_CMP_IMM(7, 0));
+    BEQ("cli_word_end");
+    I(A_LDR(6, 7, MN_COMMANDS));
+    I(A_CMP_IMM(6, 0));
+    BEQ("cli_word_module");
+    L("cli_word_name");
+    I(A_LDRB(0, 6, 0));
+    I(A_CMP_IMM(0, 0));
+    BEQ("cli_word_module");
+    I(A_MOV_REG(1, 4));
+    I(A_MOV_REG(2, 6));
+    CALL("md_match");
+    BEQ("cli_word_found");
+    CALL("md_entry");
+    B("cli_word_name");
+    L("cli_word_found");
+    I(A_MOV_IMM(0, ' '));
+    I(A_STRB_POST(0, 5, 1));
+    L("cli_word_end");
+    POP(0x81D8u);
+
     /* OS_CLI: r4 = a command that the ROM does not have.  If no module has
      * it either, it may be a program. */
     L("md_cli");

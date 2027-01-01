@@ -249,6 +249,8 @@ static void emit_commands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *p
     I(A_CMP_IMM(0, 0x20));
     I(COND_HI(A_CMP_IMM(0, '"')));              /* *Load"name" */
     BLS("cm_found");
+    I(A_CMP_IMM(0, '<'));                       /* *Echo<name> */
+    BEQ("cm_found");
     I(A_CMP_IMM(6, cm_n_fx));                   /* "*FX15" and the like */
     I(COND_NE(A_CMP_IMM(6, cm_n_key)));
     I(COND_NE(A_CMP_IMM(6, cm_n_opt)));
