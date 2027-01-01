@@ -1362,8 +1362,12 @@ def reading():
                          'FscRam': progs.fscram()}, option=2)
     res += starts('a3000_1m', SDISC)
 
+    return res
+
+def languages():
+    """The programs in BASIC and in C, and the sound that Arculator plays."""
     mkadfs.build(BDISC, basic_disc())
-    res += session('a3000_1m', BDISC, 'basic', BASIC_CHECKS)
+    res = session('a3000_1m', BDISC, 'basic', BASIC_CHECKS)
 
     ok, got = heard('a3000_1m', BDISC)
     res.append(dict(cmd='two notes heard from Arculator', ok=ok, out=got))
@@ -1790,9 +1794,9 @@ def host_sessions():
     add('a file dragged into another window of the desktop', got.get('Sub/Numbers,ffd') == numbers, sorted(got))
     return res
 
-PARTS = dict(reading=reading, discs=discs, modes=modes, commands=commands, redirecting=redirecting,
-             lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards, newmap=newmap, filecores=filecores,
-             fonts=fonts, hostfs=hostfs)
+PARTS = dict(reading=reading, languages=languages, discs=discs, modes=modes, commands=commands,
+             redirecting=redirecting, lowlevel=lowlevel, serial=serial, system=system, cards=expansion_cards,
+             newmap=newmap, filecores=filecores, fonts=fonts, hostfs=hostfs)
 
 def main():
     """All, or the parts that are named.  CI runs them on machines of their own."""
