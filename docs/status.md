@@ -160,6 +160,7 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   `OS_SetCallBack` work. The events are 0 to 7, 10, 11 and 12: buffers, characters, vertical sync, interval
   timer, Escape, serial port, mouse buttons, keys and the bar of the sound
   system. Event 6 (Escape) comes in place of the call of the escape handler.
+  `OS_Byte` 14 and 13 count how often an event was enabled, and the end of a program changes nothing in that.
 - **Modules** (`rom/modules.h`): relocatable modules (type FFA) load from
   disc into the heap. `*RMLoad`, `*RMRun`, `*RMKill`, `*RMReInit`, `*RMClear`,
   `*RMEnsure`, `*Modules` and `*Help <name>` work, and so do `OS_Module` 0-16 and 18-20, extra instances (`Name%Other`), module commands with their parameter

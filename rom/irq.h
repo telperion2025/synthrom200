@@ -126,7 +126,8 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     RET();
 
     /* Starts or restarts interrupts, in SVC mode with IRQs off.  Forgets the
-     * routines of a program that has ended.  Keeps all registers. */
+     * routines of a program that has ended, but leaves the events that are
+     * enabled: modules need theirs.  Keeps all registers. */
     L("iq_start");
     PUSH(0x5FFFu);
     IQ(4);
@@ -138,8 +139,6 @@ static void emit_irq(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_STR(0, 4, IQ_BUSY));
     I(A_STR(0, 4, IQ_CALL));
     I(A_STR(0, 4, IQ_ESCAPE));
-    I(A_MOV_IMM(3, 0x1A00));
-    I(A_STR(0, 3, EVENT_MASK));
     I(A_ADD_IMM(5, 4, IQ_TICKERS));
     I(A_MOV_IMM(6, IQ_NTICK));
     L("iq_start_ticker");

@@ -66,6 +66,7 @@ def two():
         rows = [r.rstrip() for r in b.snap()[1]]
         check('NetTest: the other machine', 'user call: yes, packet: yes, sent: yes, system call: yes' in rows
               and 'Written by the other: hey' in rows, rows)
+        notify(a, b)
     finally:
         a.close()
         b.close()
@@ -198,6 +199,20 @@ class Desk:
         self.s._x('mouseup', str(button))
         time.sleep(wait)
 
+    def reads(self, text, name=None):
+        """Is the text somewhere, in black?"""
+        im = self.picture(name).convert('L')
+        rows = [''.join('.#'[v < 60] for v in im.crop((0, y, im.width, y + 1)).tobytes()) for y in range(im.height)]
+        shape = {ch: cell for cell, ch in camp.FONTMAP.items()}
+        want = [''.join(shape[ch][line] for ch in text) for line in range(8)]
+        for y in range(im.height - 15):
+            x = rows[y].find(want[0])
+            while x >= 0:
+                if all(rows[y + 2 * i].startswith(w, x) for i, w in enumerate(want)):
+                    return True
+                x = rows[y].find(want[0], x + 1)
+        return False
+
     def lit(self, box, colour):
         im = self.picture().crop(box).tobytes()
         return sum(im[i:i + 3] == bytes(colour) for i in range(0, len(im), 3))
@@ -205,7 +220,7 @@ class Desk:
 BACK, WINDOW, FOLDER, YELLOW = (85, 85, 85), (212, 212, 212), (233, 233, 170), (233, 233, 170)
 ICON, INSIDE = (74, 475), (40, 60, 420, 230)
 def item(n):                                    # of the menu
-    return 66, 348 + 22 * n
+    return 66, 326 + 22 * n
 
 def desktop():
     s = machine('a3000_2m', 'net-desktop', 24, ':74')
@@ -225,12 +240,49 @@ def desktop():
         d.click(*item(1), wait=2.5)             # FS list
         check('the list of servers', d.lit((200, 195, 490, 260), WINDOW) > 5000, 'nothing is there')
         d.click(*ICON, button=2)
-        d.click(*item(4), wait=2)               # Bye
+        d.click(*item(5), wait=2)               # Bye
         d.picture('bye')
         check('Bye closes the window', d.lit((40, 60, 190, 190), BACK) == 150 * 130, 'something is there')
         check('the emulator goes on', s.alive())
     finally:
         s.close()
+
+def note(s, d, station, text, name):
+    """Sends it with Notify in the menu"""
+    d.click(*ICON, button=2)
+    d.click(*item(3))
+    check(f'{name}: the box of Notify', d.reads('Station') and d.reads('Message'), 'nothing is there')
+    s.type(station)
+    s.tap('Return')
+    s.type(text)
+    d.picture(f'{name}-box')
+    s.tap('Return')
+    time.sleep(4)
+
+def notify(a, b):
+    """Two machines with Notify: to a prompt, to the desktop and to nobody"""
+    d = Desk(a)
+    note(a, d, '22', 'hello there', 'notify-prompt')
+    rows = [r.rstrip() for r in b.snap()[1]]
+    check('Notify: at a prompt it is typed', '* -- 21: hello there --' in rows, rows)
+    for _ in '-- 21: hello there --':
+        b.tap('BackSpace')
+    e = Desk(b)
+    note(a, d, '22', 'Hello, this is a longer one: it has more than the box can show.', 'notify-desktop')
+    check('Notify: in the desktop it is in a box', e.reads('Message from station 21', 'notify-arrived')
+          and e.reads('Hello, this is') and e.reads('can show.') and not e.reads('--'), 'not that text')
+    check('Notify: the sender has no error', not d.reads('OK'), 'a box is there')
+    b.tap('Return')
+    time.sleep(1)
+    check('Notify: Return closes it', not e.reads('OK'), 'it is still there')
+    note(b, e, '21', 'And back', 'notify-back')
+    check('Notify: the other way', d.reads('Message from station 22', 'notify-answered') and d.reads('And back'),
+          'not that text')
+    a.tap('Return')
+    time.sleep(1)
+    note(a, d, '99', 'x', 'notify-nobody')
+    time.sleep(4)
+    check('Notify: to nobody is an error', d.reads('Station 99 not', 'notify-failed'), 'not that text')
 
 def part(f, *args):
     """Runs it in a thread of its own, where an exception would only be printed"""
