@@ -13,6 +13,8 @@ Arculator has no Econet of its own, so the card is still needed: it is the cable
 
 You need a copy of Arculator that you compiled, with its source, a C compiler and Python 3.
 On a Mac, `xcode-select --install` provides the last two.
+Arculator itself is configured there with `--enable-wx-main-window`, and version 2.2 needed
+changes to its window, keyboard and mouse code, which are not in this project.
 
 1. Compile the card into the folder of Arculator that has `podules/` in it:
 
@@ -90,7 +92,8 @@ cannot read or change the memory of the emulated machine, as stations here can (
 
 Not there: Notify in the menu; halting and continuing another machine; bridges. Bye closes
 the windows of `&` and `$`, but not those of directories in them. They were only tried with
-this ROM in Arculator on Linux, not on a Mac yet.
+this ROM in Arculator, on Linux and on an Intel Mac. On the Mac that was the card's test, NetTest
+between two machines, some commands, and logging on with the icon, with simulated mouse movements.
 
 ## How it is made
 
