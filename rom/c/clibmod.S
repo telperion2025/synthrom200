@@ -1,47 +1,11 @@
 @ SPDX-License-Identifier: Apache-2.0
-@ clibmod.S - the Shared C Library's module header, its tables of entries, and
-@ what cannot be written in C: see clib.h.
+@ clibmod.S - the Shared C Library: its tables of entries, and what cannot be
+@ written in C: see clib.h.  The module's header is in librarymod.S.
         .syntax unified
         .arch   armv2
         .arm
-        .section .modules, "a"
-        .word   clib_module
-
         .text
         .align  2
-clib_module:
-        .word   0
-        .word   0
-        .word   0
-        .word   0
-        .word   title - clib_module
-        .word   help - clib_module
-        .word   0
-        .word   0x80680
-        .word   swi_entry - clib_module
-        .word   names - clib_module
-        .word   0
-title:  .asciz  "SharedCLibrary"
-help:   .asciz  "Shared C Library\t3.75 (25 Dec 2026) synthrom200"
-names:  .asciz  "SharedCLibrary"
-        .asciz  "LibInitAPCS_A"
-        .asciz  "LibInitAPCS_R"
-        .asciz  "LibInitModule"
-        .byte   0
-        .align  2
-
-@ r11 = 0-2: r0-r9 go to and come from the stack.
-swi_entry:
-        stmfd   sp!, {r0-r9, lr}
-        mov     r0, r11
-        mov     r1, sp
-        bl      ck_connect
-        cmp     r0, #0
-        strne   r0, [sp]
-        ldmfd   sp!, {r0-r9, lr}
-        orrsne  pc, lr, #0x10000000
-        bicseq  pc, lr, #0x10000000
-
 @ Calls the C function c_name with an APCS frame and at least 1.4K of stack.
         .macro  frame size
         mov     ip, sp

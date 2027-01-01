@@ -7,11 +7,15 @@
  * of chunks.  An extension ROM is the same without the interrupts, with 64K of
  * bytes and "ExtnROM0" as its last ones.  One of the chunks can be a loader: code that reaches the rest of its
  * memory, the code space, which starts with more of that list.
+ *
+ * The Econet card of ../../econet has no code: its modules are packed in this ROM
+ * (librarymod.S), and here they are as if they were at the end of its list.
  */
 #include "kernel.h"
 #include "command.h"
 #include "hooks.h"
 #include "podule.h"
+#include "library.h"
 
 enum { CARDS = 4, CLAIMS = 12, SPACE = 0x1000, TITLE = 4 };
 enum { EXTENSION = CARDS };                     /* a ROM like a card, at the end of the memory map */
@@ -44,6 +48,8 @@ static struct cards {                           /* in the module area, or 0 */
     char name[48];
 } *W __attribute__((section(".kernel_bss")));
 typedef struct { u32 type, size, at, in_code; } chunk;
+enum { IN_CODE = 1, IN_ROM_PACKED };            /* chunk.in_code; at = its number in library.h */
+static const char packed_names[][12] = { "Econet", "NetFS", "NetPrint", "NetStatus", "NetFiler" };
 
 static err room(void)
 {
@@ -105,6 +111,7 @@ static err fetch(u32 slot, u32 in_code, u32 at, u32 n, void *to)
 {
     u8 *p = to;
     err e;
+    if (in_code == IN_ROM_PACKED) { unpack(at, to); return 0; }
     if (in_code) return code_bytes(slot, 0, at, n, p);
     if (at > ROOM(slot) || n > ROOM(slot) - at) return out_of_range;
     if ((e = settle(slot))) return e;
@@ -140,8 +147,15 @@ static err find_chunk(u32 slot, u32 n, chunk *c)
             break;
         }
         if (c->in_code || !W || !W->card[slot].loader) break;
-        c->in_code = 1;
+        c->in_code = IN_CODE;
         at = 0;
+    }
+    if (!c->type && !c->in_code && n < PACKED_END - PACKED_NET && raw(slot, 3) == 0x45 && raw(slot, 4) == 0x4E
+        && raw(slot, 5) == 0x59 && raw(slot, 6) == 0x53) {      /* identity() has made them readable */
+        c->type = MODULE;
+        c->in_code = IN_ROM_PACKED;
+        c->at = PACKED_NET + n;
+        c->size = packed_size(c->at);
     }
     return 0;
 }
@@ -176,6 +190,13 @@ static err module_text(u32 slot, chunk *c, u32 word)
     err e = room();
     if (e) return e;
     W->name[0] = 0;
+    if (c->in_code == IN_ROM_PACKED) {
+        const char *s = packed_names[c->at - PACKED_NET];
+        at = str_len(s) + 1;
+        mem_copy(W->name, s, at);
+        if (word != TITLE) mem_copy(W->name + at - 1, "\t1.00 (30 Dec 2026)", 20);
+        return 0;
+    }
     if (c->size < 32 || (e = fetch(slot, c->in_code, c->at + 4 * word, 4, &at))) return e;
     for (i = 0; at && at + i < c->size && i < sizeof W->name - 1; i++) {
         if ((e = fetch(slot, c->in_code, c->at + at + i, 1, W->name + i))) return e;

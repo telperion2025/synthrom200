@@ -34,8 +34,6 @@ jobs:
           diff -r /tmp/clib scripts/camp/clib/bin
           mkdir /tmp/fs && sh scripts/camp/fs/build.sh /tmp/fs
           diff -r /tmp/fs scripts/camp/fs/bin
-          sh econet/build.sh /tmp/rom.inc
-          cmp /tmp/rom.inc econet/rom.inc
       - name: Generator sanitizer smoke test
         env:
           ASAN_OPTIONS: detect_leaks=0

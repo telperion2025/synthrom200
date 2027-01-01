@@ -60,7 +60,7 @@ It is far from a complete RISC OS 2.00: see
 ```text
 rom/          ROM generator (mksynthrom.c, oscalls.h), assembler helper
               (asm.h) and its unit tests, expected ROM hash
-econet/       a virtual network for Arculator: a card with the network modules, and
+econet/       a virtual network for Arculator: the network modules, a card, and
               a file and printer server that shares a folder of your computer
 scripts/      Arculator test driver and its expected markers
 docs/         status, gap backlog, reconstruction rules, licence inventory

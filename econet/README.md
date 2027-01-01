@@ -5,8 +5,9 @@ machines in Arculator, and a file and printer server, `server.py`, which shares 
 of your computer with them. No hardware is involved, and nothing leaves your computer
 unless you say so.
 
-RISC OS 2 had its network modules in the ROM. Here they are in the ROM of the card,
-since the main ROM has no room for them, so a machine without the card has no network.
+As in RISC OS 2 the network modules are in the main ROM, packed. They are unpacked into
+memory, about 70K, when a machine starts with the card, and take no memory without it.
+Arculator has no Econet of its own, so the card is still needed: it is the cable.
 
 ## Using it
 
@@ -93,8 +94,10 @@ this ROM in Arculator on Linux, not on a Mac yet.
 
 ## How it is made
 
-`card.c` is the card. `loader.S` and the modules (`*.S` and `*.c`) are compiled by `build.sh`
-into `rom.inc`, which is kept here so that the card needs only a C compiler. All was written
+`card.c` is the card, and has no code for the emulated machine. The modules (`*.S` and `*.c`)
+are compiled by `build.sh`, which `rom/c/build.sh` calls, and packed into the main ROM
+(`rom/c/pack.c`). The ROM knows the card by its identity. A card and a ROM have to be from
+the same version of this project: an older card brings its own modules. All was written
 from public descriptions of RISC OS 2, AUN and the servers' protocols, not from Acorn's code.
 
 `python3 scripts/camp/network.py` tests everything in about a minute and a half: `cardtest.c`

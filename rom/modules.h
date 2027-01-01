@@ -107,7 +107,7 @@ static const struct { uint32_t at, end; const uint32_t *code; size_t size; } c_p
     { CI_HIGH, 0x80000u, c_high, sizeof c_high }, { CI_GAP1, 0x72000u, c_gap1, sizeof c_gap1 },
     { CM_TABLE_END, 0x78000u, c_gap2, sizeof c_gap2 }, { 0x789C0u, 0x79000u, c_gap3, sizeof c_gap3 },
     { 0x72100u, 0x74400u, c_gap4, sizeof c_gap4 },
-    { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 }, { 0x74E00u, 0x75000u, c_gap6, sizeof c_gap6 },
+    { 0x7A900u, 0x7BA00u, c_gap5, sizeof c_gap5 },
     { 0x75A20u, 0x75E00u, c_gap7, sizeof c_gap7 }, { 0x76100u, 0x76400u, c_gap8, sizeof c_gap8 },
     { OC_ERRORS_END, OC_DEFAULT, c_gap9, sizeof c_gap9 } };
 static void md_c_image(uint32_t *rom, uint32_t end)
