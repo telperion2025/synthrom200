@@ -733,7 +733,7 @@ static void check_layout(void)
         { "error block",     0x1A00u, 0x40u },
         { "mouse state",     0x1A80u, 0x20u },
         { "event state",     0x1AA0u, 0x10u },
-        { "C02 scratch",     0x1AC0u, 0x40u },
+        { "event counts",    0x1AC0u, 0x20u },
         { "C02 OS_Word",     0x1F00u, 0x10u },
         { "screen address",  0x10C0u, 0x04u },  /* for programs that look there */
         { "expand buffer",   R2_EXPAND, R2_EXPAND_SIZE },
@@ -1500,6 +1500,9 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_IMM(0, 0);          pc += 4;
     *c++ = A_STR(0, 4, 0x20);        pc += 4;   /* 0x1AA0 event mask = 0 */
     *c++ = A_STR(0, 4, 0x24);        pc += 4;   /* 0x1AA4 event counter = 0 */
+    for (uint32_t n = 0x40; n < 0x60; n += 4) {     /* 0x1AC0: how often events are enabled */
+        *c++ = A_STR(0, 4, n);       pc += 4;
+    }
 
     /* Seed a 256-byte CMOS RAM file with the *Configure defaults; the clock
      * registers mirror the seeded date so a raw read is self-consistent. */
@@ -3172,21 +3175,35 @@ static void build_rom200_boot(uint32_t *rom, const char *banner)
     *c++ = A_MOV_REG(1, 2); pc += 4;
     *c++ = A_MOV_IMM(2, 0); pc += 4;
     ra_branch(&ra, "i_osb_estat_done", 0xEA000000u, rom, &c, &pc);
-    /* OS_Byte 13/14: disable/enable event R1 via a bitmask at 0x1AA0. */
+    /* OS_Byte 13/14: disable/enable event R1.  How often it was enabled is
+     * counted in a byte at 0x1AC0 + R1; the bits at 0x1AA0 say which counts are
+     * not 0.  R1 comes back as the count before. */
     uint32_t osb_ev_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
     *c++ = A_MOV_IMM(3, 0x1A);      pc += 4;
     *c++ = A_MOV_LSL(3, 3, 8);      pc += 4;
     *c++ = A_ADD_IMM(3, 3, 0xA0);   pc += 4;   /* 0x1AA0 mask */
+    *c++ = A_AND_IMM(1, 1, 31);     pc += 4;
     *c++ = A_MOV_IMM(4, 1);         pc += 4;
     *c++ = A_MOV_LSL_REG(4, 4, 1);  pc += 4;   /* bit = 1 << R1 */
-    *c++ = A_LDR(5, 3, 0);          pc += 4;
+    *c++ = A_ADD_IMM(3, 3, 0x20);   pc += 4;   /* 0x1AC0 counts */
+    *c++ = A_ADD_REG(5, 3, 1);      pc += 4;
+    *c++ = A_LDRB(1, 5, 0);         pc += 4;
+    *c++ = A_MOV_REG(2, 1);         pc += 4;
     *c++ = A_CMP_IMM(0, 14);        pc += 4;
     ra_branch(&ra, "i_osb_ev_off", 0x1A000000u, rom, &c, &pc);
-    *c++ = A_ORR_REG(5, 5, 4);      pc += 4;   /* enable: set bit */
+    *c++ = A_CMP_IMM(1, 255);       pc += 4;
+    *c++ = (A_ADD_IMM(2, 1, 1) & 0x0FFFFFFFu) | 0x10000000u; pc += 4; /* NE: one more */
     ra_branch(&ra, "i_osb_ev_store", 0xEA000000u, rom, &c, &pc);
     uint32_t osb_ev_off_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
-    *c++ = A_BIC_REG(5, 5, 4);      pc += 4;   /* disable: clear bit */
+    *c++ = A_CMP_IMM(1, 0);         pc += 4;
+    *c++ = (A_SUB_IMM(2, 1, 1) & 0x0FFFFFFFu) | 0x10000000u; pc += 4; /* NE: one less */
     uint32_t osb_ev_store_pc = ROM_BASE_ADDR + (uint32_t)(c - rom) * 4;
+    *c++ = A_STRB(2, 5, 0);         pc += 4;
+    *c++ = A_SUB_IMM(3, 3, 0x20);   pc += 4;
+    *c++ = A_LDR(5, 3, 0);          pc += 4;
+    *c++ = A_BIC_REG(5, 5, 4);      pc += 4;
+    *c++ = A_CMP_IMM(2, 0);         pc += 4;
+    *c++ = (A_ORR_REG(5, 5, 4) & 0x0FFFFFFFu) | 0x10000000u; pc += 4;
     *c++ = A_STR(5, 3, 0);          pc += 4;
     ra_branch(&ra, "i_osb_ev_done", 0xEA000000u, rom, &c, &pc);
     ra_patch_val(&ra, "i_osb_ev_off", osb_ev_off_pc);

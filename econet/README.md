@@ -58,6 +58,13 @@ The folder's files now appear as `Net::Host.$`, and what is saved there is an or
 Other servers that speak Acorn's AUN protocol work too, but use ports of their own (below).
 It was tried with [aun-filestore](https://github.com/johnhomelan/aun-filestore), which reports files over 64K with the wrong length.
 
+## Messages
+
+Notify in the menu of the network's icon sends a line to another machine: type its station
+number, Return, the message and Return. In the desktop there it comes in a box, and at a prompt
+it is typed, as `-- 21: hello --`, where it can be deleted. A program in the desktop can show
+the messages itself: it acknowledges `Message_Notify` (&40040).
+
 ## Several machines
 
 Each emulated machine takes the first station number that is free, from 1 on; the card's
@@ -88,9 +95,9 @@ cannot read or change the memory of the emulated machine, as stations here can (
 | NetFS | The filing system `Net:`, 13 SWIs, `*Net`, `*FS`, `*ListFS`, `*I am`, `*Logon`, `*Bye`, `*Pass`, `*SDisc`, `*Mount`, `*Free`, `*Configure FS` and `Lib` |
 | NetPrint | The filing system `NetPrint:`, 6 SWIs, `*PS`, `*SetPS`, `*Configure PS` |
 | NetStatus | The hourglass while the network is busy, from `EconetV` |
-| NetFiler | The icon and its menu: Logon, FS list, Open $, Free and Bye |
+| NetFiler | The icon and its menu: Logon, FS list, Open $, Notify, Free and Bye |
 
-Not there: Notify in the menu; halting and continuing another machine; bridges. Bye closes
+Not there: halting and continuing another machine; bridges. Bye closes
 the windows of `&` and `$`, but not those of directories in them. They were only tried with
 this ROM in Arculator, on Linux and on an Intel Mac. On the Mac that was the card's test, NetTest
 between two machines, some commands, and logging on with the icon, with simulated mouse movements.

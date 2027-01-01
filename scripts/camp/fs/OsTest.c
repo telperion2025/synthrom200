@@ -127,6 +127,13 @@ static void handlers(void)
     CHECK(kept[0] == 0x4321 && (regs[15] & PC_BITS) >= 0x6000);
     OK(0x15, 0, none, 0, 0, 0, 0);
     CHECK(r[0] == S(regs) && r[1] == S(called));
+
+    /* An event is on until it was switched off as often as on. */
+    static const struct { u8 call, before; } event[] = { { 14, 0 }, { 14, 1 }, { 13, 2 }, { 13, 1 }, { 13, 0 } };
+    for (i = 0; i < 5; i++) {
+        OK(OS_Byte, event[i].call, 9, 0, 0, 0, 0);
+        CHECK(r[1] == event[i].before);
+    }
 }
 
 /* ---- modules, files and variables ---- */
