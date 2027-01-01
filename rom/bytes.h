@@ -248,6 +248,7 @@ static void emit_bytes(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     I(A_SUB_REG(12, 8, 12));
     I(A_ADD_IMM(12, 12, 0x2000000));
     I(A_STR(12, 10, 0x780 - 0x164) & ~(1u << 23));
+    I(A_STR(12, 10, 0x10C0 - 0x780));
     I(A_ADD_IMM(8, 8, 0x2000000));
     I(A_STR(8, 10, B_SCREEN));
     B("by_bank_end");

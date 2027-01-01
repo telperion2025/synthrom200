@@ -48,7 +48,7 @@ static void memc(u32 a)
 
 /* ---- the memory map ---- */
 
-enum { NOWHERE = 0x1F00 };                      /* for pages not in use */
+enum { NOWHERE = 0x1D00 };                      /* for pages not in use */
 
 static u32 page_word(u32 page, u32 address, u32 protection)
 {
@@ -128,6 +128,30 @@ static void screen_first(void)
     memc(0x3640000 + ((WORD(0x7B0) - 16) >> 2));
 }
 
+/* Puts the buffers of the sound at 0x01F06000: sound.h.  The boot has them in a
+ * page after the stack of SVC mode.  With pages of 8K that page is theirs alone.
+ * Larger ones hold the stack too, which moves to the last page of the application
+ * space: unlike the sound, and the pointer, it need not be below 512K. */
+u32 k_page_at(u32 address);
+static void sound_page(void)
+{
+    u32 shift = k.page_shift, page, last = k.pages - 1, irqs;
+    u8 *const ram = (u8 *)0x2000000;
+    if (shift == 13) {
+        set_page(k_page_at(0x1C02000), 0x1F06000, 1);
+        return;
+    }
+    page = k_page_at(0x1C00000);
+    irqs = irqs_off();                          /* their stack moves as well */
+    swap_pages(ram + (page << shift), ram + (last << shift), 1u << shift,
+               page_word(page, shift == 15 ? 0x1F00000 : 0x1F04000, 1),
+               page_word(last, 0x1C00000, 1));
+    k.map[page] = shift == 15 ? 0x1F00 : 0x1F04;
+    k.map[last] = 0x1C00;
+    mem_copy(ram + (page << shift), ram + (last << shift), 0x1000);  /* the boot test's results */
+    irqs_back(irqs);
+}
+
 /* For the window manager: address ~0 takes the page away. */
 void k_put_page(u32 page, u32 address)
 {
@@ -179,7 +203,8 @@ const oserror *k_read_map(swi_frame *f)
 const oserror *k_set_map(swi_frame *f)
 {
     for (const u32 *e = (const u32 *)f->r0; e[0] != ~0u; e += 3)
-        if (e[0] < k.pages && !(k.map[e[0]] >= 0x1C00 && k.map[e[0]] < 0x1C08)) {  /* the stack */
+        if (e[0] < k.pages && (k.map[e[0]] & ~7) != 0x1C00         /* the stack, */
+            && (k.map[e[0]] & ~7) != 0x1F00) {                      /* the sound */
             if (e[1] >= 0x2000000) set_page(e[0], NOWHERE << 12, 3);
             else set_page(e[0], e[1], e[2] & 3);
         }
@@ -245,9 +270,14 @@ static int signed16(const u8 *b)
 }
 
 /* A shape, in gaps of the memory that ../c/sound.h describes: 8 bytes a row.
- * The hourglass wants the last two one after the other. */
+ * With pages of 32K that is not below 512K, but what is before the buffers of the
+ * sound is.  The hourglass wants the last two one after the other. */
 enum { IMAGE = 256 };
-static u8 *image(u32 n) { return (u8 *)(n ? 0x1C04100 + n * IMAGE : 0x1C06F00); }
+static u8 *image(u32 n)
+{
+    if (k.page_shift == 15) return (u8 *)0x1F00000 + n * IMAGE;
+    return (u8 *)(n ? 0x1C04100 + n * IMAGE : 0x1C06F00);
+}
 
 /* OS_Word 21: b[0] = what to do. */
 void k_word21(u8 *b)
@@ -661,6 +691,7 @@ void k_start(void)
      * DMA, refresh in the flyback and the page size.  OS_UpdateMEMC uses it. */
     WORD(0x114) = 0x036E1500 | (k.page_shift - 12) << 2;
     screen_first();
+    sound_page();
     vdu_fonts_reset();
     sound_reset();
     font_reset();

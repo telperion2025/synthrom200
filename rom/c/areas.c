@@ -187,7 +187,7 @@ static void put_screen(u32 n)
 {
     u32 size = page_size(), i, old = SCREEN_SIZE / size;
     SCREEN_SIZE = n * size;
-    WORD(0x164) = SCREEN_END - n * size;        /* some programs look here */
+    WORD(0x164) = WORD(0x10C0) = SCREEN_END - n * size;     /* some programs look here */
     for (i = 0; i < n; i++) {                   /* never two at one address */
         u32 page = n > old ? i : n - 1 - i;
         k_put_page(page, SCREEN_END - (n - page) * size);

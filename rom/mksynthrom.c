@@ -735,6 +735,7 @@ static void check_layout(void)
         { "event state",     0x1AA0u, 0x10u },
         { "C02 scratch",     0x1AC0u, 0x40u },
         { "C02 OS_Word",     0x1F00u, 0x10u },
+        { "screen address",  0x10C0u, 0x04u },  /* for programs that look there */
         { "expand buffer",   R2_EXPAND, R2_EXPAND_SIZE },
         { "file sector",     OC_BUF, 0x100u },
         { "SWI text",        OC_TEXT, 0x4Cu },
@@ -853,6 +854,7 @@ Lcopy = EH();
     *c++ = A_ADD_IMM(4, 4, 1);  pc += 4;
     EB(0xEA000000u, Lcopy);
 Lexp = EH();                    /* R4 at '<' */
+    oc_to(ra, 0xEB000000u, "cli_word", rom, &c, &pc);
     *c++ = A_ADD_IMM(6, 4, 1);  pc += 4;   /* R6 = name start */
     *c++ = A_MOV_REG(7, 6);     pc += 4;
 Lfind = EH();

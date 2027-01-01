@@ -5,12 +5,14 @@
 #define SOUND_H
 #include "kernel.h"
 
-/* 24K of RAM, which the sound hardware can reach (k_physical).  1.75K of it
- * from 0x01C04000 stays as it is: with small pages it is the start of the
- * physical RAM, where the boot test leaves its results; the shapes of the
- * pointer are in a gap of these, and after WAVES (kernel.c).  The last 1K is the
- * stack of IRQ mode: see ../irq.h. */
-#define BUFFERS    ((u8 *)0x01C02000)                   /* two */
+/* The buffers are where programs that draw the volume look for them: some read
+ * the second one, at 0x01F07000, without asking where it is.  The sound hardware
+ * can reach them (k_physical); kernel.c, sound_page. */
+#define BUFFERS    ((u8 *)0x01F06000)                   /* two */
+/* 16K of RAM.  1.75K of it from 0x01C04000 stays as it is: with small pages it is
+ * the start of the physical RAM, where the boot test leaves its results; the
+ * shapes of the pointer are in a gap of these, and after WAVES (kernel.c).  The
+ * last 1K is the stack of IRQ mode: see ../irq.h. */
 #define LOG_SCALE  ((u8 *)0x01C04700)                   /* 256 bytes: log -> log
                                                          * at the volume */
 #define TO_LOG     ((u8 *)0x01C04800)                   /* 8K: at the volume */

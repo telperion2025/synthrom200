@@ -155,9 +155,21 @@ static void emit_oscommands(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t 
 
     /* ---- system variables ---- */
 
-    /* *Key <n> [<text>] is *Set Key$<n> <text>. */
+    /* *Key <n> [<text>] is *Set Key$<n> <text>.  The text can follow the number
+     * directly: "*Key1MODE 12|M". */
     L("cm_key");
-    CALL("om_number");
+    CALL("om_space");
+    I(A_SUB_IMM(1, 0, '0'));
+    I(A_CMP_IMM(1, 9));
+    BHI("cm_syntax");
+    I(A_MOV_REG(7, 4));
+    CALL("ev_number");
+    I(A_MOV_REG(4, 7));
+    PUSH(0x0001u);
+    CALL("om_space");
+    I(A_CMP_IMM(0, ','));
+    I(COND_EQ(A_ADD_IMM(4, 4, 1)));
+    POP(0x0001u);
     I(A_CMP_IMM(0, 16));
     BHS("cm_syntax");
     WORK(1, W_A);

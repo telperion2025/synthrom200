@@ -1179,6 +1179,7 @@ static void emit_vdu(rom_asm *ra, uint32_t *rom, uint32_t **cp, uint32_t *pcp)
     VIDEO_LIMIT(5);                             /* some programs look here */
     I(A_RSB_IMM(5, 5, 0x2000000));
     I(A_STR(5, 10, 0x780 - 0x164) & ~(1u << 23));    /* &164 */
+    I(A_STR(5, 10, 0x10C0 - 0x780));                 /* and &10C0 */
     I(A_MOV_IMM(5, 1));
     I(A_STR(5, 10, 0x44));
     I(A_MOV_IMM(5, 0));

@@ -137,7 +137,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
 - **Starting things** (`rom/start.h`): a program is looked for along
   `Run$Path` (`,%.`, here and in the library, if it is not set). Naming a
   directory such as `!App` runs its `!Run` file. A file of another type is run
-  by `Alias$@RunType_xxx`; Obey, Command and Text files need no such variable.
+  by `Alias$@RunType_xxx`; Obey, Command, Text and BBC font files need no such
+  variable. `Lib:Name` is looked for along `Lib$Path`. A command can be followed
+  directly by a variable, as in `Run<Obey$Dir>.File`.
   `Alias$Name` makes a command, and `%Name` ignores it. `*Obey` takes `-v`
   and parameters, and sets `Obey$Dir`. Its commands are done before the call
   returns, except when there are so many files inside others that the stack is
@@ -298,7 +300,9 @@ commit with a trace hook, boots the ROM headless and checks, per machine:
   works. Written from the Programmer's Reference Manual and the data sheets of
   the VIDC and the MEMC. The nine voices have the names that the manual gives,
   but their sounds are this project's own. Programs can add voices and
-  handlers. It goes on while discs are used. Differences: envelopes are not
+  handlers. Its buffers are at &1F06000 and &1F07000, where programs that draw the
+  volume look for them; this takes 16K of memory on a machine with 2 MB and 32K
+  with 4 MB. It goes on while discs are used. Differences: envelopes are not
   emulated (as in RISC OS 2); no service call 54; `Sound_QRemove`,
   `Sound_QSDispatch` and `Sound_QInterface` do nothing.
 - **Kernel init:** FileSwitch control block, SWI table, heap at &1840000,
@@ -485,7 +489,6 @@ download and are not in this repository:
   JollyDemo, Mania, Nirvana, Pirates, Rotate, SoundDemo, TransMortal and Wurld.
   Music players work, also those with a sound handler of their own. What does not
   run:
-  - **Armatas** reads the private memory of Acorn's kernel (at &10C0).
   - **Tut-Anch** writes 32 bytes past the end of its own table.
   - **PV_Demo**, **Spin** and **Crimbo90** need `!System`, which is not free.
   - **SinDemo** and **MEGAdemo** need 320 KB of screen memory, so set that first
